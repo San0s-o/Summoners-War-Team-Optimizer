@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
+from html import escape
 from pathlib import Path
 from typing import Optional, List, Tuple, Dict, Callable, Any
 
@@ -10,7 +11,7 @@ from PySide6.QtGui import QIcon, QStandardItemModel
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel,
-    QTabWidget, QComboBox
+    QTabWidget, QComboBox, QFrame, QScrollArea
 )
 
 from desktop_app.domain.models import AccountData
@@ -148,7 +149,10 @@ from desktop_app.ui.main_window_sections.runtime_section import (
     acquire_single_instance as _sec_acquire_single_instance,
     run_app as _sec_run_app,
 )
-from desktop_app.ui.widgets.reorderable_tab_bar import ReorderableTabBar
+from desktop_app.ui.widgets.workspace_navigation import WorkspaceNavigation
+from desktop_app.ui.app_identity import resolve_app_icon
+from desktop_app.ui.account_import import AccountImport
+from desktop_app.ui.rune_stats_sync import RuneStatsSync
 from desktop_app.ui.siege_cards_widget import SiegeDefCardsWidget
 from desktop_app.ui.overview_widget import OverviewWidget
 from desktop_app.ui.monster_collection_widget import MonsterCollectionWidget
@@ -221,6 +225,7 @@ class MainWindow(QMainWindow):
         self.monster_db = MonsterDB(
             self.assets_dir / "monsters.json",
             self.assets_dir / "monster_meta.json",
+            catalog_dir=user_data_dir() / "monster-catalog",
         )
         self.monster_db.load()
 
@@ -233,31 +238,7 @@ class MainWindow(QMainWindow):
         self.opt_store_path = self.config_dir / "saved_optimizations.json"
         self.opt_store = OptimizationStore.load(self.opt_store_path)
 
-        root = QWidget()
-        self.setCentralWidget(root)
-        layout = QVBoxLayout(root)
-
-        self.lbl_status = QLabel("")
-
-        self.btn_help = QPushButton(tr("help.title"))
-        self.btn_help.setMinimumWidth(dp(108))
-        self.btn_help.setProperty("ghost", True)
-        self.btn_help.setStyleSheet(f"QPushButton {{ min-height: 0px; padding: {dp(4)}px {dp(14)}px; }}")
-        self.btn_help.clicked.connect(self._show_help_dialog)
-        help_corner = QWidget()
-        help_corner_layout = QHBoxLayout(help_corner)
-        help_corner_layout.setContentsMargins(0, dp(2), dp(6), dp(2))
-        help_corner_layout.addWidget(self.btn_help)
-
-        self.tabs = QTabWidget()
-        self.tabs.setTabBar(ReorderableTabBar(self.tabs))
-        self.tabs.setDocumentMode(True)
-        self.tabs.setUsesScrollButtons(True)
-        self.tabs.setElideMode(Qt.ElideRight)
-        # Help sits next to the tabs instead of taking a row of its own.
-        self.tabs.setCornerWidget(help_corner, Qt.TopRightCorner)
-        self._apply_tab_style()
-        layout.addWidget(self.tabs, 1)
+        self._init_workspace()
 
         # Overview
         self.tab_overview = QWidget()
@@ -279,13 +260,7 @@ class MainWindow(QMainWindow):
         # ── Siege-Gruppe ─────────────────────────────────────────
         self.tab_siege = QWidget()
         self.tabs.addTab(self.tab_siege, tr("tab.siege_group"))
-        _siege_layout = QVBoxLayout(self.tab_siege)
-        _siege_layout.setContentsMargins(0, 0, 0, 0)
-        _siege_layout.setSpacing(0)
-        self.siege_inner_tabs = QTabWidget()
-        self.siege_inner_tabs.setDocumentMode(True)
-        self._apply_inner_tab_style(self.siege_inner_tabs)
-        _siege_layout.addWidget(self.siege_inner_tabs)
+        self.siege_inner_tabs = self._create_inner_tabs(self.tab_siege)
 
         self.tab_siege_raw = QWidget()
         self.siege_inner_tabs.addTab(self.tab_siege_raw, tr("tab.subtab_current"))
@@ -293,53 +268,32 @@ class MainWindow(QMainWindow):
         sv.setContentsMargins(0, 0, 0, 0)
         sv.setSpacing(0)
         self.siege_cards = SiegeDefCardsWidget()
+        self.siege_cards.show_empty(tr("card.import_account"))
         sv.addWidget(self.siege_cards)
 
-        self.tab_siege_builder = QWidget()
-        self.siege_inner_tabs.addTab(self.tab_siege_builder, tr("tab.subtab_builder"))
+        self.tab_siege_builder = self._add_scrollable_page(self.siege_inner_tabs, "tab.subtab_builder")
         self._init_siege_builder_ui()
 
         self.tab_saved_siege = QWidget()
         self.siege_inner_tabs.addTab(self.tab_saved_siege, tr("tab.subtab_saved"))
         self._init_saved_siege_tab()
 
-        self.siege_inner_tabs.currentChanged.connect(
-            lambda _: self._on_tab_changed(self.tabs.currentIndex())
-        )
-
         # ── WGB-Gruppe ────────────────────────────────────────────
         self.tab_wgb = QWidget()
         self.tabs.addTab(self.tab_wgb, tr("tab.wgb_group"))
-        _wgb_layout = QVBoxLayout(self.tab_wgb)
-        _wgb_layout.setContentsMargins(0, 0, 0, 0)
-        _wgb_layout.setSpacing(0)
-        self.wgb_inner_tabs = QTabWidget()
-        self.wgb_inner_tabs.setDocumentMode(True)
-        self._apply_inner_tab_style(self.wgb_inner_tabs)
-        _wgb_layout.addWidget(self.wgb_inner_tabs)
+        self.wgb_inner_tabs = self._create_inner_tabs(self.tab_wgb)
 
-        self.tab_wgb_builder = QWidget()
-        self.wgb_inner_tabs.addTab(self.tab_wgb_builder, tr("tab.subtab_builder"))
+        self.tab_wgb_builder = self._add_scrollable_page(self.wgb_inner_tabs, "tab.subtab_builder")
         self._init_wgb_builder_ui()
 
         self.tab_saved_wgb = QWidget()
         self.wgb_inner_tabs.addTab(self.tab_saved_wgb, tr("tab.subtab_saved"))
         self._init_saved_wgb_tab()
 
-        self.wgb_inner_tabs.currentChanged.connect(
-            lambda _: self._on_tab_changed(self.tabs.currentIndex())
-        )
-
         # ── RTA-Gruppe ────────────────────────────────────────────
         self.tab_rta = QWidget()
         self.tabs.addTab(self.tab_rta, tr("tab.rta_group"))
-        _rta_layout = QVBoxLayout(self.tab_rta)
-        _rta_layout.setContentsMargins(0, 0, 0, 0)
-        _rta_layout.setSpacing(0)
-        self.rta_inner_tabs = QTabWidget()
-        self.rta_inner_tabs.setDocumentMode(True)
-        self._apply_inner_tab_style(self.rta_inner_tabs)
-        _rta_layout.addWidget(self.rta_inner_tabs)
+        self.rta_inner_tabs = self._create_inner_tabs(self.tab_rta)
 
         self.tab_rta_overview = QWidget()
         self.rta_inner_tabs.addTab(self.tab_rta_overview, tr("tab.subtab_current"))
@@ -347,53 +301,30 @@ class MainWindow(QMainWindow):
         self.rta_overview = RtaOverviewWidget()
         rv.addWidget(self.rta_overview)
 
-        self.tab_rta_builder = QWidget()
-        self.rta_inner_tabs.addTab(self.tab_rta_builder, tr("tab.subtab_builder"))
+        self.tab_rta_builder = self._add_scrollable_page(self.rta_inner_tabs, "tab.subtab_builder")
         self._init_rta_builder_ui()
 
         self.tab_saved_rta = QWidget()
         self.rta_inner_tabs.addTab(self.tab_saved_rta, tr("tab.subtab_saved"))
         self._init_saved_rta_tab()
 
-        self.rta_inner_tabs.currentChanged.connect(
-            lambda _: self._on_tab_changed(self.tabs.currentIndex())
-        )
-
         # ── Runen & Artefakte (eigene innere Tabs) ────────────────
         self.tab_off_optimizer = QWidget()
         self.tabs.addTab(self.tab_off_optimizer, tr("tab.off_optimizer"))
-        _off_layout = QVBoxLayout(self.tab_off_optimizer)
-        _off_layout.setContentsMargins(0, 0, 0, 0)
-        _off_layout.setSpacing(0)
-        self.off_optimizer_inner_tabs = QTabWidget()
-        self.off_optimizer_inner_tabs.setDocumentMode(True)
-        self._apply_inner_tab_style(self.off_optimizer_inner_tabs)
-        _off_layout.addWidget(self.off_optimizer_inner_tabs)
+        self.off_optimizer_inner_tabs = self._create_inner_tabs(self.tab_off_optimizer)
 
-        self.tab_off_optimizer_builder = QWidget()
-        self.off_optimizer_inner_tabs.addTab(self.tab_off_optimizer_builder, tr("tab.subtab_builder"))
+        self.tab_off_optimizer_builder = self._add_scrollable_page(self.off_optimizer_inner_tabs, "tab.subtab_builder")
         self._init_off_optimizer_builder_ui()
 
         self.tab_saved_off_optimizer = QWidget()
         self.off_optimizer_inner_tabs.addTab(self.tab_saved_off_optimizer, tr("tab.subtab_saved"))
         self._init_saved_off_optimizer_tab()
 
-        self.off_optimizer_inner_tabs.currentChanged.connect(
-            lambda _: self._on_tab_changed(self.tabs.currentIndex())
-        )
-
         self.tab_rune_optimization = QWidget()
         self.tabs.addTab(self.tab_rune_optimization, tr("tab.rune_optimization"))
-        rov = QVBoxLayout(self.tab_rune_optimization)
-        rov.setContentsMargins(0, 0, 0, 0)
-        rov.setSpacing(0)
-        self.rune_art_inner_tabs = QTabWidget()
-        self.rune_art_inner_tabs.setDocumentMode(True)
-        self._apply_inner_tab_style(self.rune_art_inner_tabs)
-        rov.addWidget(self.rune_art_inner_tabs)
+        self.rune_art_inner_tabs = self._create_inner_tabs(self.tab_rune_optimization)
 
-        self.tab_rune_sub_runes = QWidget()
-        self.rune_art_inner_tabs.addTab(self.tab_rune_sub_runes, tr("rune_opt.subtab_runes"))
+        self.tab_rune_sub_runes = self._add_scrollable_page(self.rune_art_inner_tabs, "rune_opt.subtab_runes")
         _runes_layout = QVBoxLayout(self.tab_rune_sub_runes)
         _runes_layout.setContentsMargins(0, 0, 0, 0)
         self.rune_optimization_widget = RuneOptimizationWidget(
@@ -403,8 +334,7 @@ class MainWindow(QMainWindow):
         )
         _runes_layout.addWidget(self.rune_optimization_widget)
 
-        self.tab_rune_sub_artifacts = QWidget()
-        self.rune_art_inner_tabs.addTab(self.tab_rune_sub_artifacts, tr("rune_opt.subtab_artifacts"))
+        self.tab_rune_sub_artifacts = self._add_scrollable_page(self.rune_art_inner_tabs, "rune_opt.subtab_artifacts")
         _artifacts_layout = QVBoxLayout(self.tab_rune_sub_artifacts)
         _artifacts_layout.setContentsMargins(0, 0, 0, 0)
         self.artifact_optimization_widget = ArtifactOptimizationWidget(
@@ -413,8 +343,7 @@ class MainWindow(QMainWindow):
         )
         _artifacts_layout.addWidget(self.artifact_optimization_widget)
 
-        self.tab_rune_sub_relics = QWidget()
-        self.rune_art_inner_tabs.addTab(self.tab_rune_sub_relics, tr("rune_opt.subtab_relics"))
+        self.tab_rune_sub_relics = self._add_scrollable_page(self.rune_art_inner_tabs, "rune_opt.subtab_relics")
         _relics_layout = QVBoxLayout(self.tab_rune_sub_relics)
         _relics_layout.setContentsMargins(0, 0, 0, 0)
         self.relic_overview_widget = RelicOverviewWidget(
@@ -423,16 +352,11 @@ class MainWindow(QMainWindow):
         )
         _relics_layout.addWidget(self.relic_overview_widget)
 
-        self.tab_rune_sub_farming = QWidget()
-        self.rune_art_inner_tabs.addTab(self.tab_rune_sub_farming, tr("tab.farming_priority"))
+        self.tab_rune_sub_farming = self._add_scrollable_page(self.rune_art_inner_tabs, "tab.farming_priority")
         _farming_layout = QVBoxLayout(self.tab_rune_sub_farming)
         _farming_layout.setContentsMargins(0, 0, 0, 0)
         self.farming_priority_widget = FarmingPriorityWidget()
         _farming_layout.addWidget(self.farming_priority_widget)
-
-        self.rune_art_inner_tabs.currentChanged.connect(
-            lambda _: self._on_tab_changed(self.tabs.currentIndex())
-        )
 
         # Team Manager (fixed + custom teams)
         self.tab_team_builder = QWidget()
@@ -442,13 +366,115 @@ class MainWindow(QMainWindow):
         self.tab_settings = QWidget()
         self.tabs.addTab(self.tab_settings, tr("tab.settings"))
         self._init_settings_ui()
+        self.account_import = AccountImport(self)
+        self.rune_stats_sync = RuneStatsSync(self)
 
         self._unit_dropdowns_populated = False
         self._restore_tab_order()
+        self.navigation.refresh()
+        self._refresh_workspace_title()
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.tabs.tabBar().tabMoved.connect(self._on_tab_moved)
+        self.tabs.tabBar().tabMoved.connect(self.navigation.refresh)
+        self.tabs.tabBar().tabMoved.connect(self._refresh_workspace_title)
+        for tabs in (
+            self.siege_inner_tabs,
+            self.wgb_inner_tabs,
+            self.rta_inner_tabs,
+            self.off_optimizer_inner_tabs,
+            self.rune_art_inner_tabs,
+        ):
+            tabs.currentChanged.connect(lambda _: self._on_tab_changed(self.tabs.currentIndex()))
 
         self._try_restore_snapshot()
+
+    def _init_workspace(self) -> None:
+        root = QWidget()
+        root.setObjectName("workspace")
+        self.setCentralWidget(root)
+        frame = QHBoxLayout(root)
+        frame.setContentsMargins(0, 0, 0, 0)
+        frame.setSpacing(0)
+
+        rail = QWidget()
+        rail.setObjectName("workspaceRail")
+        rail.setFixedWidth(dp(192))
+        sidebar = QVBoxLayout(rail)
+        sidebar.setContentsMargins(dp(12), dp(16), dp(12), dp(12))
+        sidebar.setSpacing(dp(14))
+        brand = QHBoxLayout()
+        icon = QLabel()
+        icon.setPixmap(resolve_app_icon().pixmap(dp(28), dp(28)))
+        brand.addWidget(icon)
+        name = QLabel("SW Team Optimizer")
+        name.setObjectName("workspaceBrand")
+        brand.addWidget(name, 1)
+        sidebar.addLayout(brand)
+
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("workspacePages")
+        self.tabs.setDocumentMode(True)
+        self.navigation = WorkspaceNavigation(self.tabs, rail)
+        sidebar.addWidget(self.navigation, 1)
+        self.btn_help = QPushButton(tr("help.title"))
+        self.btn_help.clicked.connect(self._show_help_dialog)
+        sidebar.addWidget(self.btn_help)
+        frame.addWidget(rail)
+
+        content = QWidget()
+        body = QVBoxLayout(content)
+        body.setContentsMargins(dp(18), dp(14), dp(18), dp(12))
+        body.setSpacing(dp(12))
+        header = QHBoxLayout()
+        header.setSpacing(dp(12))
+        self.workspace_title = QLabel()
+        self.workspace_title.setObjectName("workspaceTitle")
+        header.addWidget(self.workspace_title)
+        header.addStretch(1)
+        self.lbl_status = QLabel()
+        self.lbl_status.setObjectName("workspaceStatus")
+        self.lbl_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.lbl_status.setMaximumWidth(dp(275))
+        self._set_workspace_account_source(None)
+        header.addWidget(self.lbl_status)
+        self.btn_import = QPushButton(tr("main.import_btn"))
+        self.btn_import.setProperty("primary", True)
+        self.btn_import.clicked.connect(self.on_import)
+        header.addWidget(self.btn_import)
+        body.addLayout(header)
+        body.addWidget(self.tabs, 1)
+        frame.addWidget(content, 1)
+        self.tabs.currentChanged.connect(self._refresh_workspace_title)
+        self._apply_tab_style()
+
+    def _refresh_workspace_title(self) -> None:
+        title = self.tabs.tabText(self.tabs.currentIndex()).replace("&&", "&")
+        self.workspace_title.setText(title)
+
+    def _set_workspace_account_source(self, source: str | None) -> None:
+        self._workspace_account_source = source
+        text = tr("main.import_label", source=source) if source else tr("main.no_import")
+        self.lbl_status.setText(text)
+        self.lbl_status.setToolTip(f"<qt>{escape(text)}</qt>")
+
+    def _create_inner_tabs(self, page: QWidget) -> QTabWidget:
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        tabs = QTabWidget()
+        tabs.setDocumentMode(True)
+        self._apply_inner_tab_style(tabs)
+        layout.addWidget(tabs)
+        return tabs
+
+    @staticmethod
+    def _add_scrollable_page(tabs: QTabWidget, label: str) -> QWidget:
+        page = QWidget()
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(page)
+        tabs.addTab(scroll, tr(label))
+        return page
 
     def _apply_tab_style(self) -> None:
         return _sec_apply_tab_style(self)

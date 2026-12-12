@@ -89,31 +89,17 @@ def _row_clear_style() -> str:
     c = _theme.C
     return (
         f"QPushButton {{ background: transparent; color: {c['text_dim']}; border: 1px solid {c['border']}; "
-        "border-radius: 7px; font-size: 8pt; padding: 2px 6px; min-width: 0; }"
+        "border-radius: 7px; font-size: 11pt; padding: 2px 6px; min-width: 0; }"
         f"QPushButton:hover {{ background: {c['red']}; color: #fff; border-color: {c['red']}; }}"
     )
 
 
 # ── shared toolbar styles ────────────────────────────────────
-def _optimize_btn_style() -> str:
-    c = _theme.C
-    # In classic theme, blue-on-blue text looks disabled; keep accent text only
-    # for transparent optimize buttons (cyberpunk theme).
-    txt = c["accent"] if str(c.get("opt_bg", "")).lower() == "transparent" else "#ffffff"
-    return (
-        f"QPushButton {{ background: {c['opt_bg']}; color: {txt}; border: 1px solid {c['opt_border']}; "
-        "border-radius: 8px; padding: 6px 18px; font-weight: bold; min-height: 28px; }"
-        f"QPushButton:hover {{ background: {c['opt_hover']}; border-color: {c['opt_hover_border']}; }}"
-        f"QPushButton:pressed {{ background: {c['opt_border']}; }}"
-        f"QPushButton:disabled {{ background: {c['bg_input']}; color: {c['text_disabled']}; border-color: {c['border']}; }}"
-    )
-
-
 def _settings_frame_style() -> str:
     c = _theme.C
     return (
         f"QFrame#OptSettings {{ background: {c['settings_bg']}; border: 1px solid {c['border']}; border-radius: 10px; }}"
-        f"QLabel {{ background: transparent; border: none; color: {c['text_dim']}; font-size: 8pt; }}"
+        f"QLabel {{ background: transparent; border: none; color: {c['text_dim']}; font-size: 11pt; }}"
         f"QFrame#OptSettings QComboBox, QFrame#OptSettings QSpinBox {{"
         " background: transparent; border: none; min-height: 24px; padding: 0 6px; }"
         "QFrame#OptSettings QComboBox:focus, QFrame#OptSettings QSpinBox:focus { border: none; outline: none; }"
@@ -126,7 +112,7 @@ def _settings_frame_style() -> str:
 
 
 def _status_lbl_style() -> str:
-    return f"color: {_theme.C['text_dim']}; font-size: 9pt; font-weight: 500;"
+    return f"color: {_theme.C['text_dim']}; font-size: 11pt; font-weight: 500;"
 
 
 def _vsep() -> QFrame:
@@ -148,83 +134,62 @@ def _make_settings_frame(*widgets_with_labels) -> QFrame:
     for item in widgets_with_labels:
         if isinstance(item, str):
             lbl = QLabel(item)
-            lbl.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: 8pt; background: transparent; border: none;")
+            lbl.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: 11pt; background: transparent; border: none;")
             layout.addWidget(lbl)
         else:
             layout.addWidget(item)
     return frame
 
 
+def _init_saved_tab(window, mode: str, page: QWidget) -> None:
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(dp(10), dp(10), dp(10), dp(8))
+    layout.setSpacing(dp(8))
+    toolbar = QFrame()
+    toolbar.setObjectName("SavedToolbar")
+    toolbar.setStyleSheet(
+        f"QFrame#SavedToolbar {{ background: {_theme.C['bg_mid']}; border-radius: {dp(4)}px; }}"
+    )
+    row = QHBoxLayout(toolbar)
+    row.setContentsMargins(dp(10), dp(6), dp(10), dp(6))
+    label = QLabel(tr("label.saved_opt"))
+    label.setStyleSheet("font-weight: 600;")
+    row.addWidget(label)
+    combo = QComboBox()
+    combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(18)
+    label.setBuddy(combo)
+    combo.currentIndexChanged.connect(lambda: window._on_saved_opt_changed(mode))
+    row.addWidget(combo, 1)
+    delete = QPushButton(tr("btn.delete"))
+    delete.setProperty("danger", True)
+    delete.clicked.connect(lambda: window._on_delete_saved_opt(mode))
+    row.addWidget(delete)
+    layout.addWidget(toolbar)
+    cards = SiegeDefCardsWidget()
+    layout.addWidget(cards, 1)
+
+    setattr(window, f"lbl_saved_{mode}", label)
+    setattr(window, f"saved_{mode}_combo", combo)
+    setattr(window, f"btn_delete_saved_{mode}", delete)
+    setattr(window, f"saved_{mode}_cards", cards)
+    window._refresh_saved_opt_combo(mode)
+
+
 def init_saved_siege_tab(window) -> None:
-    v = QVBoxLayout(window.tab_saved_siege)
-    top = QHBoxLayout()
-    window.lbl_saved_siege = QLabel(tr("label.saved_opt"))
-    top.addWidget(window.lbl_saved_siege)
-    window.saved_siege_combo = QComboBox()
-    window.saved_siege_combo.currentIndexChanged.connect(lambda: window._on_saved_opt_changed("siege"))
-    window.saved_siege_combo.activated.connect(lambda: window._on_saved_opt_changed("siege"))
-    top.addWidget(window.saved_siege_combo, 1)
-    window.btn_delete_saved_siege = QPushButton(tr("btn.delete"))
-    window.btn_delete_saved_siege.clicked.connect(lambda: window._on_delete_saved_opt("siege"))
-    top.addWidget(window.btn_delete_saved_siege)
-    v.addLayout(top)
-    window.saved_siege_cards = SiegeDefCardsWidget()
-    v.addWidget(window.saved_siege_cards, 1)
-    window._refresh_saved_opt_combo("siege")
+    _init_saved_tab(window, "siege", window.tab_saved_siege)
 
 
 def init_saved_wgb_tab(window) -> None:
-    v = QVBoxLayout(window.tab_saved_wgb)
-    top = QHBoxLayout()
-    window.lbl_saved_wgb = QLabel(tr("label.saved_opt"))
-    top.addWidget(window.lbl_saved_wgb)
-    window.saved_wgb_combo = QComboBox()
-    window.saved_wgb_combo.currentIndexChanged.connect(lambda: window._on_saved_opt_changed("wgb"))
-    window.saved_wgb_combo.activated.connect(lambda: window._on_saved_opt_changed("wgb"))
-    top.addWidget(window.saved_wgb_combo, 1)
-    window.btn_delete_saved_wgb = QPushButton(tr("btn.delete"))
-    window.btn_delete_saved_wgb.clicked.connect(lambda: window._on_delete_saved_opt("wgb"))
-    top.addWidget(window.btn_delete_saved_wgb)
-    v.addLayout(top)
-    window.saved_wgb_cards = SiegeDefCardsWidget()
-    v.addWidget(window.saved_wgb_cards, 1)
-    window._refresh_saved_opt_combo("wgb")
+    _init_saved_tab(window, "wgb", window.tab_saved_wgb)
 
 
 def init_saved_rta_tab(window) -> None:
-    v = QVBoxLayout(window.tab_saved_rta)
-    top = QHBoxLayout()
-    window.lbl_saved_rta = QLabel(tr("label.saved_opt"))
-    top.addWidget(window.lbl_saved_rta)
-    window.saved_rta_combo = QComboBox()
-    window.saved_rta_combo.currentIndexChanged.connect(lambda: window._on_saved_opt_changed("rta"))
-    window.saved_rta_combo.activated.connect(lambda: window._on_saved_opt_changed("rta"))
-    top.addWidget(window.saved_rta_combo, 1)
-    window.btn_delete_saved_rta = QPushButton(tr("btn.delete"))
-    window.btn_delete_saved_rta.clicked.connect(lambda: window._on_delete_saved_opt("rta"))
-    top.addWidget(window.btn_delete_saved_rta)
-    v.addLayout(top)
-    window.saved_rta_cards = SiegeDefCardsWidget()
-    v.addWidget(window.saved_rta_cards, 1)
-    window._refresh_saved_opt_combo("rta")
+    _init_saved_tab(window, "rta", window.tab_saved_rta)
 
 
 def init_saved_off_optimizer_tab(window) -> None:
-    v = QVBoxLayout(window.tab_saved_off_optimizer)
-    top = QHBoxLayout()
-    window.lbl_saved_off_optimizer = QLabel(tr("label.saved_opt"))
-    top.addWidget(window.lbl_saved_off_optimizer)
-    window.saved_off_optimizer_combo = QComboBox()
-    window.saved_off_optimizer_combo.currentIndexChanged.connect(lambda: window._on_saved_opt_changed("off_optimizer"))
-    window.saved_off_optimizer_combo.activated.connect(lambda: window._on_saved_opt_changed("off_optimizer"))
-    top.addWidget(window.saved_off_optimizer_combo, 1)
-    window.btn_delete_saved_off_optimizer = QPushButton(tr("btn.delete"))
-    window.btn_delete_saved_off_optimizer.clicked.connect(lambda: window._on_delete_saved_opt("off_optimizer"))
-    top.addWidget(window.btn_delete_saved_off_optimizer)
-    v.addLayout(top)
-    window.saved_off_optimizer_cards = SiegeDefCardsWidget()
-    v.addWidget(window.saved_off_optimizer_cards, 1)
-    window._refresh_saved_opt_combo("off_optimizer")
+    _init_saved_tab(window, "off_optimizer", window.tab_saved_off_optimizer)
 
 
 def new_unit_search_combo(window, min_width: int = 300) -> _UnitSearchComboBox:
@@ -339,7 +304,7 @@ def init_siege_builder_ui(window) -> None:
 
     window.btn_optimize_siege = QPushButton(tr("btn.optimize"))
     window.btn_optimize_siege.setEnabled(False)
-    window.btn_optimize_siege.setStyleSheet(_optimize_btn_style())
+    window.btn_optimize_siege.setProperty("primary", True)
     window.btn_optimize_siege.clicked.connect(window.on_optimize_siege)
     btn_row.addWidget(window.btn_optimize_siege)
 
@@ -441,7 +406,7 @@ def init_wgb_builder_ui(window) -> None:
 
     window.btn_optimize_wgb = QPushButton(tr("btn.optimize"))
     window.btn_optimize_wgb.setEnabled(False)
-    window.btn_optimize_wgb.setStyleSheet(_optimize_btn_style())
+    window.btn_optimize_wgb.setProperty("primary", True)
     window.btn_optimize_wgb.clicked.connect(window.on_optimize_wgb)
     btn_row.addWidget(window.btn_optimize_wgb)
 
@@ -515,7 +480,7 @@ def init_rta_builder_ui(window) -> None:
     window.rta_selected_list.setDragDropMode(QAbstractItemView.InternalMove)
     window.rta_selected_list.setDefaultDropAction(Qt.MoveAction)
     window.rta_selected_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
-    window.rta_selected_list.setIconSize(QSize(dp(40), dp(40)))
+    window.rta_selected_list.setIconSize(QSize(dp(54), dp(54)))
     box_layout.addWidget(window.rta_selected_list)
 
     btn_row = QHBoxLayout()
@@ -537,7 +502,7 @@ def init_rta_builder_ui(window) -> None:
 
     window.btn_optimize_rta = QPushButton(tr("btn.optimize"))
     window.btn_optimize_rta.setEnabled(False)
-    window.btn_optimize_rta.setStyleSheet(_optimize_btn_style())
+    window.btn_optimize_rta.setProperty("primary", True)
     window.btn_optimize_rta.clicked.connect(window.on_optimize_rta)
     btn_row.addWidget(window.btn_optimize_rta)
 
@@ -590,16 +555,14 @@ def init_off_optimizer_builder_ui(window) -> None:
     window._unit_combo_registration_tab = "off_optimizer"
     try:
         for s in range(4):
-            cmb = new_unit_search_combo(window, min_width=220)
+            cmb = new_unit_search_combo(window)
             _add_clear_action(cmb)
-            card = UnitSlotCard(cmb, title=f"Monster {s + 1}", vertical=True, portrait=140)
+            card = UnitSlotCard(cmb, title=f"Monster {s + 1}", vertical=True, portrait=112)
             card.setMaximumWidth(dp(420))
             select_layout.addWidget(card, 1)
             window.off_optimizer_combos.append(cmb)
     finally:
         window._unit_combo_registration_tab = ""
-    select_layout.addStretch(1)
-
     btn_row = QHBoxLayout()
     btn_row.setSpacing(dp(8))
     v.addLayout(btn_row)
@@ -618,7 +581,7 @@ def init_off_optimizer_builder_ui(window) -> None:
 
     window.btn_optimize_off_optimizer = QPushButton(tr("btn.optimize"))
     window.btn_optimize_off_optimizer.setEnabled(False)
-    window.btn_optimize_off_optimizer.setStyleSheet(_optimize_btn_style())
+    window.btn_optimize_off_optimizer.setProperty("primary", True)
     window.btn_optimize_off_optimizer.clicked.connect(lambda: _off_on_optimize(window))
     btn_row.addWidget(window.btn_optimize_off_optimizer)
 
@@ -638,18 +601,30 @@ def init_off_optimizer_builder_ui(window) -> None:
     idx_gpu = window.combo_quality_profile_off_optimizer.findData("gpu_combo")
     window.combo_quality_profile_off_optimizer.setCurrentIndex(idx_gpu if idx_gpu >= 0 else 0)
     window.combo_quality_profile_off_optimizer.currentIndexChanged.connect(window._sync_worker_controls)
-    btn_row.addWidget(_make_settings_frame(
+    v.insertWidget(0, _make_settings_frame(
         tr("off.label_pool"), window.combo_off_optimizer_pool,
         tr("off.label_strategy"), window.combo_off_optimizer_strategy,
         tr("label.workers"), window.combo_workers_off_optimizer,
         tr("label.mode"), window.combo_quality_profile_off_optimizer,
-    ))
+    ), 0, Qt.AlignLeft)
     window._sync_worker_controls()
 
     btn_row.addStretch(1)
     window.lbl_off_optimizer_validate = QLabel("—")
     window.lbl_off_optimizer_validate.setStyleSheet(_status_lbl_style())
-    btn_row.addWidget(window.lbl_off_optimizer_validate)
+    window.lbl_off_optimizer_validate.setWordWrap(True)
+    v.addWidget(window.lbl_off_optimizer_validate)
+
+    window.off_optimizer_tune = None
+    window.off_optimizer_opening = QLabel()
+    window.off_optimizer_opening.setTextFormat(Qt.TextFormat.RichText)
+    window.off_optimizer_opening.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    window.off_optimizer_opening.setWordWrap(True)
+    window.off_optimizer_opening.setStyleSheet(
+        f"background: {_theme.C['card_bg']}; padding: {dp(10)}px;"
+    )
+    window.off_optimizer_opening.hide()
+    v.addWidget(window.off_optimizer_opening)
 
     # Shows the last optimization result right in the builder tab.
     window.off_optimizer_result_cards = SiegeDefCardsWidget()
@@ -692,18 +667,23 @@ def refresh_saved_opt_combo(window, mode: str) -> None:
         if idx >= 0:
             combo.setCurrentIndex(idx)
     combo.blockSignals(False)
+    combo.setEnabled(bool(items))
+    getattr(window, f"btn_delete_saved_{mode}").setEnabled(bool(items))
     window._on_saved_opt_changed(mode)
 
 
 def on_saved_opt_changed(window, mode: str) -> None:
     combo, cards = window._saved_opt_widgets(mode)
     oid = str(combo.currentData() or "")
-    if not oid or not window.account:
-        cards._clear()
+    if not oid:
+        cards.show_empty(tr("card.no_saved_result"))
+        return
+    if not window.account:
+        cards.show_empty(tr("card.import_account"))
         return
     opt = window.opt_store.optimizations.get(oid)
     if not opt:
-        cards._clear()
+        cards.show_empty(tr("card.no_saved_result"))
         return
     rune_mode = "rta" if mode == "rta" else "siege"
     cards.render_saved_optimization(opt, window.account, window.monster_db, window.assets_dir, rune_mode=rune_mode)

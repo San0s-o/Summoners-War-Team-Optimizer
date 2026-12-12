@@ -73,6 +73,7 @@ class AccountData:
     runes: List[Rune] = field(default_factory=list)
     artifacts: List[Artifact] = field(default_factory=list)
     relics: List[Relic] = field(default_factory=list)
+    server_id: int = field(default=0, kw_only=True)
 
     # Raw defense lists
     guildsiege_defense_unit_list: List[int] = field(default_factory=list)

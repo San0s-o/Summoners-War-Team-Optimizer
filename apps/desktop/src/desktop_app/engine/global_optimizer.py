@@ -31,10 +31,11 @@ from desktop_app.engine.greedy_optimizer import (
     _is_attack_type_unit,
     _rune_scaling_score_proxy,
     _run_greedy_pass,
-    _preferred_rune_set_ids_for_monster,
+    _automatic_rune_set_weights,
+    _completed_rune_set_reward,
     _scaling_stat_from_hints,
     _artifact_scaling_score_proxy,
-    _builds_for_unit_with_cloud_prior,
+    _builds_for_unit,
     _add_baseline_guard_shortfall,
     _add_build_constraints,
     _add_build_speed_constraints,
@@ -47,6 +48,7 @@ from desktop_app.i18n import tr
 
 GLOBAL_SOLVER_OVERCAP_PENALTY_SCALE = 100
 GLOBAL_BASELINE_REGRESSION_GUARD_WEIGHT = 1500
+GLOBAL_RUNE_EFFICIENCY_WEIGHT = 100
 
 
 def optimize_global(account: AccountData, presets: BuildStore, req: GreedyRequest) -> GreedyResult:
@@ -87,11 +89,13 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
     overcap_penalty_expr_by_uid: Dict[int, cp_model.LinearExpr] = {}
     baseline_guard_shortfall_by_uid: Dict[int, cp_model.IntVar] = {}
     rune_set_hint_terms: List[cp_model.LinearExpr] = []
+    auto_set_weights_by_uid: Dict[int, Dict[int, int]] = {}
+    runes_by_id = account.runes_by_id()
 
     # Keep deterministic build order
     builds_by_uid: Dict[int, List[Build]] = {}
     for uid in unit_ids:
-        builds_by_uid[uid] = _builds_for_unit_with_cloud_prior(presets, req, int(uid))
+        builds_by_uid[uid] = _builds_for_unit(presets, req, int(uid))
 
     # per-unit constraints
     for uid in unit_ids:
@@ -228,13 +232,12 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
         model.Add(sum(use_vars) == 1)
 
         set_choice_vars = _set_choice_vars(rune_candidates_by_slot, xs)
-        apply_rune_set_fallback = not any(bool(getattr(bb, "set_options", []) or []) for bb in (builds or []))
-        if apply_rune_set_fallback:
-            fallback_ids = _preferred_rune_set_ids_for_monster(
-                int(unit.unit_master_id or 0) if unit else 0,
-                role=str(unit_arch),
-            )
-            rune_set_hint_terms.extend(_rune_set_hint_terms(model, uid, fallback_ids, set_choice_vars, "g_hint_set_full"))
+        set_weights = _automatic_rune_set_weights(
+            account, uid, req.equipped_rune_mode or req.mode, unit_arch, builds,
+            (req.learned_rune_sets_by_uid or {}).get(uid, ()),
+        )
+        auto_set_weights_by_uid[uid] = set_weights
+        rune_set_hint_terms.extend(_rune_set_hint_terms(model, uid, set_weights, set_choice_vars, "g_hint_set_full"))
 
         sm = _add_unit_speed_model(model, uid, rune_candidates_by_slot, xs, base_spd, base_spd_bonus_flat)
         swift_active_by_uid[int(uid)] = sm.swift_active
@@ -380,8 +383,8 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
 
     # Objective: efficiency-first, speed as tie-break
     obj_terms: List[cp_model.LinearExpr] = []
-    for (uid, slot, rid), vv in x.items():
-        r = next((rr for rr in runes_by_slot_global[slot] if int(rr.rune_id) == int(rid)), None)
+    for (uid, _slot, rid), vv in x.items():
+        r = runes_by_id.get(rid)
         if r is None:
             continue
         base_hp, base_atk, base_def, _base_spd = unit_base_stats_by_uid.get(int(uid), (0, 0, 0, 0))
@@ -396,8 +399,11 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
             )
         )
         eff_score = int(round(float(rune_efficiency(r)) * 100.0))
-        qual_score = int(_rune_quality_score(r, uid, None))
-        obj_terms.append((eff_score * 100 + qual_score + (int(RUNE_SCALING_BONUS_WEIGHT) * scaling_bonus)) * vv)
+        qual_score = _rune_quality_score(
+            r, uid, None, include_set_piece_bonus=not auto_set_weights_by_uid.get(uid),
+        )
+        obj_terms.append((eff_score * GLOBAL_RUNE_EFFICIENCY_WEIGHT + qual_score
+                          + int(RUNE_SCALING_BONUS_WEIGHT) * scaling_bonus) * vv)
     for (uid, t, aid), vv in xa.items():
         a = next((aa for aa in artifacts_by_type_global[t] if int(aa.artifact_id) == int(aid)), None)
         if a is None:
@@ -491,7 +497,7 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
 
     objective_expr = sum(obj_terms)
     if rune_set_hint_terms:
-        objective_expr = objective_expr + sum(rune_set_hint_terms)
+        objective_expr = objective_expr + GLOBAL_RUNE_EFFICIENCY_WEIGHT * sum(rune_set_hint_terms)
     solver = cp_model.CpSolver()
     if req.register_solver:
         try:
@@ -724,6 +730,10 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
                 runes_by_slot=chosen_runes,
                 artifacts_by_type=chosen_artifacts,
                 final_speed=solved_spd,
+                auto_rune_set_score=_completed_rune_set_reward(
+                    (runes_by_id[rid].set_id for rid in chosen_runes.values()),
+                    auto_set_weights_by_uid[uid],
+                ) if auto_set_weights_by_uid[uid] else None,
             )
         )
 

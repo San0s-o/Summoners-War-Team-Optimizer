@@ -157,8 +157,8 @@ class _ArtifactCardDelegate(CardDelegate):
         r = draw_card_frame(p, rect, row.quality_colour, hovered)
         x, y, w = r.left(), r.top(), r.width()
 
-        badge = dp(44)
-        draw_badge(p, QRectF(x, y, badge, badge), row.icon, row.quality_colour, icon_scale=0.78)
+        badge = dp(52)
+        draw_badge(p, QRectF(x, y, badge, badge), row.icon, row.quality_colour, icon_scale=0.85)
         tx = x + badge + dp(10)
         right_w = dp(48)
         draw_text(p, QRectF(tx, y, w - badge - dp(10) - right_w, badge / 2), row.title, font(base, 1.5, True), text)
@@ -190,7 +190,7 @@ class _ArtifactCardDelegate(CardDelegate):
             y += sub_h
 
         bar_h = dp(6)
-        foot_h = dp(24)
+        foot_h = dp(36)
         fy = r.bottom() - bar_h - dp(6) - foot_h
         eff_w = dp(76)
         if row.monster_uid and self._monster_icon_fn:
@@ -221,7 +221,7 @@ class ArtifactOptimizationWidget(QWidget):
 
         self._search_box = QLineEdit()
         self._search_box.textChanged.connect(self._on_search_changed)
-        filter_frame, fb = filter_bar(self._search_box)
+        filter_frame, search_row, fb = filter_bar(self._search_box)
 
         def _dim_label() -> QLabel:
             lbl = QLabel("")
@@ -249,14 +249,15 @@ class ArtifactOptimizationWidget(QWidget):
         self.btn_reset_filters = QPushButton("")
         self.btn_reset_filters.setProperty("ghost", True)
         self.btn_reset_filters.clicked.connect(self._on_reset_filters)
-        fb.addWidget(self.btn_reset_filters)
+        search_row.addWidget(self.btn_reset_filters)
 
         fb.addStretch(1)
+        search_row.addStretch(1)
         self.lbl_info = QLabel("")
-        fb.addWidget(self.lbl_info)
+        search_row.addWidget(self.lbl_info)
         layout.addWidget(filter_frame)
 
-        self.view = CardGridView(min_card_width=dp(380), card_height=dp(226))
+        self.view = CardGridView(min_card_width=dp(380), card_height=dp(248))
         self.model = CardListModel(_row_tooltip, self.view)
         self.view.setModel(self.model)
         self.view.setItemDelegate(_ArtifactCardDelegate(self.view, monster_icon_fn))

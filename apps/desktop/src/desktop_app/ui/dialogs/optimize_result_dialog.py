@@ -1,20 +1,26 @@
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt, QSignalBlocker
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QBoxLayout,
     QCheckBox,
+    QComboBox,
     QDialog,
     QFrame,
     QGridLayout,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
+    QLayout,
+    QListView,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -29,6 +35,7 @@ from desktop_app.engine.greedy_optimizer import GreedyUnitResult
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui import theme as _theme
+from desktop_app.ui.siege_cards_widget import _artifact_quality_tier, _artifact_type_icon
 
 
 def _stat_label_tr(key: str) -> str:
@@ -82,27 +89,46 @@ class OptimizeResultDialog(QDialog):
         self.setMinimumSize(dp(800), dp(500))
         self.setWindowState(Qt.WindowMaximized)
         c = _theme.C
-        # Semantic frame styles – global theme handles QListWidget / QDialog
         self.setStyleSheet(
             f"""
-            QFrame#TeamIconBar {{
-                border: 1px solid {c['border']};
-                border-radius: {dp(10)}px;
-                background: {c['bg_card']};
-            }}
-            QFrame[teamCard="true"] {{
-                border: 1px solid {c['border']};
-                border-radius: {dp(10)}px;
+            QLabel, QComboBox, QCheckBox, QPushButton, QListWidget#ResultMembers,
+            QTableWidget#ResultStatTable, QTableWidget#ResultStatTable QHeaderView {{ font-size: 13pt; }}
+            QLabel#ResultTitle {{ font-size: 21pt; font-weight: 700; }}
+            QLabel#ResultSectionTitle {{ font-size: 16pt; font-weight: 700; }}
+            QLabel#ResultSecondary {{ color: {c['text_dim']}; }}
+            QLabel#ResultError {{ color: {c['red']}; font-weight: 700; }}
+            QFrame#ResultRoster, QFrame#ResultStats, QFrame#runeCard, QFrame#artifactCard {{
+                border-radius: {dp(6)}px;
                 background: {c['card_bg']};
             }}
-            QFrame[teamCard="true"][selected="true"] {{
-                border-color: {c['accent']};
+            QFrame#runeCard, QFrame#artifactCard {{ background: {c['bg_mid']}; }}
+            QListWidget#ResultMembers {{
+                background: transparent;
+                border: none;
+            }}
+            QListWidget#ResultMembers::item {{
+                margin: 0 {dp(4)}px 0 0;
+                padding: {dp(3)}px {dp(8)}px;
+                color: {c['text']};
+                background: {c['bg_mid']};
+            }}
+            QListWidget#ResultMembers::item:hover {{ background: {c['bg']}; }}
+            QListWidget#ResultMembers::item:selected {{
+                color: {c['text']};
                 background: {c['highlight_bg']};
+                border-bottom: {dp(2)}px solid {c['accent']};
             }}
-            QFrame[resultPane="true"] {{
-                border: 1px solid {c['card_border']};
-                border-radius: {dp(10)}px;
+            QTableWidget#ResultStatTable {{ background: {c['card_bg']}; border: 0; }}
+            QTableWidget#ResultStatTable::item {{
+                padding: {dp(4)}px {dp(6)}px;
+                border-bottom: 1px solid {c['border']};
+            }}
+            QTableWidget#ResultStatTable QHeaderView::section {{
                 background: {c['card_bg']};
+                color: {c['text_dim']};
+                border: none;
+                border-bottom: 1px solid {c['border']};
+                padding: {dp(4)}px {dp(6)}px;
             }}
             """
         )
@@ -140,49 +166,96 @@ class OptimizeResultDialog(QDialog):
         self._show_extra_info = bool(show_extra_info)
         self._compare_checkbox: QCheckBox | None = None
         self.saved = False
-        self._stats_detailed = True
-        self._runes_detailed = True
-        self._current_uid: Optional[int] = None
+        self._current_key: int | None = None
+        self._teams = dict(self._grouped_results())
+        self._rune_grid: QGridLayout | None = None
+        self._rune_cards: list[QWidget] = []
+        self._rune_columns = 0
 
         root = QVBoxLayout(self)
-        if summary:
-            lbl = QLabel(summary)
-            lbl.setWordWrap(True)
-            root.addWidget(lbl)
+        root.setContentsMargins(dp(20), dp(14), dp(20), dp(12))
+        root.setSpacing(dp(12))
+        header = QHBoxLayout()
+        title_lbl = QLabel(title)
+        title_lbl.setObjectName("ResultTitle")
+        header.addWidget(title_lbl, 1)
 
         if self._has_baseline_compare and self._show_extra_info:
-            compare_row = QHBoxLayout()
             self._compare_checkbox = QCheckBox(tr("result.compare_before_after"))
             self._compare_checkbox.toggled.connect(self._on_compare_toggle)
-            compare_row.addWidget(self._compare_checkbox)
-            compare_row.addStretch(1)
-            root.addLayout(compare_row)
+            header.addWidget(self._compare_checkbox)
+        root.addLayout(header)
 
-        body = QHBoxLayout()
-        root.addLayout(body, 1)
+        run_details = None
+        if summary:
+            first_line, _, remainder = summary.strip().partition("\n")
+            summary_row = QHBoxLayout()
+            lbl = QLabel(first_line)
+            lbl.setTextFormat(Qt.PlainText)
+            lbl.setObjectName("ResultSecondary")
+            lbl.setWordWrap(True)
+            summary_row.addWidget(lbl, 1)
+            if remainder.strip():
+                run_details = QLabel(remainder.strip())
+                run_details.setWordWrap(True)
+                run_details.setTextFormat(Qt.PlainText)
+                run_details.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                run_details.hide()
+                toggle = QPushButton(tr("result.run_details"))
+                toggle.setProperty("ghost", True)
+                toggle.setCheckable(True)
+                toggle.toggled.connect(run_details.setVisible)
+                summary_row.addWidget(toggle)
+            root.addLayout(summary_row)
 
-        self.nav_list = QListWidget()
-        self.nav_list.setMinimumWidth(dp(280))
-        self.nav_list.currentRowChanged.connect(self._on_nav_selected)
-        body.addWidget(self.nav_list, 0)
+        roster = QFrame()
+        roster.setObjectName("ResultRoster")
+        roster_layout = QHBoxLayout(roster)
+        roster_layout.setContentsMargins(dp(8), dp(8), dp(8), dp(6))
+        roster_layout.setSpacing(dp(10))
+        self.team_picker = QComboBox()
+        self.team_picker.setAccessibleName(tr("label.team"))
+        self.team_picker.setMaximumWidth(dp(220))
+        for team_index in self._teams:
+            fallback = f"{tr('label.team')} {team_index + 1}"
+            self.team_picker.addItem(self._team_header_by_index.get(team_index, fallback), team_index)
+        self.team_picker.setVisible(len(self._teams) > 1)
+        roster_layout.addWidget(self.team_picker)
+        self.members = QListWidget()
+        self.members.setObjectName("ResultMembers")
+        self.members.setAccessibleName(tr("label.team"))
+        self.members.setFlow(QListView.LeftToRight)
+        self.members.setWrapping(False)
+        self.members.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.members.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.members.setIconSize(QSize(dp(64), dp(64)))
+        member_height = max(self.members.iconSize().height(), self.members.fontMetrics().lineSpacing() * 2) + dp(12)
+        self._member_size = QSize(dp(232), member_height)
+        self.members.setFixedHeight(member_height + dp(16))
+        roster_layout.addWidget(self.members, 1)
+        roster.setVisible(bool(self._teams))
+        root.addWidget(roster)
+        self.team_picker.currentIndexChanged.connect(self._select_team)
+        self.members.currentItemChanged.connect(self._select_member)
 
-        right = QVBoxLayout()
-        body.addLayout(right, 1)
-
-        self.team_icon_bar = QFrame()
-        self.team_icon_bar.setObjectName("TeamIconBar")
-        self.team_icon_layout = QHBoxLayout(self.team_icon_bar)
-        self.team_icon_layout.setContentsMargins(dp(10), dp(10), dp(10), dp(10))
-        self.team_icon_layout.setSpacing(dp(12))
-        right.addWidget(self.team_icon_bar)
-
-        self.detail_container = QWidget()
-        self.detail_layout = QHBoxLayout(self.detail_container)
-        self.detail_layout.setContentsMargins(0, 0, 0, 0)
-        self.detail_layout.setSpacing(dp(10))
-        right.addWidget(self.detail_container, 1)
-
-        self._populate_nav()
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        contents = QWidget()
+        content_layout = QVBoxLayout(contents)
+        content_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        content_layout.setContentsMargins(0, 0, dp(4), 0)
+        content_layout.setSpacing(dp(12))
+        if run_details is not None:
+            content_layout.addWidget(run_details)
+        self.detail_layout = QBoxLayout(QBoxLayout.LeftToRight)
+        self.detail_layout.setSpacing(dp(16))
+        content_layout.addLayout(self.detail_layout)
+        content_layout.addStretch(1)
+        self.scroll.setWidget(contents)
+        root.addWidget(self.scroll, 1)
+        self._select_team()
 
         btn_bar = QHBoxLayout()
         self.btn_save = QPushButton(tr("btn.save"))
@@ -195,117 +268,43 @@ class OptimizeResultDialog(QDialog):
         btn_bar.addWidget(btn_close)
         root.addLayout(btn_bar)
 
-    def _populate_nav(self) -> None:
-        self.nav_list.clear()
-        has_selection = False
-        for team_idx, team_results in self._grouped_results():
-            header_text = str(self._team_header_by_index.get(int(team_idx), f"Team {team_idx + 1}"))
-            header = QListWidgetItem(header_text)
-            header.setData(Qt.UserRole, None)
-            header.setFlags(Qt.NoItemFlags)
-            self.nav_list.addItem(header)
-            for result_key, result in team_results:
+    @staticmethod
+    def _team_loadout(team: list[tuple[int, GreedyUnitResult]]) -> tuple[
+        list[int], dict[int, dict[int, int]], dict[int, dict[int, int]]
+    ]:
+        return (
+            [result.unit_id for _, result in team],
+            {result.unit_id: result.runes_by_slot or {} for _, result in team},
+            {result.unit_id: result.artifacts_by_type or {} for _, result in team},
+        )
+
+    def _select_team(self, _index: int = 0) -> None:
+        team = self._teams.get(self.team_picker.currentData(), [])
+        team_ids, runes, artifacts = self._team_loadout(team)
+        with QSignalBlocker(self.members):
+            self.members.clear()
+            for key, result in team:
                 label = self._unit_label_fn(result.unit_id)
-                state = "OK" if result.ok else tr("label.error")
-                item_text = f"{label} [{state}]"
-                if not bool(result.ok):
-                    msg = str(getattr(result, "message", "") or "").strip()
-                    if msg:
-                        short = msg if len(msg) <= 72 else (msg[:69] + "...")
-                        item_text = f"{item_text} - {short}"
-                item = QListWidgetItem(item_text)
-                icon = self._unit_icon_fn(result.unit_id)
-                if not icon.isNull():
-                    item.setIcon(icon)
-                item.setData(Qt.UserRole, int(result_key))
-                if not bool(result.ok):
-                    msg = str(getattr(result, "message", "") or "").strip()
-                    if msg:
-                        item.setToolTip(msg)
-                self.nav_list.addItem(item)
-                if not has_selection:
-                    self.nav_list.setCurrentItem(item)
-                    has_selection = True
+                name = label.split(" | ", 1)[0].rsplit(" (", 1)[0]
+                name = self.members.fontMetrics().elidedText(name, Qt.ElideRight, dp(140))
+                if result.ok:
+                    speed = self._unit_spd_fn(result.unit_id, team_ids, runes, artifacts)
+                    detail = f"{tr('card_stat.SPD')} {speed}" if speed else f"{tr('card_stat.SPD')} ?"
+                else:
+                    detail = tr("label.error")
+                    label = f"{label}\n{result.message}".strip()
+                item = QListWidgetItem(self._unit_icon_fn(result.unit_id), f"{name}\n{detail}")
+                item.setData(Qt.UserRole, key)
+                item.setSizeHint(self._member_size)
+                item.setToolTip(label)
+                self.members.addItem(item)
+            self.members.setCurrentRow(0)
+        self.members.horizontalScrollBar().setValue(0)
+        self._select_member(self.members.currentItem())
 
-        if not has_selection:
-            self._render_details(None)
-
-    def _on_nav_selected(self, row: int) -> None:
-        if row < 0:
-            self._render_details(None)
-            return
-        item = self.nav_list.item(row)
-        if not item:
-            self._render_details(None)
-            return
-        result_key = item.data(Qt.UserRole)
-        if result_key is None:
-            self._render_details(None)
-            return
-        self._render_details(int(result_key))
-
-    def _team_results_for_key(self, result_key: int) -> List[Tuple[int, GreedyUnitResult]]:
-        for _team_idx, team_results in self._grouped_results():
-            for key, _res in team_results:
-                if int(key) == int(result_key):
-                    return list(team_results)
-        return []
-
-    def _render_team_icon_bar(self, selected_result_key: int | None) -> None:
-        while self.team_icon_layout.count():
-            child = self.team_icon_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
-
-        if selected_result_key is None:
-            return
-
-        team_results = self._team_results_for_key(int(selected_result_key))
-
-        for result_key, result in team_results:
-            card = QFrame()
-            card.setProperty("teamCard", True)
-            card.setProperty("selected", int(result_key) == int(selected_result_key))
-            card.setMinimumWidth(dp(120))
-            v = QVBoxLayout(card)
-            v.setContentsMargins(dp(10), dp(10), dp(10), dp(10))
-            v.setSpacing(dp(6))
-
-            icon_lbl = QLabel()
-            icon = self._unit_icon_fn(result.unit_id)
-            if not icon.isNull():
-                icon_lbl.setPixmap(icon.pixmap(dp(72), dp(72)))
-            icon_lbl.setAlignment(Qt.AlignCenter)
-            v.addWidget(icon_lbl)
-
-            name = str(self._unit_label_fn(result.unit_id) or "").strip()
-            if len(name) > 16:
-                name = name[:15] + "…"
-            name_lbl = QLabel(name)
-            name_lbl.setAlignment(Qt.AlignCenter)
-            name_lbl.setStyleSheet(f"color: {_theme.C['text']}; font-size: {dp(11)}px;")
-            v.addWidget(name_lbl)
-
-            runes_by_unit = {int(r.unit_id): (r.runes_by_slot or {}) for _, r in team_results}
-            artifacts_by_unit = {int(r.unit_id): (r.artifacts_by_type or {}) for _, r in team_results}
-            spd = self._unit_spd_fn(
-                result.unit_id,
-                [int(r.unit_id) for _, r in team_results],
-                runes_by_unit,
-                artifacts_by_unit,
-            )
-            spd_lbl = QLabel(f"SPD {int(spd)}")
-            spd_lbl.setAlignment(Qt.AlignCenter)
-            mono = _theme.C.get("mono_font", "")
-            mono_css = f"font-family: {mono}; " if mono else ""
-            spd_lbl.setStyleSheet(
-                f"color: {_theme.C['stat_val_color']}; font-size: {dp(11)}px; font-weight: bold; {mono_css}"
-            )
-            v.addWidget(spd_lbl)
-
-            self.team_icon_layout.addWidget(card)
-
-        self.team_icon_layout.addStretch(1)
+    def _select_member(self, item: QListWidgetItem | None, _previous=None) -> None:
+        self._render_details(item.data(Qt.UserRole) if item else None)
+        self.scroll.verticalScrollBar().setValue(0)
 
     def _grouped_results(self) -> List[Tuple[int, List[Tuple[int, GreedyUnitResult]]]]:
         indexed = [(int(idx), r) for idx, r in enumerate(self._results)]
@@ -329,82 +328,109 @@ class OptimizeResultDialog(QDialog):
             out.append((team_idx, arr))
         return out
 
-    def _team_unit_ids_for(self, result_key: int) -> List[int]:
-        team_results = self._team_results_for_key(int(result_key))
-        if team_results:
-            return [int(r.unit_id) for _, r in team_results]
-        return [int(r.unit_id) for r in self._results]
-
-    def _make_result_pane(self) -> tuple[QFrame, QVBoxLayout]:
-        pane = QFrame()
-        pane.setProperty("resultPane", True)
-        v = QVBoxLayout(pane)
-        v.setContentsMargins(dp(14), dp(12), dp(14), dp(12))
-        v.setSpacing(dp(8))
-        return pane, v
-
     def _render_details(self, result_key: int | None) -> None:
-        self._render_team_icon_bar(result_key)
-        self._current_uid = int(result_key) if result_key is not None else None
+        self._current_key = result_key
+        self._rune_grid = None
+        self._rune_cards = []
+        self._rune_columns = 0
 
         while self.detail_layout.count():
-            child = self.detail_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+            child = self.detail_layout.takeAt(0).widget()
+            if child is not None:
+                child.setParent(None)
+                child.deleteLater()
 
-        if result_key is None:
-            w = QWidget()
-            QVBoxLayout(w).addWidget(QLabel(tr("dlg.select_left")))
-            self.detail_layout.addWidget(w)
+        result = self._results_by_key.get(result_key)
+        if result is None or not result.ok:
+            state = QWidget()
+            layout = QVBoxLayout(state)
+            layout.setContentsMargins(dp(10), dp(8), dp(10), dp(8))
+            text = self._unit_label_fn(result.unit_id) if result is not None else tr("dlg.no_result")
+            title = QLabel(text)
+            title.setObjectName("ResultSectionTitle")
+            title.setTextFormat(Qt.PlainText)
+            title.setWordWrap(True)
+            layout.addWidget(title)
+            if result is not None:
+                label = QLabel(result.message or tr("label.error"))
+                label.setObjectName("ResultError")
+                label.setTextFormat(Qt.PlainText)
+                label.setWordWrap(True)
+                layout.addWidget(label)
+            self.detail_layout.addWidget(state)
             return
 
-        result = self._results_by_key.get(int(result_key))
-        if not result:
-            w = QWidget()
-            QVBoxLayout(w).addWidget(QLabel(tr("dlg.no_result")))
-            self.detail_layout.addWidget(w)
-            return
-
-        unit_id = int(result.unit_id)
-        team_unit_ids = self._team_unit_ids_for(int(result_key))
-        team_results = self._team_results_for_key(int(result_key))
-        runes_by_unit = {int(r.unit_id): (r.runes_by_slot or {}) for _, r in team_results} if team_results else {
-            int(r.unit_id): (r.runes_by_slot or {}) for r in self._results
-        }
-        artifacts_by_unit = {int(r.unit_id): (r.artifacts_by_type or {}) for _, r in team_results} if team_results else {
-            int(r.unit_id): (r.artifacts_by_type or {}) for r in self._results
-        }
+        unit_id = result.unit_id
+        team = self._teams[self.team_picker.currentData()]
+        team_unit_ids, runes_by_unit, artifacts_by_unit = self._team_loadout(team)
         total_stats = self._unit_stats_fn(unit_id, team_unit_ids, runes_by_unit, artifacts_by_unit)
-        base_stats = self._unit_base_stats_fn(unit_id)
-        leader_bonus = self._unit_leader_bonus_fn(unit_id, team_unit_ids)
-        totem_bonus = self._unit_totem_bonus_fn(unit_id)
-        before_stats: Dict[str, int] | None = None
-        if self._compare_enabled():
-            has_unit_baseline = bool(self._baseline_runes_by_unit.get(int(unit_id), {}))
-            has_unit_baseline = has_unit_baseline or bool(self._baseline_artifacts_by_unit.get(int(unit_id), {}))
-            if has_unit_baseline:
-                before_stats = self._unit_stats_fn(
-                    unit_id,
-                    team_unit_ids,
-                    self._baseline_runes_by_unit,
-                    self._baseline_artifacts_by_unit,
-                )
+        before_stats = None
+        if self._compare_enabled() and (
+            self._baseline_runes_by_unit.get(unit_id) or self._baseline_artifacts_by_unit.get(unit_id)
+        ):
+            before_stats = self._unit_stats_fn(
+                unit_id,
+                team_unit_ids,
+                self._baseline_runes_by_unit,
+                self._baseline_artifacts_by_unit,
+            )
 
-        stats_widget = self._build_stats_tab(
-            unit_id,
-            result,
-            base_stats,
+        stats = self._build_stats_tab(
+            unit_id, result,
+            self._unit_base_stats_fn(unit_id),
             total_stats,
-            leader_bonus,
-            totem_bonus,
+            self._unit_leader_bonus_fn(unit_id, team_unit_ids),
+            self._unit_totem_bonus_fn(unit_id),
             before_stats=before_stats,
         )
-        self.detail_layout.addWidget(stats_widget, 3)
+        self.detail_layout.addWidget(stats, 1, Qt.AlignTop)
 
-        if result.ok and result.runes_by_slot:
-            self.detail_layout.addWidget(self._build_runes_tab(result, unit_id), 4)
-        if result.ok and result.artifacts_by_type:
-            self.detail_layout.addWidget(self._build_artifacts_tab(result), 2)
+        if result.runes_by_slot or result.artifacts_by_type:
+            equipment = QWidget()
+            layout = QVBoxLayout(equipment)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(dp(14))
+            if result.runes_by_slot:
+                layout.addWidget(self._build_runes_tab(result))
+            if result.artifacts_by_type:
+                layout.addWidget(self._build_artifacts_tab(result))
+            self.detail_layout.addWidget(equipment, 2, Qt.AlignTop)
+        self._reflow_details()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "detail_layout"):
+            self._reflow_details()
+
+    def _reflow_details(self) -> None:
+        wide = self.width() >= dp(1000)
+        self.detail_layout.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
+        columns = 2 if self.width() < dp(1260) else 3
+        grid = self._rune_grid
+        if grid is None or columns == self._rune_columns:
+            return
+        self._rune_columns = columns
+        while grid.count():
+            grid.takeAt(0)
+        for column in range(3):
+            grid.setColumnStretch(column, int(column < columns))
+        for index, card in enumerate(self._rune_cards):
+            grid.addWidget(card, index // columns, index % columns)
+
+    @staticmethod
+    def _section(title: str, *, frame_name: str = "") -> tuple[QFrame, QVBoxLayout]:
+        frame = QFrame()
+        if frame_name:
+            frame.setObjectName(frame_name)
+        layout = QVBoxLayout(frame)
+        inset = dp(12) if frame_name else 0
+        layout.setContentsMargins(inset, inset, inset, inset)
+        layout.setSpacing(dp(8))
+        label = QLabel(title)
+        label.setObjectName("ResultSectionTitle")
+        label.setTextFormat(Qt.PlainText)
+        layout.addWidget(label)
+        return frame, layout
 
     def _build_stats_tab(
         self,
@@ -416,19 +442,19 @@ class OptimizeResultDialog(QDialog):
         totem_bonus: Dict[str, int],
         before_stats: Optional[Dict[str, int]] = None,
     ) -> QWidget:
-        w, v = self._make_result_pane()
-
-        label = self._unit_label_fn(unit_id)
-        title_text = label if result.ok else f"{label} ({tr('label.error')})"
-        title = QLabel(title_text)
-        title.setStyleSheet(
-            f"font-size: 10pt; font-weight: 700; color: {_theme.C['text']}; border: none;"
-        )
-        v.addWidget(title)
-        sep = QFrame()
-        sep.setFixedHeight(1)
-        sep.setStyleSheet(f"background: {_theme.C['card_border']}; border: none;")
-        v.addWidget(sep)
+        w, v = self._section(tr("result.stats_heading"), frame_name="ResultStats")
+        heading = QHBoxLayout()
+        icon = self._unit_icon_fn(unit_id)
+        if not icon.isNull():
+            portrait = QLabel()
+            portrait.setPixmap(icon.pixmap(dp(60), dp(60)))
+            heading.addWidget(portrait)
+        subtitle = QLabel(self._unit_label_fn(unit_id))
+        subtitle.setObjectName("ResultSecondary")
+        subtitle.setTextFormat(Qt.PlainText)
+        subtitle.setWordWrap(True)
+        heading.addWidget(subtitle, 1)
+        v.addLayout(heading)
 
         if self._show_extra_info:
             rune_ids = list((result.runes_by_slot or {}).values())
@@ -442,20 +468,14 @@ class OptimizeResultDialog(QDialog):
             eff_lbl.setStyleSheet(f"color: {_theme.C['text_dim']};")
             v.addWidget(eff_lbl)
 
-        if not result.ok:
-            msg = QLabel(result.message)
-            msg.setWordWrap(True)
-            v.addWidget(msg)
-            v.addStretch()
-            return w
-
         stat_keys = ["HP", "ATK", "DEF", "SPD", "CR", "CD", "RES", "ACC"]
         has_leader = any(leader_bonus.get(k, 0) != 0 for k in stat_keys)
         has_totem = any(totem_bonus.get(k, 0) != 0 for k in stat_keys)
         table = QTableWidget()
+        table.setObjectName("ResultStatTable")
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setSelectionMode(QAbstractItemView.NoSelection)
-        table.setAlternatingRowColors(True)
+        table.setShowGrid(False)
         table.verticalHeader().setVisible(False)
         table.setRowCount(len(stat_keys))
 
@@ -485,7 +505,7 @@ class OptimizeResultDialog(QDialog):
                 else:
                     it_delta.setForeground(QColor("#aaaaaa"))
                 table.setItem(i, 3, it_delta)
-        elif self._stats_detailed:
+        else:
             headers = [tr("header.stat"), tr("header.base"), tr("header.runes")]
             if has_totem:
                 headers.append(tr("header.totem"))
@@ -527,115 +547,108 @@ class OptimizeResultDialog(QDialog):
                 it_t = QTableWidgetItem(str(total))
                 it_t.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 table.setItem(i, total_col, it_t)
-        else:
-            table.setColumnCount(2)
-            table.setHorizontalHeaderLabels([tr("header.stat"), tr("header.value")])
-            for i, key in enumerate(stat_keys):
-                table.setItem(i, 0, QTableWidgetItem(_stat_label_tr(key)))
-                it_v = QTableWidgetItem(str(total_stats.get(key, 0)))
-                it_v.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                table.setItem(i, 1, it_v)
-
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        table.setWordWrap(False)
+        table.ensurePolished()
         table.resizeColumnsToContents()
-        table.setMaximumHeight(table.verticalHeader().length() + table.horizontalHeader().height() + 4)
+        table.setMinimumWidth(header.length() + dp(4))
+        header.setStretchLastSection(True)
+        w.setMinimumWidth(max(dp(350), table.minimumWidth() + dp(24)))
+        table.resizeRowsToContents()
+        table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        table.setFixedHeight(table.verticalHeader().length() + header.sizeHint().height() + dp(4))
         v.addWidget(table)
-        v.addStretch()
         return w
 
-    def _build_runes_tab(self, result: GreedyUnitResult, unit_id: int) -> QWidget:
-        w, v = self._make_result_pane()
-        _lbl = QLabel(tr("header.runes"))
-        _lbl.setStyleSheet(
-            f"font-size: 10pt; font-weight: 700; color: {_theme.C['text']}; border: none;"
-        )
-        v.addWidget(_lbl)
-        _sep = QFrame()
-        _sep.setFixedHeight(1)
-        _sep.setStyleSheet(f"background: {_theme.C['card_border']}; border: none;")
-        v.addWidget(_sep)
-
+    def _build_runes_tab(self, result: GreedyUnitResult) -> QWidget:
+        frame, layout = self._section(tr("header.runes"))
         grid = QGridLayout()
-        grid.setHorizontalSpacing(dp(10))
-        grid.setVerticalSpacing(dp(10))
-        # Hex-Anordnung wie im Spiel:
-        #              [ Slot 1 ]
-        # [ Slot 6 ]              [ Slot 2 ]
-        # [ Slot 5 ]              [ Slot 3 ]
-        #              [ Slot 4 ]
-        slot_positions = {
-            1: (0, 1),
-            2: (1, 2),
-            3: (2, 2),
-            4: (3, 1),
-            5: (2, 0),
-            6: (1, 0),
-        }
-        for slot, rune_id in (result.runes_by_slot or {}).items():
-            rune = self._rune_lookup.get(rune_id)
-            if not rune:
-                continue
-            pos = slot_positions.get(int(slot))
-            if not pos:
-                continue
-            grid.addWidget(self._build_rune_frame(rune, slot), pos[0], pos[1])
-        v.addLayout(grid)
-        v.addStretch()
-        return w
+        grid.setSpacing(dp(8))
+        layout.addLayout(grid)
+        self._rune_grid = grid
+        for slot in range(1, 7):
+            rune_id = (result.runes_by_slot or {}).get(slot)
+            rune = self._rune_lookup.get(rune_id) if rune_id else None
+            if rune is not None:
+                card = self._build_rune_frame(rune, slot)
+            else:
+                text = tr("result.unavailable_item", id=rune_id) if rune_id else tr("artifact.no_rune")
+                card = self._missing_equipment_card(tr("card.rune_slot", slot=slot), text, "runeCard")
+            self._rune_cards.append(card)
+        return frame
+
+    @staticmethod
+    def _missing_equipment_card(title: str, message: str, name: str) -> QFrame:
+        card = QFrame()
+        card.setObjectName(name)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(dp(10), dp(8), dp(10), dp(8))
+        layout.addWidget(QLabel(title))
+        note = QLabel(message)
+        note.setObjectName("ResultSecondary")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        layout.addStretch()
+        return card
 
     def _build_artifacts_tab(self, result: GreedyUnitResult) -> QWidget:
-        w, v = self._make_result_pane()
-        v.addWidget(QLabel(f"<b>{tr('ui.artifacts_title')}</b>"))
+        w, v = self._section(tr("ui.artifacts_title"))
+        row = QHBoxLayout()
+        row.setSpacing(dp(8))
+        v.addLayout(row)
 
         for art_type in (1, 2):
             aid = int((result.artifacts_by_type or {}).get(art_type, 0) or 0)
-            if aid <= 0:
-                continue
-            art = self._artifact_lookup.get(aid)
+            kind = _artifact_kind_label(art_type)
+            art = self._artifact_lookup.get(aid) if aid else None
             if art is None:
-                v.addWidget(QLabel(f"{_artifact_kind_label(art_type)}: {aid}"))
+                text = tr("result.unavailable_item", id=aid) if aid else tr("artifact.no_artifact")
+                row.addWidget(self._missing_equipment_card(kind, text, "artifactCard"), 1)
                 continue
 
             frame = QFrame()
             frame.setObjectName("artifactCard")
-            frame.setStyleSheet(
-                f"QFrame#artifactCard {{ border: 1px solid {_theme.C['card_border']}; "
-                f"border-radius: {dp(10)}px; background: {_theme.C['bg_mid']}; }}"
-            )
             fv = QVBoxLayout(frame)
             fv.setContentsMargins(dp(12), dp(10), dp(12), dp(10))
             fv.setSpacing(dp(4))
 
-            kind = _artifact_kind_label(art_type)
-            focus = ""
-            if art.pri_effect:
-                focus = ARTIFACT_MAIN_FOCUS_BY_EFFECT_ID.get(int(art.pri_effect[0] or 0), "")
-
             # Header row: kind + upgrade level
             _ah = QHBoxLayout()
             _ah.setSpacing(dp(6))
+            icon = _artifact_type_icon(art_type, _artifact_quality_tier(art), art)
+            if not icon.isNull():
+                icon_label = QLabel()
+                icon_label.setPixmap(icon.pixmap(dp(44), dp(44)))
+                _ah.addWidget(icon_label)
             _kind_lbl = QLabel(kind)
             _kind_lbl.setStyleSheet(
-                f"font-size: 9pt; font-weight: 600; color: {_theme.C['text_dim']}; border: none;"
+                f"font-size: 13pt; font-weight: 600; color: {_theme.C['text_dim']}; border: none;"
             )
             _ah.addWidget(_kind_lbl)
             _upg_lbl = QLabel(f"+{int(art.level or 0)}")
             _upg_lbl.setStyleSheet(
-                f"font-size: 8pt; color: {_theme.C['text_dim']}; border: none;"
+                f"font-size: 12pt; color: {_theme.C['text_dim']}; border: none;"
             )
             _ah.addWidget(_upg_lbl)
             _ah.addStretch()
             fv.addLayout(_ah)
-            _adiv = QFrame()
-            _adiv.setFixedHeight(1)
-            _adiv.setStyleSheet(f"background: {_theme.C['card_border']}; border: none;")
-            fv.addWidget(_adiv)
-
             owner_uid = int(art.occupied_id or 0)
             if owner_uid > 0:
                 owner = self._unit_label_fn(owner_uid)
+                owner_row = QHBoxLayout()
+                owner_icon = self._unit_icon_fn(owner_uid)
+                if not owner_icon.isNull():
+                    owner_portrait = QLabel()
+                    owner_portrait.setPixmap(owner_icon.pixmap(dp(32), dp(32)))
+                    owner_row.addWidget(owner_portrait)
                 owner_lbl = QLabel(tr("ui.current_on", owner=owner))
-                owner_lbl.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: 7pt;")
-                fv.addWidget(owner_lbl)
+                owner_lbl.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: 11pt;")
+                owner_lbl.setTextFormat(Qt.PlainText)
+                owner_lbl.setWordWrap(True)
+                owner_row.addWidget(owner_lbl, 1)
+                fv.addLayout(owner_row)
 
             if art.pri_effect:
                 _eid = int(art.pri_effect[0] or 0)
@@ -644,7 +657,7 @@ class OptimizeResultDialog(QDialog):
                 _main_text = f"{_focus} +{int(_val)}" if _focus else _artifact_effect_text(_eid, _val)
                 _main_lbl = QLabel(_main_text)
                 _main_lbl.setStyleSheet(
-                    f"font-size: 11pt; font-weight: bold; color: {_theme.C['text']}; "
+                    f"font-size: 16pt; font-weight: bold; color: {_theme.C['text']}; "
                     f"border: none; padding: {dp(2)}px 0 {dp(3)}px 0;"
                 )
                 fv.addWidget(_main_lbl)
@@ -663,23 +676,20 @@ class OptimizeResultDialog(QDialog):
                 for line in sec_lines:
                     lbl = QLabel(line)
                     lbl.setStyleSheet(
-                        f"font-size: 9pt; color: {_theme.C['text']}; border: none;"
+                        f"font-size: 13pt; color: {_theme.C['text']}; border: none;"
                     )
+                    lbl.setWordWrap(True)
                     fv.addWidget(lbl)
 
-            v.addWidget(frame)
+            fv.addStretch()
+            row.addWidget(frame, 1)
 
-        v.addStretch()
         return w
 
     def _build_rune_frame(self, rune: Rune, slot: int) -> QWidget:
         frame = QFrame()
         frame.setObjectName("runeCard")
-        frame.setStyleSheet(
-            f"QFrame#runeCard {{ border: 1px solid {_theme.C['card_border']}; "
-            f"border-radius: {dp(10)}px; background: {_theme.C['bg_mid']}; }}"
-        )
-        frame.setMinimumWidth(dp(215))
+        frame.setMinimumWidth(dp(185))
         main_v = QVBoxLayout(frame)
         main_v.setSpacing(dp(4))
         main_v.setContentsMargins(dp(12), dp(10), dp(12), dp(10))
@@ -700,7 +710,7 @@ class OptimizeResultDialog(QDialog):
         row1.setSpacing(dp(4))
         slot_lbl = QLabel(f"{tr('ui.slot')} {slot}")
         slot_lbl.setStyleSheet(
-            f"font-size: 8pt; font-weight: 600; color: {_theme.C['text_dim']}; "
+            f"font-size: 12pt; font-weight: 600; color: {_theme.C['text_dim']}; "
             f"background: transparent; border: none;"
         )
         row1.addWidget(slot_lbl)
@@ -709,12 +719,12 @@ class OptimizeResultDialog(QDialog):
             monster_icon = self._unit_icon_fn(owner_uid)
             if not monster_icon.isNull():
                 owner_icon_lbl = QLabel()
-                owner_icon_lbl.setPixmap(monster_icon.pixmap(dp(24), dp(24)))
+                owner_icon_lbl.setPixmap(monster_icon.pixmap(dp(40), dp(40)))
                 owner_icon_lbl.setStyleSheet("border: none; background: transparent;")
                 row1.addWidget(owner_icon_lbl)
         eff_lbl = QLabel(f"{eff:.1f}%")
         eff_lbl.setStyleSheet(
-            f"font-size: 8pt; font-weight: 700; color: {eff_color}; "
+            f"font-size: 12pt; font-weight: 700; color: {eff_color}; "
             f"background: transparent; border: none;"
         )
         row1.addWidget(eff_lbl)
@@ -725,20 +735,20 @@ class OptimizeResultDialog(QDialog):
         row2.setSpacing(dp(5))
         set_icon = self._set_icon_fn(rune.set_id)
         icon_lbl = QLabel()
-        icon_lbl.setFixedSize(dp(20), dp(20))
+        icon_lbl.setFixedSize(dp(40), dp(40))
         icon_lbl.setStyleSheet("border: none; background: transparent;")
         if not set_icon.isNull():
-            icon_lbl.setPixmap(set_icon.pixmap(dp(20), dp(20)))
+            icon_lbl.setPixmap(set_icon.pixmap(icon_lbl.size()))
         row2.addWidget(icon_lbl)
         set_name = SET_NAMES.get(rune.set_id, f"Set {rune.set_id}")
         set_lbl = QLabel(set_name)
         set_lbl.setStyleSheet(
-            f"font-size: 8pt; font-weight: 600; color: {_theme.C['accent']}; border: none;"
+            f"font-size: 12pt; font-weight: 600; color: {_theme.C['accent']}; border: none;"
         )
         row2.addWidget(set_lbl)
         upg_lbl = QLabel(f"+{int(rune.upgrade_curr or 0)}")
         upg_lbl.setStyleSheet(
-            f"font-size: 8pt; color: {_theme.C['text_dim']}; border: none;"
+            f"font-size: 12pt; color: {_theme.C['text_dim']}; border: none;"
         )
         row2.addWidget(upg_lbl)
         row2.addStretch()
@@ -749,20 +759,16 @@ class OptimizeResultDialog(QDialog):
             owner = self._unit_label_fn(owner_uid)
             owner_src = QLabel(tr("ui.current_on", owner=owner))
             owner_src.setStyleSheet(
-                f"color: {_theme.C['text_dim']}; font-size: 7pt; border: none;"
+                f"color: {_theme.C['text_dim']}; font-size: 11pt; border: none;"
             )
+            owner_src.setTextFormat(Qt.PlainText)
+            owner_src.setWordWrap(True)
             main_v.addWidget(owner_src)
-
-        # Hairline divider
-        div = QFrame()
-        div.setFixedHeight(1)
-        div.setStyleSheet(f"background: {_theme.C['card_border']}; border: none;")
-        main_v.addWidget(div)
 
         # Main stat
         main_lbl = QLabel(self._stat_label(rune.pri_eff))
         main_lbl.setStyleSheet(
-            f"font-size: 12pt; font-weight: bold; color: {_theme.C['text']}; "
+            f"font-size: 16pt; font-weight: bold; color: {_theme.C['text']}; "
             f"border: none; padding: {dp(2)}px 0 {dp(3)}px 0;"
         )
         main_v.addWidget(main_lbl)
@@ -772,7 +778,7 @@ class OptimizeResultDialog(QDialog):
         if pfx != "—":
             pfx_lbl = QLabel(f"{tr('ui.prefix')}: {pfx}")
             pfx_lbl.setStyleSheet(
-                f"font-size: 8pt; color: {_theme.C['text_dim']}; border: none;"
+                f"font-size: 12pt; color: {_theme.C['text_dim']}; border: none;"
             )
             main_v.addWidget(pfx_lbl)
 
@@ -786,7 +792,7 @@ class OptimizeResultDialog(QDialog):
             key = EFFECT_ID_TO_MAINSTAT_KEY.get(eff_id, f"Effect {eff_id}")
             total = value + grind
             base_text = self._rune_stat_text(key, total)
-            if self._runes_detailed and grind:
+            if grind:
                 pct = "%" if key in self._PCT_KEYS else ""
                 base_text += f" <span style='color: #FFD700;'>({value}+{grind}{pct})</span>"
             if gem_flag:
@@ -794,10 +800,11 @@ class OptimizeResultDialog(QDialog):
             lbl = QLabel(base_text)
             lbl.setTextFormat(Qt.RichText)
             lbl.setStyleSheet(
-                f"font-size: 9pt; color: {_theme.C['text']}; border: none;"
+                f"font-size: 13pt; color: {_theme.C['text']}; border: none;"
             )
             main_v.addWidget(lbl)
 
+        frame.setMinimumHeight(main_v.sizeHint().height())
         return frame
 
     _PCT_KEYS = {"HP%", "ATK%", "DEF%", "CR", "CD", "RES", "ACC"}
@@ -840,6 +847,5 @@ class OptimizeResultDialog(QDialog):
         return bool(self._compare_checkbox.isChecked())
 
     def _on_compare_toggle(self, _checked: bool) -> None:
-        if self._current_uid is None:
-            return
-        self._render_details(int(self._current_uid))
+        if self._current_key is not None:
+            self._render_details(self._current_key)

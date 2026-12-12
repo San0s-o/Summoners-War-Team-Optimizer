@@ -73,6 +73,14 @@ class OffOptimizerRequest:
     progress_callback: object | None = None
 
 
+@dataclass(frozen=True)
+class MirrorTurn:
+    side: str
+    unit_id: int
+    tick: int
+    atb_pct: float
+
+
 @dataclass
 class MirrorTuneResult:
     ok: bool
@@ -81,6 +89,7 @@ class MirrorTuneResult:
     offense_first_round: List[int] = field(default_factory=list)
     first_cut_by_uid: int = 0
     recommended_min_speed_by_uid: Dict[int, int] = field(default_factory=dict)
+    turns: List[MirrorTurn] = field(default_factory=list)
 
 
 @dataclass
@@ -137,7 +146,7 @@ def _simulate_mirror_opening(
     spd_buff_increase_pct_by_unit: Dict[int, float] | None = None,
     max_actions: int = 24,
     atb_gain_per_tick_pct: float = 7.0,
-) -> List[str]:
+) -> List[MirrorTurn]:
     order = [int(uid) for uid in (expected_order or []) if int(uid) > 0 and int(speed_by_uid.get(int(uid), 0) or 0) > 0]
     units: List[tuple[str, int]] = [("off", uid) for uid in order] + [("def", uid) for uid in order]
     if not units:
@@ -149,7 +158,9 @@ def _simulate_mirror_opening(
     position = {_side_label(side, uid): (side_pos[side], idx) for idx, (side, uid) in enumerate(units)}
     buff_inc = {int(uid): float(v) for uid, v in dict(spd_buff_increase_pct_by_unit or {}).items()}
     gain_ratio = float(atb_gain_per_tick_pct) / 100.0
-    out: List[str] = []
+    turns: List[MirrorTurn] = []
+    current_tick = 0
+    effects = turn_effects_by_unit or {}
 
     def _gain(label: str, uid: int) -> float:
         speed = float(int(speed_by_uid.get(int(uid), 0) or 0))
@@ -161,7 +172,7 @@ def _simulate_mirror_opening(
         return float(gain_ratio * speed * mult)
 
     for _ in range(max(24, int(max_actions) * 20)):
-        if len(out) >= int(max_actions):
+        if len(turns) >= int(max_actions):
             break
         gains = {_side_label(side, uid): _gain(_side_label(side, uid), uid) for side, uid in units}
         ticks_needed: Dict[str, int] = {}
@@ -182,6 +193,7 @@ def _simulate_mirror_opening(
         min_ticks = min(ticks_needed.values()) if ticks_needed else 10**9
         if min_ticks >= 10**9:
             break
+        current_tick += min_ticks
         if min_ticks > 0:
             for label, gain in gains.items():
                 atb[label] = float(atb.get(label, 0.0) + (gain * float(min_ticks)))
@@ -201,27 +213,23 @@ def _simulate_mirror_opening(
                 -int(position.get(label, (9, 999))[1]),
             ),
         )
-        out.append(str(actor))
+        side, uid_text = actor.split(":", 1)
+        uid = int(uid_text)
+        turns.append(MirrorTurn(side, uid, current_tick, atb[actor]))
         acted_once[actor] = True
         atb[actor] = max(0.0, float(atb.get(actor, 0.0)) - 100.0)
-        side_s, uid_s = actor.split(":", 1)
-        uid = int(uid_s)
-        effect = dict(turn_effects_by_unit or {}).get(int(uid))
+        effect = effects.get(uid)
         if effect is None:
             continue
-        side_labels = [_side_label(side_s, oid) for oid in order]
         boost = max(0.0, float(effect.atb_boost_pct or 0.0))
-        if boost > 0.0:
-            for label in side_labels:
-                if label == actor and not bool(effect.include_caster):
-                    continue
-                atb[label] = float(atb.get(label, 0.0) + boost)
-        if bool(effect.applies_spd_buff):
-            for label in side_labels:
-                if label == actor and not bool(effect.include_caster):
-                    continue
+        for ally in order:
+            if ally == uid and not effect.include_caster:
+                continue
+            label = _side_label(side, ally)
+            atb[label] += boost
+            if effect.applies_spd_buff:
                 spd_buff_active[label] = True
-    return out
+    return turns
 
 
 def evaluate_mirror_tune(
@@ -242,25 +250,24 @@ def evaluate_mirror_tune(
         if int(uid) in by_uid
     }
     buff_inc = _spd_buff_increase_pct_by_unit(artifacts_by_unit, dict(artifact_lookup or {}))
-    observed = _simulate_mirror_opening(
+    turns = _simulate_mirror_opening(
         expected_order=order,
         speed_by_uid=speed_by_uid,
         turn_effects_by_unit=dict(turn_effects_by_unit or {}),
         spd_buff_increase_pct_by_unit=buff_inc,
         max_actions=max(6, len(order) * 2),
     )
+    observed = [_side_label(turn.side, turn.unit_id) for turn in turns]
     off_round: List[int] = []
     first_cut = 0
-    for label in observed:
-        side, uid_s = str(label).split(":", 1)
-        uid = int(uid_s)
-        if side == "off":
-            if uid not in off_round:
-                off_round.append(int(uid))
+    for turn in turns:
+        if turn.side == "off":
+            if turn.unit_id not in off_round:
+                off_round.append(turn.unit_id)
             if len(off_round) >= len(order):
                 break
         else:
-            first_cut = int(uid)
+            first_cut = turn.unit_id
             break
 
     strategy_key = str(strategy or STRATEGY_FIRST_TURN).strip().lower()
@@ -273,6 +280,7 @@ def evaluate_mirror_tune(
             observed_order=observed,
             offense_first_round=off_round,
             first_cut_by_uid=0 if ok else int(first_cut),
+            turns=turns,
         )
 
     ok = off_round == order and int(first_cut) == 0
@@ -291,6 +299,7 @@ def evaluate_mirror_tune(
         offense_first_round=off_round,
         first_cut_by_uid=int(first_cut),
         recommended_min_speed_by_uid=rec,
+        turns=turns,
     )
 
 
@@ -360,6 +369,7 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
             break
         greedy_req = GreedyRequest(
             mode=OFF_OPTIMIZER_MODE,
+            equipped_rune_mode=req.pool_mode,
             unit_ids_in_order=order,
             time_limit_per_unit_s=float(req.time_limit_per_unit_s),
             workers=int(req.workers or 1),

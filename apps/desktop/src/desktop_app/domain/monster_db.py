@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Optional, Any, List, Tuple
 
+from desktop_app.domain.monster_catalog import CATALOG_FILENAME, decode_catalog
+
 
 @dataclass(frozen=True)
 class LeaderSkill:
@@ -52,10 +54,14 @@ class MonsterDB:
       ]
     }
     """
-    def __init__(self, db_path: str | Path, meta_path: str | Path | None = None):
+    def __init__(
+        self, db_path: str | Path, meta_path: str | Path | None = None, *, catalog_dir: Path | None = None
+    ):
         self.db_path = Path(db_path)
         self.meta_path = Path(meta_path) if meta_path else self.db_path.with_name("monster_meta.json")
         self.skill_defs_path = self.db_path.with_name("skill_defs.json")
+        self.catalog_dir = catalog_dir
+        self.catalog_loaded = False
         self._by_id: Dict[int, MonsterInfo] = {}
         # SW com2us skill ID → max_level / icon_filename / name (from skill_defs.json)
         self.skill_max_levels: Dict[int, int] = {}
@@ -73,11 +79,19 @@ class MonsterDB:
         self.skill_descriptions = {}
         self.skill_upgrade_lines = {}
         self.skill_slots = {}
-        self._load_skill_defs()
-        if not self.db_path.exists():
-            return
-        meta_by_id = self._load_meta_by_id()
-        raw = json.loads(self.db_path.read_text(encoding="utf-8", errors="replace"))
+        raw = None
+        if self.catalog_dir is not None:
+            try:
+                raw = decode_catalog((self.catalog_dir / CATALOG_FILENAME).read_bytes())
+            except (OSError, EOFError, ValueError):
+                pass
+        self.catalog_loaded = raw is not None
+        self._load_skill_defs(raw)
+        if raw is None:
+            if not self.db_path.exists():
+                return
+            raw = json.loads(self.db_path.read_text(encoding="utf-8", errors="replace"))
+        meta_by_id = {} if self.catalog_loaded else self._load_meta_by_id()
         for m in raw.get("monsters", []) or []:
             try:
                 mid = int(m.get("com2us_id") or 0)
@@ -90,7 +104,7 @@ class MonsterDB:
                     name=str(m.get("name") or "").strip() or f"#{mid}",
                     element=str(m.get("element") or "Unknown").strip() or "Unknown",
                     archetype=str(m.get("archetype") or "Unknown").strip() or "Unknown",
-                    icon=str(m.get("icon") or "").strip(),
+                    icon=f"icons/{mid}.png" if self.catalog_loaded else str(m.get("icon") or "").strip(),
                     leader_skill=ls,
                     turn_effect_capabilities=self._parse_turn_effect_capabilities(m),
                     base_stars=self._safe_int(meta.get("base_stars") or m.get("base_stars"), 0),
@@ -106,12 +120,22 @@ class MonsterDB:
             except Exception:
                 continue
 
-    def _load_skill_defs(self) -> None:
+    def asset_path(self, relative: str | Path, bundled_dir: Path | None = None) -> Path | None:
+        path = Path(relative)
+        if path.anchor or ".." in path.parts:
+            return None
+        if self.catalog_loaded and self.catalog_dir is not None:
+            cached = self.catalog_dir / path
+            if cached.is_file():
+                return cached
+        bundled = (bundled_dir or self.db_path.parent) / path
+        return bundled if bundled.is_file() else None
+
+    def _load_skill_defs(self, raw: dict | None = None) -> None:
         """Load skill_defs.json (SW com2us_id → max_level + icon_filename)."""
-        if not self.skill_defs_path.exists():
-            return
         try:
-            raw = json.loads(self.skill_defs_path.read_text(encoding="utf-8", errors="replace"))
+            if raw is None:
+                raw = json.loads(self.skill_defs_path.read_text(encoding="utf-8", errors="replace"))
             skills = raw.get("skills") or {}
             for key, entry in skills.items():
                 if not isinstance(entry, dict):

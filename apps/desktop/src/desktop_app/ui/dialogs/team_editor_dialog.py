@@ -56,7 +56,7 @@ class TeamEditorDialog(QDialog):
 
         control_row = QHBoxLayout()
         self.unit_combo = QComboBox()
-        self.unit_combo.setIconSize(QSize(dp(32), dp(32)))
+        self.unit_combo.setIconSize(QSize(dp(48), dp(48)))
         control_row.addWidget(self.unit_combo, 1)
         self.btn_add_unit = QPushButton(tr("btn.add"))
         self.btn_add_unit.clicked.connect(self._add_unit_from_combo)
@@ -67,7 +67,7 @@ class TeamEditorDialog(QDialog):
         layout.addLayout(control_row)
 
         self.unit_list = QListWidget()
-        self.unit_list.setIconSize(QSize(dp(32), dp(32)))
+        self.unit_list.setIconSize(QSize(dp(48), dp(48)))
         layout.addWidget(self.unit_list, 1)
 
         self._populate_unit_combo()

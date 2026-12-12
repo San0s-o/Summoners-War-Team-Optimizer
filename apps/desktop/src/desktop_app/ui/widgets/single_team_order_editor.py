@@ -63,14 +63,14 @@ class SingleTeamOrderEditor(QWidget):
         show_speed_lead_controls: bool,
         preset_store: BuildStore,
         unit_icon_fn: Callable[[int], QIcon],
-        skill_icons_dir: Path | None = None,
+        skill_icon_path: Callable[[str], Path | None] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.mode = mode
         self._preset_store = preset_store
         self._unit_icon_fn = unit_icon_fn
-        self._skill_icons_dir = skill_icons_dir
+        self._skill_icon_path = skill_icon_path
         self._team_size = max(1, int(team_size))
         self._unit_rows = list(unit_rows)
         self._show_turn_effect_controls = bool(show_turn_effect_controls)
@@ -400,7 +400,7 @@ class SingleTeamOrderEditor(QWidget):
         """Left navigation: plain QListWidget — one item per team, matching optimizer style."""
         nav = QListWidget()
         nav.setFixedWidth(dp(250))
-        nav.setIconSize(QSize(dp(32), dp(32)))
+        nav.setIconSize(QSize(dp(46), dp(46)))
 
         for t_idx, team_units in enumerate(teams):
             title = self.team_title(t_idx)
@@ -426,7 +426,7 @@ class SingleTeamOrderEditor(QWidget):
         toggle_btn.setStyleSheet(
             "QPushButton { text-align: left; padding: 4px 8px;"
             f" border: 1px solid {c['border']}; border-radius: {dp(6)}px;"
-            f" background: {c['bg_input']}; color: {c['text_dim']}; font-size: {dp(11)}px; }}"
+            f" background: {c['bg_input']}; color: {c['text_dim']}; font-size: 11pt; }}"
             f"QPushButton:hover {{ color: {c['text']}; }}"
             f"QPushButton:checked {{ color: {c['text']}; border-color: {c['accent']}; }}"
         )
@@ -552,7 +552,7 @@ class SingleTeamOrderEditor(QWidget):
             icon_lbl = QLabel()
             icon = self._unit_icon_fn(uid)
             if not icon.isNull():
-                icon_lbl.setPixmap(icon.pixmap(dp(22), dp(22)))
+                icon_lbl.setPixmap(icon.pixmap(dp(34), dp(34)))
             unit_row.addWidget(icon_lbl)
             unit_row.addWidget(QLabel(str(label)), 1)
 
@@ -717,7 +717,7 @@ class SingleTeamOrderEditor(QWidget):
         icon_lbl = QLabel()
         icon = self._unit_icon_fn(uid)
         if not icon.isNull():
-            icon_lbl.setPixmap(icon.pixmap(dp(44), dp(44)))
+            icon_lbl.setPixmap(icon.pixmap(dp(56), dp(56)))
         icon_lbl.setAlignment(Qt.AlignVCenter)
         row_layout.addWidget(icon_lbl, 0, Qt.AlignVCenter)
 
@@ -726,14 +726,14 @@ class SingleTeamOrderEditor(QWidget):
         info_col.setAlignment(Qt.AlignVCenter)
 
         name_lbl = QLabel(str(label))
-        name_lbl.setStyleSheet(f"font-weight: bold; font-size: {dp(12)}px;")
+        name_lbl.setStyleSheet(f"font-weight: bold; font-size: 12pt;")
         name_lbl.setWordWrap(False)
         info_col.addWidget(name_lbl)
 
         if min_spd_val > 0:
             spd_lbl = QLabel(f"min SPD {min_spd_val}")
             spd_lbl.setStyleSheet(
-                f"color: {c['text_dim']}; font-size: {dp(10)}px;"
+                f"color: {c['text_dim']}; font-size: 11pt;"
             )
             info_col.addWidget(spd_lbl)
 
@@ -748,7 +748,7 @@ class SingleTeamOrderEditor(QWidget):
         tick_h.setSpacing(dp(4))
 
         tick_lbl = QLabel(tr("label.spd_tick_short"))
-        tick_lbl.setStyleSheet(f"color: {c['text_dim']}; font-size: {dp(9)}px;")
+        tick_lbl.setStyleSheet(f"color: {c['text_dim']}; font-size: 11pt;")
         tick_h.addWidget(tick_lbl, 0, Qt.AlignVCenter)
         self._tick_labels.append(tick_lbl)
         self._tick_widgets.append(tick_widget)
@@ -759,7 +759,7 @@ class SingleTeamOrderEditor(QWidget):
         row_layout.addWidget(tick_widget, 0, Qt.AlignVCenter)
         row_layout.addStretch(1)
 
-        row_min_height = max(dp(62), dp(44) + dp(16))
+        row_min_height = max(row_widget.sizeHint().height(), dp(72))
         row_widget.setMinimumHeight(row_min_height)
         return row_widget, row_min_height
 
@@ -768,10 +768,10 @@ class SingleTeamOrderEditor(QWidget):
         lw.setDragDropMode(QAbstractItemView.InternalMove)
         lw.setDefaultDropAction(Qt.MoveAction)
         lw.setSelectionMode(QAbstractItemView.SingleSelection)
-        lw.setIconSize(QSize(dp(44), dp(44)))
+        lw.setIconSize(QSize(dp(56), dp(56)))
         lw.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sorted_units = self._sorted_team_units(team_units)
-        lw.setMinimumHeight(max(dp(80), len(sorted_units) * dp(62) + dp(14)))
+        lw.setMinimumHeight(max(dp(80), len(sorted_units) * dp(72) + dp(14)))
         for uid, label, spd_tick, min_spd_val in sorted_units:
             it = QListWidgetItem()
             it.setData(Qt.UserRole, int(uid))
@@ -859,10 +859,10 @@ class SingleTeamOrderEditor(QWidget):
             self._syncing_focus_selection = False
 
     def _load_skill_icon(self, icon_filename: str) -> QIcon | None:
-        if not icon_filename or not self._skill_icons_dir:
+        if not icon_filename or not self._skill_icon_path:
             return None
-        path = self._skill_icons_dir / icon_filename
-        if not path.exists():
+        path = self._skill_icon_path(icon_filename)
+        if path is None:
             return None
         pix = QPixmap(str(path))
         if pix.isNull():

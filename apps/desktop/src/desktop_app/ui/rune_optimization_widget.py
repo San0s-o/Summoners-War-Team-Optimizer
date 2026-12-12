@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QComboBox,
@@ -183,9 +183,9 @@ class _RuneCardDelegate(CardDelegate):
         x, y, w = r.left(), r.top(), r.width()
 
         # header: set badge, set + quality, level + slot
-        badge = dp(42)
+        badge = dp(50)
         icon = self._set_icon_fn(int(row.rune.set_id or 0)) if self._set_icon_fn else QIcon()
-        draw_badge(p, QRectF(x, y, badge, badge), icon, row.quality_colour)
+        draw_badge(p, QRectF(x, y, badge, badge), icon, row.quality_colour, icon_scale=0.84)
         tx = x + badge + dp(10)
         right_w = dp(64)
         draw_text(p, QRectF(tx, y, w - badge - dp(10) - right_w, badge / 2), row.set_name, font(base, 1.5, True), text)
@@ -221,7 +221,7 @@ class _RuneCardDelegate(CardDelegate):
 
         # footer: wearer + efficiency, bar with the Legend-max reach
         bar_h = dp(6)
-        foot_h = dp(24)
+        foot_h = dp(36)
         fy = r.bottom() - bar_h - dp(6) - foot_h
         eff_w = dp(76)
         if row.monster_uid and self._monster_icon_fn:
@@ -229,7 +229,7 @@ class _RuneCardDelegate(CardDelegate):
             draw_text(p, QRectF(x + foot_h + dp(8), fy, w - foot_h - dp(8) - eff_w, foot_h), row.monster, font(base), text)
         draw_text(p, QRectF(r.right() - eff_w, fy, eff_w, foot_h), f"{row.eff:.1f}%", font(base, 3.0, True),
                   eff_colour(row.eff), Qt.AlignRight | Qt.AlignVCenter)
-        max_w = dp(70)
+        max_w = dp(88)
         draw_eff_bar(p, QRectF(x, r.bottom() - bar_h, w - max_w - dp(8), bar_h), row.eff, row.legend_max)
         draw_text(p, QRectF(r.right() - max_w, r.bottom() - dp(14), max_w, dp(14)),
                   tr("rune_opt.card_max", v=f"{row.legend_max:.1f}"), font(base, -1.0), dim, Qt.AlignRight | Qt.AlignVCenter)
@@ -257,7 +257,7 @@ class RuneOptimizationWidget(QWidget):
 
         self._search_box = QLineEdit()
         self._search_box.textChanged.connect(self._on_search_changed)
-        filter_frame, fb = filter_bar(self._search_box)
+        filter_frame, search_row, fb = filter_bar(self._search_box)
 
         def _dim_label() -> QLabel:
             lbl = QLabel("")
@@ -266,41 +266,43 @@ class RuneOptimizationWidget(QWidget):
 
         self.lbl_filter_set = _dim_label()
         self.combo_filter_set = QComboBox()
-        self.combo_filter_set.setMinimumWidth(dp(150))
+        self.combo_filter_set.setIconSize(QSize(dp(30), dp(30)))
+        self.combo_filter_set.setMinimumWidth(dp(130))
         self.combo_filter_set.currentIndexChanged.connect(self._on_filters_changed)
         fb.addWidget(self.combo_filter_set)
 
         self.lbl_filter_slot = _dim_label()
         self.combo_filter_slot = QComboBox()
-        self.combo_filter_slot.setMinimumWidth(dp(80))
+        self.combo_filter_slot.setMinimumWidth(dp(72))
         self.combo_filter_slot.currentIndexChanged.connect(self._on_filters_changed)
         fb.addWidget(self.combo_filter_slot)
 
         self.lbl_filter_monster = _dim_label()
         self.combo_filter_monster = _UnitSearchComboBox()
-        self.combo_filter_monster.setMinimumWidth(dp(190))
+        self.combo_filter_monster.setMinimumWidth(dp(160))
         self.combo_filter_monster.currentIndexChanged.connect(self._on_filters_changed)
         fb.addWidget(self.combo_filter_monster)
 
         self.lbl_sort = _dim_label()
         self.combo_sort = QComboBox()
-        self.combo_sort.setMinimumWidth(dp(170))
+        self.combo_sort.setMinimumWidth(dp(140))
         self.combo_sort.currentIndexChanged.connect(self._on_filters_changed)
         fb.addWidget(self.combo_sort)
 
         self.btn_reset_filters = QPushButton("")
         self.btn_reset_filters.setProperty("ghost", True)
         self.btn_reset_filters.clicked.connect(self._on_reset_filters)
-        fb.addWidget(self.btn_reset_filters)
+        search_row.addWidget(self.btn_reset_filters)
 
         fb.addStretch(1)
 
+        search_row.addStretch(1)
         self.lbl_info = QLabel("")
-        fb.addWidget(self.lbl_info)
+        search_row.addWidget(self.lbl_info)
 
         layout.addWidget(filter_frame)
 
-        self.view = CardGridView(min_card_width=dp(300), card_height=dp(222))
+        self.view = CardGridView(min_card_width=dp(300), card_height=dp(244))
         self.model = CardListModel(_row_tooltip, self.view)
         self.view.setModel(self.model)
         self.view.setItemDelegate(_RuneCardDelegate(self.view, rune_set_icon_fn, monster_icon_fn))

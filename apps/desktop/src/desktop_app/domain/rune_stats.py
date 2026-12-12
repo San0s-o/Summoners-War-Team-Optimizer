@@ -1,0 +1,45 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Any
+
+
+def read_stats(path: Path, monster_id: int) -> dict[str, Any]:
+    try:
+        with path.open("rb") as file:
+            data = file.read(65537)
+        stats = json.loads(data) if len(data) <= 65536 else None
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(stats, dict) or stats.get("monster_id") != monster_id:
+        return {}
+    return stats
+
+
+def write_stats_file(path: Path, data: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            file.write(data)
+            file.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def cloud_stats_path(data_dir: Path, server_id: int, monster_id: int) -> Path:
+    return data_dir / "cloud-rune-stats" / str(server_id) / f"{monster_id}.json"
+
+
+def available_stats(data_dir: Path, server_id: int, monster_id: int) -> dict[str, Any]:
+    local = read_stats(data_dir / "swex-inbox" / "rune-stats" / f"{monster_id}.json", monster_id)
+    cloud = read_stats(cloud_stats_path(data_dir, server_id, monster_id), monster_id)
+
+    def priority(stats: dict[str, Any]) -> tuple[bool, int]:
+        observed_at = stats.get("observed_at")
+        return bool(server_id and stats.get("server_id") == server_id), observed_at if type(observed_at) is int else 0
+
+    return max((local, cloud), key=priority)

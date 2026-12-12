@@ -44,6 +44,19 @@ Die App ist in Gruppen-Tabs organisiert. Viele Tabs haben Unter-Tabs (Aktuell / 
 
 Exportiere deinen Summoners War Account als JSON (z.B. via SWEX) und importiere die Datei über den **Einstellungen**-Tab oder direkt über den Import-Button.
 
+Mit dem optionalen [SWEX-Plugin](apps/swex-plugin/README.md) übernimmt SWTO einen vollständigen Account-Export nach dem Login automatisch aus einem lokalen Ordner. Das Plugin wird in SWEX aktiviert.
+
+Der Monster- und Skillkatalog wird nach dem App-Start im Hintergrund geprüft. Unter **Einstellungen → Updates** kannst du die Prüfung direkt starten. Ein neuer Datenstand wird beim nächsten App-Start verwendet. Der GitHub-Workflow [Publish monster catalog](.github/workflows/monster-catalog.yml) aktualisiert das separate Datenpaket täglich und lässt sich auch manuell auslösen. Er startet den kostenlosen Standard-Runner nur in einem öffentlichen Repository. In privaten oder internen Repositorys wird der Job übersprungen.
+
+Das Datenpaket lässt sich mit `requests` und `tqdm` auch lokal in PowerShell erstellen.
+
+```powershell
+$env:PYTHONPATH = 'apps/desktop/src'
+python -m desktop_app.tools.publish_monster_catalog --out catalog
+```
+
+Die App lädt `monster-catalog.json.gz` und `monster-catalog.sha256` aus dem öffentlichen Vorabrelease `monster-data-v1`. Beide Dateien können dort gemeinsam hochgeladen werden. Wenn das Datenpaket fehlt, verwendet die App den vorhandenen lokalen Katalog.
+
 ### 2. Übersicht prüfen
 
 Im Tab **Übersicht** siehst du:
@@ -81,6 +94,8 @@ Wechsle zum **Builder**-Unter-Tab des gewünschten Modus:
 - **Aktuelle Arena-Def übernehmen** / **Arena-Offense Decks übernehmen** – lädt Ingame-Daten
 
 ### 5. Builds konfigurieren
+
+Der Button **Optimieren** funktioniert auch ohne Build-Preset. In diesem Fall bewertet der Optimizer vollständige Sets anhand deiner verfügbaren Runen, der Monsterrolle, vorhandener Set-Empfehlungen und bereits ausgerüsteter Sets. Eigene Set-Vorgaben gelten weiterhin.
 
 Klicke auf **Builds...** um pro Monster festzulegen:
 

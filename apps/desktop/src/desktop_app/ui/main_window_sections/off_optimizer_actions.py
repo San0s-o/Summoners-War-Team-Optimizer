@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from html import escape
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -10,6 +11,7 @@ from desktop_app.domain.optimization_store import SavedOptimization, SavedUnitRe
 from desktop_app.engine.off_optimizer import (
     OFF_OPTIMIZER_MAX_TEAM_SIZE,
     OFF_OPTIMIZER_MODE,
+    MirrorTurn,
     OpeningTurnEffect,
     STRATEGY_BOOSTED_DAMAGE,
     STRATEGY_FIRST_TURN,
@@ -19,6 +21,7 @@ from desktop_app.engine.off_optimizer import (
     optimize_off_optimizer,
 )
 from desktop_app.i18n import tr
+from desktop_app.ui import theme
 from desktop_app.ui.dialogs.build_dialog import BuildDialog
 from desktop_app.ui.toast import show_toast
 from desktop_app.ui.main_window_sections import optimizer_context as ctx
@@ -119,13 +122,38 @@ def _result_summary(window, ids: List[int], results, tune, strategy: str) -> Tup
     return " · ".join(parts), False
 
 
-def _turn_order_text(window, tune, unit_count: int) -> str:
-    labels = []
-    for label in list(getattr(tune, "observed_order", []) or [])[: max(6, unit_count * 2)]:
-        side, uid_s = str(label).split(":", 1)
-        side_txt = tr("off.side_off") if side == "off" else tr("off.side_mirror")
-        labels.append(f"{side_txt} {_short_name(window, int(uid_s))}")
-    return tr("off.turn_order", order=" → ".join(labels)) if labels else ""
+def _opening_turn_text(window, turn: MirrorTurn) -> str:
+    return tr(
+        "off.opening_turn",
+        tick=turn.tick,
+        side=tr("off.side_off" if turn.side == "off" else "off.side_mirror"),
+        name=_short_name(window, turn.unit_id),
+        atb=f"{turn.atb_pct:.1f}",
+    )
+
+
+def refresh_opening_turns(window) -> None:
+    tune = window.off_optimizer_tune
+    label = window.off_optimizer_opening
+    turns = tune.turns if tune else []
+    label.setVisible(bool(turns))
+    if not turns:
+        label.clear()
+        return
+    entries = []
+    for turn in turns:
+        color = theme.C["accent" if turn.side == "off" else "orange"]
+        entries.append(f'<span style="color: {color}">{escape(_opening_turn_text(window, turn))}</span>')
+    label.setText(f"<b>{escape(tr('off.last_opening_title'))}</b><br>" + " &nbsp;→&nbsp; ".join(entries))
+
+
+def clear_result_preview(window) -> None:
+    window.off_optimizer_tune = None
+    refresh_opening_turns(window)
+    window.lbl_off_optimizer_validate.setToolTip("")
+    window.off_optimizer_result_cards.render_from_selections(
+        [], window.account, window.monster_db, window.assets_dir
+    )
 
 
 def _speed_lead_pct_by_uid(window, unit_ids: List[int]) -> Dict[int, int]:
@@ -250,7 +278,7 @@ def on_edit_presets(window) -> None:
         order_speed_leaders=[int(getattr(window, "off_optimizer_speed_lead_uid", 0) or 0)],
         order_speed_lead_pct_by_unit=speed_lead_pct_by_uid,
         order_speed_lead_pct_by_team=[int(getattr(window, "off_optimizer_speed_lead_pct", 0) or 0)],
-        skill_icons_dir=str(window.assets_dir / "skills"),
+        skill_icon_path=lambda name: window.monster_db.asset_path(Path("skills") / name, window.assets_dir),
         current_rune_mode="arena" if _current_pool_mode(window) == "arena" else "siege",
     )
     if dlg.exec() != QDialog.Accepted:
@@ -351,9 +379,11 @@ def on_optimize(window) -> None:
     summary, reached = _result_summary(window, ids, results, tune, strategy)
     lines = [summary]
     lines += [f"• {_short_name(window, int(r.unit_id))}: {r.message}" for r in results if not r.ok]
-    order_text = _turn_order_text(window, tune, len(ids))
-    if order_text:
-        lines.append(order_text)
+    window.off_optimizer_tune = tune
+    refresh_opening_turns(window)
+    if tune and tune.turns:
+        lines.append(tr("off.opening_title"))
+        lines.extend(_opening_turn_text(window, turn) for turn in tune.turns)
     if opt is not None and str(getattr(opt, "message", "") or ""):
         lines.append(tr("off.details", details=str(opt.message)))
     full_msg = "\n".join(lines)

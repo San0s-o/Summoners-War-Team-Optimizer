@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import sys
+from functools import lru_cache
 from typing import Callable, Optional
 
 import numpy as np
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
+from PySide6.QtCore import QPointF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -110,6 +111,28 @@ _MAIN_PROP_LABEL_KEYS: dict[int, str] = {
 }
 
 
+@lru_cache(maxsize=1)
+def relic_icon() -> QIcon:
+    """Original crystal mark used for the SWTO relic views."""
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(QPen(QColor("#e6bc76"), 2))
+    painter.setBrush(QColor("#3a2831"))
+    painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in (
+        (32, 4), (54, 18), (54, 43), (32, 59), (10, 43), (10, 18),
+    )]))
+    painter.setBrush(QColor("#a45c93"))
+    painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in (
+        (32, 11), (46, 28), (32, 51), (18, 28),
+    )]))
+    painter.drawLine(QPointF(18, 28), QPointF(46, 28))
+    painter.drawLine(QPointF(32, 11), QPointF(32, 51))
+    painter.end()
+    return QIcon(pixmap)
+
+
 def _main_property_text(relic: Relic) -> str:
     key = _MAIN_PROP_LABEL_KEYS.get(int(relic.main_property_type or 0))
     label = tr(key) if key else tr("relic_opt.main.unknown")
@@ -187,32 +210,34 @@ class RelicOverviewWidget(QWidget):
         self._search_box = QLineEdit()
         self._search_box.setPlaceholderText(tr("relic_opt.search_placeholder"))
         self._search_box.textChanged.connect(self._on_search_changed)
-        filter_frame, top = filter_bar(self._search_box)
+        filter_frame, search_row, filters = filter_bar(self._search_box)
         self.lbl_filter_main = QLabel("")
-        top.addWidget(self.lbl_filter_main)
+        filters.addWidget(self.lbl_filter_main)
         self.combo_filter_main = QComboBox()
         self.combo_filter_main.setMinimumWidth(dp(120))
         self.combo_filter_main.currentIndexChanged.connect(self._on_filters_changed)
-        top.addWidget(self.combo_filter_main)
+        filters.addWidget(self.combo_filter_main)
+        filters.addStretch(1)
         self.btn_reset_filters = QPushButton("")
         self.btn_reset_filters.setProperty("ghost", True)
         self.btn_reset_filters.clicked.connect(self._on_reset_filters)
-        top.addWidget(self.btn_reset_filters)
-        top.addStretch(1)
+        search_row.addWidget(self.btn_reset_filters)
+        search_row.addStretch(1)
         self.lbl_info = QLabel("")
-        top.addWidget(self.lbl_info)
+        search_row.addWidget(self.lbl_info)
         layout.addWidget(filter_frame)
         layout.setSpacing(dp(8))
 
         # ── table ────────────────────────────────────────────────
         self.table = QTableWidget(0, 5)
+        self.table.setIconSize(QSize(dp(40), dp(40)))
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setSortingEnabled(True)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(36)
+        self.table.verticalHeader().setDefaultSectionSize(dp(50))
         self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table, 1)
 
@@ -442,8 +467,8 @@ class RelicOverviewWidget(QWidget):
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(filtered))
         for row, relic in enumerate(filtered):
-            self.table.setRowHeight(row, int(dp(36)))
-            self.table.setItem(row, 0, QTableWidgetItem(_main_property_text(relic)))
+            self.table.setRowHeight(row, self.table.verticalHeader().defaultSectionSize())
+            self.table.setItem(row, 0, QTableWidgetItem(relic_icon(), _main_property_text(relic)))
             self.table.setItem(row, 1, QTableWidgetItem(_unique_property_text(relic)))
             self.table.setItem(row, 2, _int_item(int(relic.level or 0)))
 
@@ -471,7 +496,7 @@ class RelicOverviewWidget(QWidget):
                 item.setText("")
             self.table.setCellWidget(row, 4, icons_widget)
             row_h = max(
-                int(dp(36)),
+                self.table.verticalHeader().defaultSectionSize(),
                 int(rows_used * dp(48) + dp(10)),
             )
             self.table.setRowHeight(row, row_h)

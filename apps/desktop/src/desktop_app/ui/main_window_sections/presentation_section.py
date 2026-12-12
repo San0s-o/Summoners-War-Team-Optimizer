@@ -7,10 +7,38 @@ from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui import theme as _th
 from desktop_app.ui.widgets.selection_combos import _UnitSearchComboBox
+from desktop_app.ui.main_window_sections.off_optimizer_actions import refresh_opening_turns
 
 
 def apply_tab_style(window) -> None:
-    window.tabs.setStyleSheet(tab_stylesheet())
+    c = _th.C
+    window.centralWidget().setStyleSheet(f"""
+        QWidget#workspace {{ background: {c["bg"]}; }}
+        QWidget#workspaceRail {{ background: {c["bg_mid"]}; }}
+        QLabel#workspaceBrand {{ font-weight: 700; }}
+        QLabel#workspaceTitle {{ font-size: {dp(24)}px; font-weight: 700; }}
+        QLabel#workspaceStatus {{ color: {c["text_dim"]}; }}
+        QTabWidget#workspacePages::pane {{ border: none; }}
+        QListWidget#workspaceNavigation {{
+            border: none;
+            background: {c["bg_mid"]};
+        }}
+        QListWidget#workspaceNavigation::item {{
+            color: {c["text_dim"]};
+            padding: {dp(9)}px {dp(8)}px;
+            margin-bottom: {dp(3)}px;
+            border-left: {dp(3)}px solid transparent;
+        }}
+        QListWidget#workspaceNavigation::item:hover {{
+            color: {c["text"]};
+            background: {c["bg"]};
+        }}
+        QListWidget#workspaceNavigation::item:selected {{
+            color: {c["text"]};
+            background: {c["bg"]};
+            border-left-color: {c["accent"]};
+        }}
+    """)
 
 
 def tab_stylesheet() -> str:
@@ -30,10 +58,9 @@ def tab_stylesheet() -> str:
         f"""
         QTabWidget {{ border: none; background: transparent; }}
         QTabWidget::pane {{
-            border: 1px solid {tab_border};
-            border-radius: {dp(8)}px;
+            border: none;
             background: {pane_bg};
-            top: {dp(6)}px;
+            top: {dp(4)}px;
         }}
         QTabBar {{
             qproperty-drawBase: 0;
@@ -48,8 +75,7 @@ def tab_stylesheet() -> str:
             color: {tab_text};
             border: 1px solid transparent;
             border-bottom: 2px solid transparent;
-            border-radius: {dp(7)}px;
-            min-width: {dp(90)}px;
+            border-radius: {dp(4)}px;
             padding: {dp(6)}px {dp(14)}px;
             margin-right: {dp(5)}px;
             {extra_tab}
@@ -88,7 +114,7 @@ def show_help_dialog(window) -> None:
     content.setWordWrap(True)
     content.setAlignment(Qt.AlignLeft | Qt.AlignTop)
     content.setContentsMargins(dp(14), dp(10), dp(20), dp(14))
-    content.setStyleSheet("font-size: 10pt;")
+    content.setStyleSheet("font-size: 11pt;")
     content.setText(tr("help.content"))
     scroll.setWidget(content)
 
@@ -106,8 +132,8 @@ def retranslate_ui(window) -> None:
     window.setWindowTitle(tr("main.title"))
     if hasattr(window, "btn_help"):
         window.btn_help.setText(tr("help.title"))
-    if not window.account:
-        window.lbl_status.setText(tr("main.no_import"))
+    window.btn_import.setText(tr("main.import_btn"))
+    window._set_workspace_account_source(window._workspace_account_source)
 
     def _set_tab_text(tab_attr: str, key: str) -> None:
         tab = getattr(window, tab_attr, None)
@@ -135,6 +161,9 @@ def retranslate_ui(window) -> None:
         for data, key in (("first_turn", "off.strategy_first_turn"), ("boosted_damage", "off.strategy_boosted"), ("second_turn", "off.strategy_second_turn")):
             off_strategy.setItemText(off_strategy.findData(data), tr(key))
     _set_tab_text("tab_settings", "tab.settings")
+    window.navigation.refresh()
+    window._refresh_workspace_title()
+    refresh_opening_turns(window)
 
     # Siege-Gruppe: Aktuell | Builder | Gespeichert
     _set_inner_tab_text("siege_inner_tabs", 0, "tab.subtab_current")
@@ -149,6 +178,8 @@ def retranslate_ui(window) -> None:
     _set_inner_tab_text("rta_inner_tabs", 0, "tab.subtab_current")
     _set_inner_tab_text("rta_inner_tabs", 1, "tab.subtab_builder")
     _set_inner_tab_text("rta_inner_tabs", 2, "tab.subtab_saved")
+    _set_inner_tab_text("off_optimizer_inner_tabs", 0, "tab.subtab_builder")
+    _set_inner_tab_text("off_optimizer_inner_tabs", 1, "tab.subtab_saved")
 
     window.lbl_saved_siege.setText(tr("label.saved_opt"))
     window.lbl_saved_wgb.setText(tr("label.saved_opt"))

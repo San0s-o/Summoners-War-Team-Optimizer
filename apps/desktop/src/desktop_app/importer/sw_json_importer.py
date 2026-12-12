@@ -236,7 +236,7 @@ def load_account_from_data(raw_data: Dict[str, Any] | str) -> AccountData:
 
 
 def _normalize_account_data(data: Dict[str, Any]) -> AccountData:
-    acc = AccountData()
+    acc = AccountData(server_id=max(0, _safe_int(data.get("this_server_id"))))
     acc.sky_tribe_totem_level = _extract_sky_tribe_totem_level(data)
     acc.sky_tribe_totem_spd_pct = _sky_tribe_totem_spd_pct_from_level(acc.sky_tribe_totem_level)
 
@@ -544,8 +544,14 @@ def _normalize_account_data(data: Dict[str, Any]) -> AccountData:
             if item_id > 0 and qty > 0:
                 acc.craft_stuff[item_id] = acc.craft_stuff.get(item_id, 0) + qty
 
+    siege_def_raw = list(data.get("guildsiege_defense_unit_list") or [])
+    if not siege_def_raw:
+        # Newer exports (since ~11/2026): per-deck list instead of flat unit list.
+        decks = [d for d in (data.get("guildsiege_defense_deck_unit_list") or []) if isinstance(d, dict)]
+        for deck in sorted(decks, key=lambda d: _safe_int(d.get("deck_id"))):
+            siege_def_raw.extend(deck.get("unit_id_list") or [])
     acc.guildsiege_defense_unit_list = [
-        _safe_int(x) for x in (data.get("guildsiege_defense_unit_list") or [])
+        _safe_int(x) for x in siege_def_raw
         if _safe_int(x) != 0
     ]
 

@@ -38,9 +38,11 @@ from desktop_app.domain.presets import (
     SET_STAT_BONUS,
     EFFECT_ID_TO_MAINSTAT_KEY,
 )
-from desktop_app.domain.speed_ticks import min_spd_for_tick, max_spd_for_tick
+from desktop_app.domain.speed_ticks import spd_bounds_for_tick
 from desktop_app.engine.efficiency import rune_efficiency, artifact_efficiency
 from desktop_app.engine.greedy_optimizer import (
+    INTANGIBLE_SET_ID,
+    SET_SCORE_BONUS,
     DEFAULT_BUILD_PRIORITY_PENALTY,
     GreedyRequest,
     GreedyResult,
@@ -56,7 +58,8 @@ from desktop_app.engine.greedy_optimizer import (
     _rune_stat_total,
     _rune_quality_score,
     _artifact_quality_score,
-    _builds_for_unit_with_cloud_prior,
+    _automatic_rune_set_weights,
+    _builds_for_unit,
     _run_pass_with_profile,
 )
 from desktop_app.i18n import tr
@@ -485,15 +488,10 @@ def _extract_build_constraints(
             if val > 0:
                 min_stats[str(k)] = max(min_stats.get(str(k), 0), val)
 
-        # Speed ticks
-        spd_tick = int(getattr(b, "spd_tick", 0) or 0)
-        if spd_tick:
-            tick_min = int(min_spd_for_tick(spd_tick, mode) or 0)
-            tick_max = int(max_spd_for_tick(spd_tick, mode) or 0)
-            if tick_min > min_spd:
-                min_spd = tick_min
-            if tick_max > 0 and (max_spd == 0 or tick_max < max_spd):
-                max_spd = tick_max
+        tick_min, tick_max = spd_bounds_for_tick(b.spd_tick, mode)
+        min_spd = max(min_spd, tick_min)
+        if tick_max > 0 and (max_spd == 0 or tick_max < max_spd):
+            max_spd = tick_max
         build_min_spd = int((b.min_stats or {}).get("SPD", 0) or 0)
         if build_min_spd > min_spd:
             min_spd = build_min_spd
@@ -549,6 +547,7 @@ def _score_combinations_full(
     base_atk: int,
     base_def: int,
     gpu_scorer: Optional["_GpuScorer"] = None,
+    auto_set_weights: Optional[Dict[int, int]] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Score a batch of rune+artifact combinations with full constraint checking.
 
@@ -622,6 +621,8 @@ def _score_combinations_full(
     # ----- Speed constraint -----
     valid = np.ones(batch, dtype=bool)
     valid &= sets_valid
+    intangible_count = np.sum(set_ids_u == INTANGIBLE_SET_ID, axis=1)
+    valid &= intangible_count[combo_inverse] <= 1
     if min_spd > 0:
         valid &= final_spd >= float(min_spd)
     if max_spd > 0:
@@ -667,11 +668,26 @@ def _score_combinations_full(
 
     # Set bonus: reward combos that complete full sets
     set_bonus_u = np.zeros(unique_batch, dtype=np.float32)
+    preferred_weights = auto_set_weights or {}
+    incomplete_count = np.zeros(unique_batch, dtype=np.int16)
+    replacement_bonus = np.zeros(unique_batch, dtype=np.float32)
+    piece_bonus = np.zeros(unique_batch, dtype=np.float32)
     for sid, size in SET_SIZES.items():
+        if sid == INTANGIBLE_SET_ID:
+            continue
         count = np.sum(set_ids_u == sid, axis=1)
         completed_sets = count // size
-        set_bonus_u += completed_sets.astype(np.float32) * float(size) * 10.0
+        reward = preferred_weights.get(sid, 0) / 20.0 if preferred_weights else float(size) * 10.0
+        set_bonus_u += completed_sets.astype(np.float32) * reward
+        if sid in preferred_weights:
+            piece_bonus += count * SET_SCORE_BONUS.get(sid, 0)
+            one_short = (count + 1) % size == 0
+            incomplete_count += one_short
+            if sid not in SET_STAT_BONUS and sid != 3:
+                replacement_bonus += one_short * reward
+    set_bonus_u += replacement_bonus * (intangible_count == 1) * (incomplete_count == 1)
     set_bonus = set_bonus_u[combo_inverse]
+    total_quality -= piece_bonus[combo_inverse]
 
     scores = (
         stat_score
@@ -1320,6 +1336,8 @@ def _build_replay_payload(req: GreedyRequest) -> Dict[str, Any]:
         "unit_team_turn_order": _jsonify(dict(getattr(req, "unit_team_turn_order", {}) or {})),
         "unit_spd_leader_bonus_flat": _jsonify(dict(getattr(req, "unit_spd_leader_bonus_flat", {}) or {})),
         "unit_archetype_by_uid": _jsonify(dict(getattr(req, "unit_archetype_by_uid", {}) or {})),
+        "equipped_rune_mode": req.equipped_rune_mode,
+        "learned_rune_sets_by_uid": _jsonify(req.learned_rune_sets_by_uid or {}),
         "unit_artifact_hints_by_uid": _jsonify(dict(getattr(req, "unit_artifact_hints_by_uid", {}) or {})),
         "unit_team_has_spd_buff_by_uid": _jsonify(dict(getattr(req, "unit_team_has_spd_buff_by_uid", {}) or {})),
         "unit_min_final_speed": _jsonify(dict(getattr(req, "unit_min_final_speed", {}) or {})),
@@ -1368,6 +1386,12 @@ def _request_from_replay_payload(payload: Dict[str, Any]) -> GreedyRequest | Non
         unit_archetype_by_uid={
             int(k): str(v or "")
             for k, v in _int_key_dict(payload.get("unit_archetype_by_uid")).items()
+        },
+        equipped_rune_mode=str(payload.get("equipped_rune_mode") or ""),
+        learned_rune_sets_by_uid={
+            uid: [int(sid) for sid in set_ids if _int_or(sid, 0) in SET_SIZES]
+            for uid, set_ids in _int_key_dict(payload.get("learned_rune_sets_by_uid")).items()
+            if isinstance(set_ids, list)
         },
         unit_artifact_hints_by_uid=_hint_map_from_raw(payload.get("unit_artifact_hints_by_uid")),
         unit_team_has_spd_buff_by_uid={
@@ -1734,8 +1758,13 @@ def _gpu_presceen_rune_ids(
         base_atk = int(unit.base_atk or 0)
         base_def = int(unit.base_def or 0)
 
-        builds = _builds_for_unit_with_cloud_prior(presets, req, int(uid))
+        builds = _builds_for_unit(presets, req, int(uid))
         constraints = _extract_build_constraints(builds or [], req.mode)
+        automatic_set_weights = _automatic_rune_set_weights(
+            account, uid, req.equipped_rune_mode or req.mode,
+            (req.unit_archetype_by_uid or {}).get(uid, ""), builds,
+            (req.learned_rune_sets_by_uid or {}).get(uid, ()),
+        )
 
         # Filter matrices by mainstat constraints (slots 2/4/6)
         allowed_mainstats = constraints.get("allowed_mainstats", {})
@@ -1759,13 +1788,26 @@ def _gpu_presceen_rune_ids(
 
         if any(slot_sizes.get(s, 0) == 0 for s in range(1, 7)):
             continue
+        options = constraints.get("set_options", [])
+        preferred_sets = sorted(
+            automatic_set_weights,
+            key=lambda sid: automatic_set_weights[sid] / SET_SIZES[sid],
+            reverse=True,
+        )
+        sampling_options = options or [
+            {sid: SET_SIZES[sid]}
+            for sid in preferred_sets[:6]
+            if sum(bool(np.any(mat[:, _COL_SET_ID] == sid)) for mat in slot_matrices.values()) >= SET_SIZES[sid]
+        ]
         unit_contexts.append(
             {
                 "uid": int(uid),
                 "slot_matrices": slot_matrices,
                 "slot_rune_ids": slot_rune_ids,
                 "slot_sizes": slot_sizes,
-                "set_options": constraints.get("set_options", []),
+                "set_options": options,
+                "sampling_options": sampling_options,
+                "automatic_set_weights": automatic_set_weights,
                 "min_stats_map": constraints.get("min_stats", {}),
                 "min_spd": int(constraints.get("min_spd", 0) or 0),
                 "max_spd": int(constraints.get("max_spd", 0) or 0),
@@ -1791,7 +1833,7 @@ def _gpu_presceen_rune_ids(
                     _build_prescreen_batch,
                     ctx["slot_matrices"],
                     ctx["slot_sizes"],
-                    ctx["set_options"],
+                    ctx["sampling_options"],
                     art1_matrix,
                     art2_matrix,
                     n_art1,
@@ -1808,7 +1850,7 @@ def _gpu_presceen_rune_ids(
                     _build_prescreen_batch,
                     nctx["slot_matrices"],
                     nctx["slot_sizes"],
-                    nctx["set_options"],
+                    nctx["sampling_options"],
                     art1_matrix,
                     art2_matrix,
                     n_art1,
@@ -1819,16 +1861,17 @@ def _gpu_presceen_rune_ids(
                 )
 
             scores, valid = _score_combinations_full(
-            ctx["slot_matrices"], combos,
-            art1_matrix, art2_matrix,
-            c_a1, c_a2,
-            weights,
-            ctx["base_spd"], ctx["min_spd"], ctx["max_spd"],
-            ctx["base_cr"], ctx["base_res"], ctx["base_acc"],
-            ctx["set_options"], ctx["min_stats_map"],
-            ctx["base_hp"], ctx["base_atk"], ctx["base_def"],
-            gpu_scorer=gpu_scorer,
-        )
+                ctx["slot_matrices"], combos,
+                art1_matrix, art2_matrix,
+                c_a1, c_a2,
+                weights,
+                ctx["base_spd"], ctx["min_spd"], ctx["max_spd"],
+                ctx["base_cr"], ctx["base_res"], ctx["base_acc"],
+                ctx["set_options"], ctx["min_stats_map"],
+                ctx["base_hp"], ctx["base_atk"], ctx["base_def"],
+                gpu_scorer=gpu_scorer,
+                auto_set_weights=ctx["automatic_set_weights"],
+            )
             scores = np.where(valid, scores, scores - 1e6)
 
             k = min(prescreen_elite_size, len(scores))

@@ -564,7 +564,7 @@ class TeamOrderSection(QWidget):
         icon_lbl = QLabel()
         icon = self._unit_icon_fn(uid)
         if not icon.isNull():
-            icon_lbl.setPixmap(icon.pixmap(dp(28), dp(28)))
+            icon_lbl.setPixmap(icon.pixmap(dp(44), dp(44)))
         row_layout.addWidget(icon_lbl)
 
         txt_lbl = QLabel(label)
@@ -574,7 +574,7 @@ class TeamOrderSection(QWidget):
         row_layout.addWidget(txt_lbl, 1)
 
         spd_lbl = QLabel(f"SPD {min_spd_val}" if min_spd_val > 0 else "")
-        spd_lbl.setStyleSheet("color: #aaa; font-size: 11px;")
+        spd_lbl.setStyleSheet("color: #aaa; font-size: 11pt;")
         row_layout.addWidget(spd_lbl)
 
         tick_lbl = QLabel(tr("label.spd_tick_short"))
@@ -608,9 +608,9 @@ class TeamOrderSection(QWidget):
         lw.setDragDropMode(QAbstractItemView.InternalMove)
         lw.setDefaultDropAction(Qt.MoveAction)
         lw.setSelectionMode(QAbstractItemView.SingleSelection)
-        lw.setIconSize(QSize(dp(36), dp(36)))
+        lw.setIconSize(QSize(dp(44), dp(44)))
         sorted_units = self._sorted_team_units(team_units)
-        lw.setMinimumHeight(max(dp(140), len(sorted_units) * dp(46) + dp(14)))
+        lw.setMinimumHeight(max(dp(140), len(sorted_units) * dp(54) + dp(14)))
         lw.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         for uid, label, spd_tick, min_spd_val in sorted_units:
             it = QListWidgetItem()

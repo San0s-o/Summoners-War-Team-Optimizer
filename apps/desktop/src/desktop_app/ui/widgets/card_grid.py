@@ -6,7 +6,7 @@ from typing import Any, Callable, List
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFrame, QHBoxLayout, QLineEdit, QListView, QStyle, QStyledItemDelegate, QWidget,
+    QAbstractItemView, QFrame, QHBoxLayout, QLineEdit, QListView, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
 from desktop_app.ui import theme as _theme
@@ -17,8 +17,8 @@ EFF_BAR_MIN = 40.0
 EFF_BAR_MAX = 130.0
 
 
-def filter_bar(search_box: QLineEdit) -> tuple[QFrame, QHBoxLayout]:
-    """Toolbar frame shared by the rune/artifact/relic tabs: search field, separator, then filters."""
+def filter_bar(search_box: QLineEdit) -> tuple[QFrame, QHBoxLayout, QHBoxLayout]:
+    """Keep search and result actions above the inventory filters."""
     c = _theme.C
     frame = QFrame()
     frame.setObjectName("inventoryFilterBar")
@@ -26,19 +26,18 @@ def filter_bar(search_box: QLineEdit) -> tuple[QFrame, QHBoxLayout]:
         f"QFrame#inventoryFilterBar {{ background: {c['bg_mid']}; border-radius: {dp(8)}px; border: none; }}"
         f"QFrame#inventoryFilterBar QLabel {{ color: {c['text_dim']}; border: none; background: transparent; }}"
     )
-    bar = QHBoxLayout(frame)
-    bar.setContentsMargins(dp(10), dp(7), dp(10), dp(7))
-    bar.setSpacing(dp(8))
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(dp(10), dp(7), dp(10), dp(7))
+    layout.setSpacing(dp(6))
+    search_row = QHBoxLayout()
+    filters = QHBoxLayout()
+    layout.addLayout(search_row)
+    layout.addLayout(filters)
     search_box.setClearButtonEnabled(True)
     search_box.setMinimumWidth(dp(220))
     search_box.setMaximumWidth(dp(400))
-    bar.addWidget(search_box)
-    sep = QFrame()
-    sep.setFrameShape(QFrame.VLine)
-    sep.setFixedWidth(1)
-    sep.setStyleSheet(f"background: {c['border']}; border: none;")
-    bar.addWidget(sep)
-    return frame, bar
+    search_row.addWidget(search_box, 1)
+    return frame, search_row, filters
 
 
 class CardListModel(QAbstractListModel):

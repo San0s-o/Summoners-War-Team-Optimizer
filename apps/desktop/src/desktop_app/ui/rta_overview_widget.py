@@ -53,7 +53,7 @@ class RtaOverviewWidget(QWidget):
         # ── scrollable card grid ─────────────────────────────
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self._scroll.viewport().installEventFilter(self)
         outer.addWidget(self._scroll, 1)
 
@@ -64,6 +64,8 @@ class RtaOverviewWidget(QWidget):
         self._scroll.setWidget(self._container)
 
         self._lead_buttons: List[QPushButton] = []
+        self._build_speed_lead_buttons()
+        self._render_grid()
 
     def eventFilter(self, watched, event) -> bool:
         if watched is self._scroll.viewport() and event.type() == QEvent.Wheel:
@@ -78,7 +80,7 @@ class RtaOverviewWidget(QWidget):
         return super().eventFilter(watched, event)
 
     # ── public API ───────────────────────────────────────────
-    def set_context(self, account: AccountData, monster_db: MonsterDB, assets_dir: Path) -> None:
+    def set_context(self, account: AccountData | None, monster_db: MonsterDB, assets_dir: Path) -> None:
         self._account = account
         self._monster_db = monster_db
         self._assets_dir = assets_dir
@@ -89,6 +91,7 @@ class RtaOverviewWidget(QWidget):
     def retranslate(self) -> None:
         self._lead_label.setText(tr("rta.spd_lead"))
         self._build_speed_lead_buttons()
+        self._render_grid()
 
     # ── speed-lead buttons ───────────────────────────────────
     def _build_speed_lead_buttons(self) -> None:
@@ -97,6 +100,7 @@ class RtaOverviewWidget(QWidget):
             self._lead_bar.removeWidget(btn)
             btn.deleteLater()
         self._lead_buttons.clear()
+        self._lead_label.setVisible(bool(self._account and self._monster_db))
 
         if not self._account or not self._monster_db:
             return
@@ -116,9 +120,10 @@ class RtaOverviewWidget(QWidget):
 
         # "Kein Lead" button always first
         btn_none = QPushButton(tr("rta.no_lead"))
+        active = self._current_speed_lead_pct == 0
         btn_none.setCheckable(True)
-        btn_none.setChecked(True)
-        btn_none.setStyleSheet(self._lead_btn_style(checked=True))
+        btn_none.setChecked(active)
+        btn_none.setStyleSheet(self._lead_btn_style(checked=active))
         btn_none.clicked.connect(lambda: self._on_lead_clicked(0, btn_none))
         # Insert before the stretch
         self._lead_bar.insertWidget(self._lead_bar.count() - 1, btn_none)
@@ -131,8 +136,10 @@ class RtaOverviewWidget(QWidget):
             if len(label) > 30:
                 label = label[:27] + "..."
             btn = QPushButton(f"{label} ({pct}%)")
+            active = self._current_speed_lead_pct == pct
             btn.setCheckable(True)
-            btn.setStyleSheet(self._lead_btn_style(checked=False))
+            btn.setChecked(active)
+            btn.setStyleSheet(self._lead_btn_style(checked=active))
             btn.clicked.connect(lambda checked, p=pct, b=btn: self._on_lead_clicked(p, b))
             self._lead_bar.insertWidget(self._lead_bar.count() - 1, btn)
             self._lead_buttons.append(btn)
@@ -165,9 +172,11 @@ class RtaOverviewWidget(QWidget):
             item = self._grid.takeAt(0)
             w = item.widget()
             if w:
+                w.hide()
                 w.deleteLater()
 
         if not self._account or not self._monster_db or not self._assets_dir:
+            self._grid.addWidget(QLabel(tr("card.import_account")), 0, 0)
             return
 
         active_uids = self._account.rta_active_unit_ids()
@@ -203,6 +212,8 @@ class RtaOverviewWidget(QWidget):
 
         # Sort by SPD descending (turn order: fastest first)
         entries.sort(key=lambda e: int(e[7]), reverse=True)
+        if not entries:
+            self._grid.addWidget(QLabel(tr("card.no_rta_team")), 0, 0)
 
         # Place into adjustable grid
         for idx, (unit, name, element, icon, runes, artifacts, stats, _spd) in enumerate(entries):
@@ -217,6 +228,7 @@ class RtaOverviewWidget(QWidget):
                 self._assets_dir,
                 equipped_artifacts=artifacts,
             )
+            card.setMaximumWidth(dp(420))
             self._grid.addWidget(card, row, col)
 
     def _set_columns(self, columns: int) -> None:

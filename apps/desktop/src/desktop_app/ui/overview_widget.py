@@ -5,11 +5,11 @@ import time
 from collections import Counter
 from typing import Callable, List, Optional, Tuple, Any
 
-from PySide6.QtCore import Qt, QMargins, QPointF, QPropertyAnimation, QEasingCurve, QVariantAnimation, QEvent
+from PySide6.QtCore import Qt, QMargins, QPointF, QEasingCurve, QVariantAnimation, QEvent
 from PySide6.QtGui import QColor, QFont, QPainter, QFontMetrics, QCursor, QPen
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QScrollArea, QApplication,
-    QGridLayout, QComboBox, QGraphicsDropShadowEffect,
+    QGridLayout, QComboBox, QStackedLayout,
 )
 from PySide6.QtCharts import (
     QChart, QChartView, QBarCategoryAxis,
@@ -111,42 +111,32 @@ class _SummaryCard(QFrame):
         super().__init__(parent)
         if accent is None:
             accent = _theme.C["overview_accent"]
-        self._accent = accent
         self.setObjectName("SummaryCard")
         self.setFrameShape(QFrame.NoFrame)
 
         c = _theme.C
         is_cp = _theme.current_name == "cyberpunk"
-        if is_cp:
-            self.setStyleSheet(f"""
-                QFrame#SummaryCard {{
-                    background: {c['card_bg']};
-                    border: 1px solid {c['card_border']};
-                    border-radius: 8px;
-                }}
-            """)
-        else:
-            self.setStyleSheet(f"""
-                QFrame#SummaryCard {{
-                    background: {c['card_bg']};
-                    border: 1px solid {c['card_border']};
-                    border-radius: 10px;
-                }}
-            """)
+        self.setStyleSheet(f"""
+            QFrame#SummaryCard {{
+                background: {c['card_bg']};
+                border-radius: {dp(4)}px;
+            }}
+        """)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(dp(14), dp(12), dp(14), dp(12))
+        layout.setContentsMargins(dp(12), dp(8), dp(12), dp(8))
         layout.setSpacing(dp(4))
 
         lbl_title = QLabel(title)
         title_color = c['accent'] if is_cp else c['text_dim']
         title_weight = "font-weight: bold;" if is_cp else ""
         lbl_title.setStyleSheet(
-            f"color: {title_color}; font-size: 9pt; border: none; background: transparent;"
+            f"color: {title_color}; font-size: 11pt; border: none; background: transparent;"
             f" text-transform: {c['card_title_transform']}; letter-spacing: {c['card_title_spacing']};"
             f" {title_weight}"
         )
         lbl_title.setAlignment(Qt.AlignLeft | Qt.AlignBottom)
+        lbl_title.setWordWrap(True)
         layout.addWidget(lbl_title)
 
         mono = c["mono_font"]
@@ -162,7 +152,7 @@ class _SummaryCard(QFrame):
 
         self._lbl_sub = QLabel("")
         self._lbl_sub.setStyleSheet(
-            f"color: {c['text_dim']}; font-size: 7pt; border: none; background: transparent;"
+            f"color: {c['text_dim']}; font-size: 11pt; border: none; background: transparent;"
         )
         self._lbl_sub.setAlignment(Qt.AlignLeft)
         self._lbl_sub.setVisible(False)
@@ -170,37 +160,6 @@ class _SummaryCard(QFrame):
 
         self._lbl_val = lbl_val
         self._lbl_title = lbl_title
-
-        # Drop-shadow effect
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(dp(12))
-        shadow.setOffset(0, dp(3))
-        shadow.setColor(QColor(0, 0, 0, 70))
-        self.setGraphicsEffect(shadow)
-        self._shadow = shadow
-
-        # Animation for hover glow
-        self._anim_shadow = QPropertyAnimation(shadow, b"blurRadius", self)
-        self._anim_shadow.setDuration(200)
-        self._anim_shadow.setEasingCurve(QEasingCurve.OutCubic)
-
-    def enterEvent(self, event) -> None:  # noqa: N802
-        accent = QColor(self._accent)
-        accent.setAlpha(100)
-        self._shadow.setColor(accent)
-        self._anim_shadow.stop()
-        self._anim_shadow.setStartValue(int(self._shadow.blurRadius()))
-        self._anim_shadow.setEndValue(dp(24))
-        self._anim_shadow.start()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        self._shadow.setColor(QColor(0, 0, 0, 70))
-        self._anim_shadow.stop()
-        self._anim_shadow.setStartValue(int(self._shadow.blurRadius()))
-        self._anim_shadow.setEndValue(dp(12))
-        self._anim_shadow.start()
-        super().leaveEvent(event)
 
     def update_value(self, value: str, accent: str | None = None):
         if accent:
@@ -318,13 +277,13 @@ def _make_chart(title: str) -> QChart:
     chart_text = QColor(_theme.C["chart_text"])
     chart.setTitleBrush(chart_text)
     title_font = QFont()
-    title_font.setPointSize(9)
+    title_font.setPointSize(12)
     title_font.setWeight(QFont.Bold)
     chart.setTitleFont(title_font)
     legend = chart.legend()
     legend.setLabelColor(chart_text)
     legend_font = QFont()
-    legend_font.setPointSize(8)
+    legend_font.setPointSize(11)
     legend.setFont(legend_font)
     legend.setAlignment(Qt.AlignBottom)
     chart.setMargins(QMargins(10, 8, 10, 8))
@@ -748,14 +707,14 @@ class _RuneSetDrilldownChartView(QChartView):
         self._crumb_label = QLabel(self)
         self._crumb_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._crumb_label.setStyleSheet(
-            f"color: {_theme.C['text_dim']}; font-size: 8pt;"
+            f"color: {_theme.C['text_dim']}; font-size: 11pt;"
             "background: transparent; border: none; padding: 2px 6px;"
         )
 
         self._hint_label = QLabel(self)
         self._hint_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._hint_label.setStyleSheet(
-            f"color: {_theme.C['text_dim']}; font-size: 8pt;"
+            f"color: {_theme.C['text_dim']}; font-size: 11pt;"
             "background: transparent; border: none; padding: 2px 6px;"
         )
         self._hint_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -1141,7 +1100,18 @@ class OverviewWidget(QWidget):
         self.setStyleSheet(f"background: {_bg};")
         self._account: Optional[AccountData] = None
 
-        outer = QVBoxLayout(self)
+        self._views = QStackedLayout(self)
+        self._empty = QLabel(tr("overview.empty"))
+        self._empty.setWordWrap(True)
+        self._empty.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self._empty.setContentsMargins(dp(22), dp(22), dp(22), 0)
+        self._empty.setStyleSheet(
+            f"background: {_theme.C['tab_pane']}; color: {_theme.C['text_dim']}; font-size: 11pt;"
+        )
+        self._views.addWidget(self._empty)
+        self._dashboard = QWidget()
+        self._views.addWidget(self._dashboard)
+        outer = QVBoxLayout(self._dashboard)
         outer.setContentsMargins(dp(8), dp(8), dp(8), dp(8))
         outer.setSpacing(dp(8))
 
@@ -1239,13 +1209,18 @@ class OverviewWidget(QWidget):
         self._art_eff_view: QChartView | None = None
 
     # -- public API ------------------------------------
-    def set_data(self, account: AccountData) -> None:
+    def set_data(self, account: AccountData | None) -> None:
         self._account = account
+        if account is None:
+            self._views.setCurrentWidget(self._empty)
+            return
+        self._views.setCurrentWidget(self._dashboard)
         self._refresh_rune_set_filter_options()
         self._update_cards(account)
         self._build_charts(account)
 
     def retranslate(self) -> None:
+        self._empty.setText(tr("overview.empty"))
         self._card_units.update_title(tr("overview.monsters"))
         self._card_runes.update_title(tr("overview.runes"))
         self._card_artifacts.update_title(tr("overview.artifacts"))

@@ -7,7 +7,10 @@ license.json
 !.env.example
 
 # Supabase
-supabase/
+/supabase/*
+!/supabase/sql/
+/supabase/sql/*
+!/supabase/sql/rune_stat_catalog.sql
 
 # Internal admin/tooling
 LICENSE_COMMANDS.md
@@ -34,6 +37,7 @@ build.ps1
 build2.ps1
 update_monster_data.ps1
 installer.iss
+!/installer.iss
 benchmark_optimizer.py
 release-notes.md
 *.exe
@@ -58,7 +62,17 @@ release-notes.md
 *.log
 *.tmp
 tests/
+!tests/
+/tests/*
+!/tests/test_monster_catalog.py
+!/tests/test_auto_rune_sets.py
+!/tests/test_build_dialog.py
+!/tests/test_rune_stats_sync.py
 tools/
+!apps/desktop/src/desktop_app/tools/
+/apps/desktop/src/desktop_app/tools/*
+!/apps/desktop/src/desktop_app/tools/update_monster_db.py
+!/apps/desktop/src/desktop_app/tools/publish_monster_catalog.py
 screenshots/
 scripts/
 docs/
@@ -77,4 +91,6 @@ apps/desktop/src/desktop_app/config/team_presets.json
 apps/desktop/src/desktop_app/services/license_service.py
 apps/desktop/src/desktop_app/services/*
 !apps/desktop/src/desktop_app/services/update_handoff.py
+!apps/desktop/src/desktop_app/services/update_service.py
+!apps/desktop/src/desktop_app/services/rune_stats_sync.py
 apps/desktop/src/app/config/app_settings.json

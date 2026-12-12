@@ -71,7 +71,7 @@ class _ModernProgressDialog(QDialog):
         self._label.setAlignment(Qt.AlignCenter)
         self._label.setWordWrap(True)
         self._label.setStyleSheet(
-            f"color: {c['text']}; font-size: {dp(13)}px; background: transparent;"
+            f"color: {c['text']}; font-size: 12pt; background: transparent;"
         )
         cl.addWidget(self._label)
 
@@ -118,7 +118,7 @@ class _ModernProgressDialog(QDialog):
                 color: {c['text_dim']};
                 border: 1px solid {c['border']};
                 border-radius: {dp(6)}px;
-                font-size: {dp(12)}px;
+                font-size: 12pt;
             }}
             QPushButton:hover {{
                 color: {c['text']};

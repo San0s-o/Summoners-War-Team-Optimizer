@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import webbrowser
-from typing import Callable, Optional
+from time import monotonic
+from typing import Optional
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -39,7 +40,7 @@ _GITHUB_RELEASES_URL = "https://github.com/San0s-o/Summoners-War-Team-Optimizer/
 
 
 class _DownloadSignals(QObject):
-    progress = Signal(int, int)
+    progress = Signal(object, object)
     finished = Signal(object)
     failed = Signal(str)
 
@@ -52,10 +53,19 @@ class _DownloadWorker(QRunnable):
         self._cancel_flag = cancel_flag
 
     def run(self) -> None:
+        last_progress = 0.0
+
+        def emit_progress(done: int, total: int) -> None:
+            nonlocal last_progress
+            now = monotonic()
+            if now - last_progress >= 0.1 or done == total:
+                self.signals.progress.emit(done, total)
+                last_progress = now
+
         try:
             result = download_release_asset(
                 self._release,
-                progress_cb=lambda done, total: self.signals.progress.emit(done, total),
+                progress_cb=emit_progress,
                 cancel_flag=self._cancel_flag,
             )
             self.signals.finished.emit(result)
@@ -68,12 +78,10 @@ class UpdateWizardDialog(QDialog):
         self,
         check_result: UpdateCheckResult,
         parent=None,
-        launch_external_updater: Optional[Callable[[UpdateCheckResult], tuple[bool, str]]] = None,
         auto_start_download: bool = False,
     ) -> None:
         super().__init__(parent)
         self._check_result = check_result
-        self._launch_external_updater = launch_external_updater
         self._auto_start_download = auto_start_download
         self._download_worker: Optional[_DownloadWorker] = None
         self._install_worker: Optional[_TaskWorker] = None
@@ -164,25 +172,25 @@ class UpdateWizardDialog(QDialog):
         current = self._check_result.current_version
 
         lbl_version = QLabel(tr("update.wizard.new_version", latest=latest, current=current))
-        lbl_version.setStyleSheet("font-size: 13px; font-weight: bold;")
+        lbl_version.setStyleSheet("font-size: 11pt; font-weight: bold;")
         layout.addWidget(lbl_version)
 
         if release and release.name:
             lbl_name = QLabel(release.name)
-            lbl_name.setStyleSheet("color: #aaa; font-size: 11px;")
+            lbl_name.setStyleSheet("color: #aaa; font-size: 11pt;")
             layout.addWidget(lbl_name)
 
         if release and release.body:
             layout.addSpacing(dp(6))
             lbl_notes_header = QLabel(tr("update.wizard.release_notes"))
-            lbl_notes_header.setStyleSheet("color: #ccc; font-size: 11px;")
+            lbl_notes_header.setStyleSheet("color: #ccc; font-size: 11pt;")
             layout.addWidget(lbl_notes_header)
 
             notes = QTextEdit()
             notes.setReadOnly(True)
             notes.setPlainText(release.body)
             notes.setMaximumHeight(140)
-            notes.setStyleSheet("background: #2a2a2a; border: 1px solid #444; color: #ccc; font-size: 11px;")
+            notes.setStyleSheet("background: #2a2a2a; border: 1px solid #444; color: #ccc; font-size: 11pt;")
             layout.addWidget(notes)
 
         layout.addStretch(1)
@@ -197,7 +205,7 @@ class UpdateWizardDialog(QDialog):
 
         self._lbl_download_status = QLabel(tr("update.wizard.downloading"))
         self._lbl_download_status.setAlignment(Qt.AlignCenter)
-        self._lbl_download_status.setStyleSheet("font-size: 12px;")
+        self._lbl_download_status.setStyleSheet("font-size: 11pt;")
         layout.addWidget(self._lbl_download_status)
 
         self._progress_bar = QProgressBar()
@@ -208,7 +216,7 @@ class UpdateWizardDialog(QDialog):
 
         self._lbl_download_bytes = QLabel("")
         self._lbl_download_bytes.setAlignment(Qt.AlignCenter)
-        self._lbl_download_bytes.setStyleSheet("color: #aaa; font-size: 11px;")
+        self._lbl_download_bytes.setStyleSheet("color: #aaa; font-size: 11pt;")
         layout.addWidget(self._lbl_download_bytes)
 
         layout.addStretch(1)
@@ -223,7 +231,7 @@ class UpdateWizardDialog(QDialog):
         self._lbl_done = QLabel("")
         self._lbl_done.setAlignment(Qt.AlignCenter)
         self._lbl_done.setWordWrap(True)
-        self._lbl_done.setStyleSheet("font-size: 13px;")
+        self._lbl_done.setStyleSheet("font-size: 11pt;")
         layout.addWidget(self._lbl_done)
 
         layout.addStretch(1)
@@ -292,20 +300,10 @@ class UpdateWizardDialog(QDialog):
         self.reject()
 
     def _start_download(self) -> None:
-        if self._launch_external_updater is not None:
-            ok, detail = self._launch_external_updater(self._check_result)
-            if not ok:
-                self._show_done(False, detail or tr("update.auto_failed"))
-                return
-
-            self.accept()
-            app = QApplication.instance()
-            if app is not None:
-                app.quit()
-            return
-        if not self._check_result.release:
+        if self._download_worker is not None or not self._check_result.release:
             return
         self._cancel_flag[0] = False
+        self._btn_cancel.setEnabled(True)
         self._progress_bar.setRange(0, 0)
         self._lbl_download_bytes.setText("")
         self._lbl_download_status.setText(tr("update.wizard.downloading"))
@@ -319,9 +317,12 @@ class UpdateWizardDialog(QDialog):
         QThreadPool.globalInstance().start(worker)
 
     def _cancel_download(self) -> None:
+        if self._download_worker is None:
+            return
         self._cancel_flag[0] = True
-        self._go_to_step(STEP_INFO)
+        self._btn_cancel.setEnabled(False)
 
+    @Slot(object, object)
     def _on_download_progress(self, done: int, total: int) -> None:
         if total > 0:
             self._progress_bar.setRange(0, 100)
@@ -333,8 +334,12 @@ class UpdateWizardDialog(QDialog):
             self._progress_bar.setRange(0, 0)
             self._lbl_download_bytes.setText(f"{done / 1_048_576:.1f} MB")
 
+    @Slot(object)
     def _on_download_finished(self, result_obj: object) -> None:
         self._download_worker = None
+        if self._cancel_flag[0]:
+            self.reject()
+            return
         if not isinstance(result_obj, DownloadResult):
             self._show_done(False, tr("update.auto_failed"))
             return
@@ -344,8 +349,12 @@ class UpdateWizardDialog(QDialog):
         self._downloaded_path = result_obj.file_path
         self._start_install()
 
+    @Slot(str)
     def _on_download_failed(self, detail: str) -> None:
         self._download_worker = None
+        if self._cancel_flag[0]:
+            self.reject()
+            return
         self._show_done(False, tr("svc.check_failed", detail=detail))
 
     def _start_install(self) -> None:
@@ -353,49 +362,40 @@ class UpdateWizardDialog(QDialog):
             self._show_done(False, tr("svc.no_asset"))
             return
         self._lbl_download_status.setText(tr("update.wizard.installing"))
+        self._btn_cancel.setEnabled(False)
         self._progress_bar.setRange(0, 0)
 
         worker = _TaskWorker(apply_update, self._downloaded_path)
         self._install_worker = worker
         worker.signals.finished.connect(self._on_install_finished)
-        worker.signals.failed.connect(lambda detail: self._show_done(False, detail))
+        worker.signals.failed.connect(self._on_install_failed)
         QThreadPool.globalInstance().start(worker)
 
+    @Slot(str)
+    def _on_install_failed(self, detail: str) -> None:
+        self._install_worker = None
+        self._show_done(False, detail)
+
+    @Slot(object)
     def _on_install_finished(self, result_obj: object) -> None:
         self._install_worker = None
         if not isinstance(result_obj, AutoUpdateResult):
             self._show_done(False, tr("update.auto_failed"))
             return
-        self._show_done(result_obj.ok, result_obj.message)
         if result_obj.ok and result_obj.restart_required:
-            self._restart_countdown = 3
-            self._update_countdown_label()
-            self._countdown_timer = QTimer(self)
-            self._countdown_timer.setInterval(1000)
-            self._countdown_timer.timeout.connect(self._on_countdown_tick)
-            self._countdown_timer.start()
-
-    def _update_countdown_label(self) -> None:
-        base = self._lbl_done.text().split("\n")[0]
-        self._lbl_done.setText(f"{base}\n\n{tr('update.wizard.closing_in', n=self._restart_countdown)}")
-
-    def _on_countdown_tick(self) -> None:
-        self._restart_countdown -= 1
-        if self._restart_countdown <= 0:
-            self._countdown_timer.stop()
             self.accept()
             app = QApplication.instance()
             if app is not None:
                 app.quit()
-        else:
-            self._update_countdown_label()
+            return
+        self._show_done(result_obj.ok, result_obj.message)
 
     def _show_done(self, success: bool, message: str) -> None:
         if success:
-            self._lbl_done.setStyleSheet("color: #6abf69; font-size: 13px;")
+            self._lbl_done.setStyleSheet("color: #6abf69; font-size: 11pt;")
             self._lbl_done.setText(f"✓  {message}")
         else:
-            self._lbl_done.setStyleSheet("color: #e57373; font-size: 13px;")
+            self._lbl_done.setStyleSheet("color: #e57373; font-size: 11pt;")
             self._lbl_done.setText(f"✗  {message}")
         self._go_to_step(STEP_DONE)
 

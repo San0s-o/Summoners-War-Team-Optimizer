@@ -1,19 +1,19 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QIcon, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QComboBox, QFileDialog, QMessageBox, QWidget
+from PySide6.QtWidgets import QComboBox, QFileDialog, QMessageBox, QScrollArea, QWidget
 
 from desktop_app.importer.sw_json_importer import load_account_from_data
 from desktop_app.domain.models import compute_unit_stats
 from desktop_app.domain.presets import SET_NAMES
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
+from desktop_app.ui.main_window_sections.off_optimizer_actions import clear_result_preview
 from desktop_app.ui.widgets.selection_combos import _UnitSearchComboBox
 from desktop_app.ui.widgets.unit_slot_card import ELEMENT_ROLE
 
@@ -27,19 +27,11 @@ def on_import(window) -> None:
     )
     if not path:
         return
-    try:
-        raw_json = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))
-        window.account_persistence.save(raw_json, source_name=Path(path).name)
-        account = load_account_from_data(raw_json)
-    except Exception as e:
-        QMessageBox.critical(window, tr("main.import_failed"), str(e))
-        return
-    window._apply_saved_account(account, Path(path).name)
+    window.account_import.import_file(Path(path))
 
 
 def apply_saved_account(window, account, source_label: str) -> None:
     window.account = account
-    window.monster_db.load()
     window._unit_dropdowns_populated = False
     window._populated_unit_combo_ids = set()
     window._icon_cache = {}
@@ -58,7 +50,8 @@ def apply_saved_account(window, account, source_label: str) -> None:
     }
     window._off_optimizer_state_restore_pending = True
 
-    window.lbl_status.setText(tr("main.import_label", source=source_label))
+    window._set_workspace_account_source(source_label)
+    clear_result_preview(window)
     window.overview_widget.set_data(account)
     if hasattr(window, "monster_collection_widget"):
         window.monster_collection_widget.set_context(account, window.monster_db, window.assets_dir)
@@ -173,8 +166,8 @@ def icon_for_master_id(window, master_id: int) -> QIcon:
         icon = QIcon()
         window._icon_cache[int(master_id)] = icon
         return icon
-    p = (window.assets_dir / rel).resolve()
-    icon = QIcon(str(p)) if p.exists() else QIcon()
+    path = window.monster_db.asset_path(rel, window.assets_dir)
+    icon = QIcon(str(path)) if path is not None else QIcon()
     window._icon_cache[int(master_id)] = icon
     return icon
 
@@ -227,9 +220,9 @@ def populate_combo_with_units(window, cmb: QComboBox) -> None:
         cmb.setModel(model)
     cmb.setModelColumn(0)
     if isinstance(cmb, _UnitSearchComboBox):
-        cmb.set_unit_icon_size(QSize(dp(40), dp(40)))
+        cmb.set_unit_icon_size(QSize(dp(52), dp(52)))
     else:
-        cmb.setIconSize(QSize(dp(40), dp(40)))
+        cmb.setIconSize(QSize(dp(52), dp(52)))
     idx = cmb.findData(prev_uid, role=Qt.UserRole)
     cmb.setCurrentIndex(idx if idx >= 0 else 0)
     if isinstance(cmb, _UnitSearchComboBox):
@@ -327,7 +320,8 @@ def _resolve_active_inner_tab(window, outer_tab) -> QWidget:
         group = getattr(window, group_attr, None)
         inner = getattr(window, inner_attr, None)
         if outer_tab is group and inner is not None:
-            return inner.currentWidget()
+            page = inner.currentWidget()
+            return page.widget() if isinstance(page, QScrollArea) else page
     return outer_tab
 
 

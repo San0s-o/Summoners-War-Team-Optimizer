@@ -1,0 +1,59 @@
+name: Publish monster catalog
+
+on:
+  schedule:
+    - cron: "37 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: monster-catalog
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Standard GitHub-hosted runners are free for public repositories.
+    if: ${{ github.event.repository.visibility == 'public' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CATALOG_TAG: monster-data-v1
+      PYTHONPATH: apps/desktop/src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install requests tqdm
+      - name: Fetch and validate the catalog
+        shell: bash
+        run: |
+          set --
+          if gh release view "$CATALOG_TAG" --json isPrerelease >/dev/null 2>&1; then
+            gh release download "$CATALOG_TAG" --pattern 'monster-catalog.*' --dir previous || true
+            if [ -f previous/monster-catalog.json.gz ]; then
+              set -- --previous previous/monster-catalog.json.gz
+            fi
+          fi
+          python -m desktop_app.tools.publish_monster_catalog --out catalog "$@"
+      - name: Publish only changed data
+        shell: bash
+        run: |
+          if cmp -s previous/monster-catalog.sha256 catalog/monster-catalog.sha256 &&
+             cmp -s previous/monster-catalog.json.gz catalog/monster-catalog.json.gz; then
+            exit 0
+          fi
+          if release_kind=$(gh release view "$CATALOG_TAG" --json isPrerelease --jq .isPrerelease 2>/dev/null); then
+            if [ "$release_kind" != true ]; then
+              echo "Refusing to overwrite an application release at $CATALOG_TAG" >&2
+              exit 1
+            fi
+          else
+            gh release create "$CATALOG_TAG" --title "Monster catalog v1" --prerelease --latest=false \
+              --notes "Data-only monster and skill catalog for the desktop updater. Source: SWARFARM."
+          fi
+          gh release upload "$CATALOG_TAG" catalog/monster-catalog.json.gz --clobber
+          gh release upload "$CATALOG_TAG" catalog/monster-catalog.sha256 --clobber

@@ -11,41 +11,39 @@ from desktop_app.ui.dpi import dp
 
 _CLASSIC = dict(
     # backgrounds ("Midnight"): deep navy; cards clearly lift off the page, inputs sink below it
-    bg="#0d121b", bg_mid="#18202e", bg_card="#1a2332", bg_input="#0a0e15",
+    bg="#11161b", bg_mid="#1a2229", bg_card="#202a33", bg_input="#10151a",
     # borders
-    border="#2a3649", border_hover="#4f8cff",
+    border="#34424c", border_hover="#65cabc",
     # text
-    text="#f2f5fa", text_dim="#93a1b8", text_disabled="#4f5b6e",
+    text="#f1f5f6", text_dim="#a4b3bd", text_disabled="#697781",
     # accents
-    accent="#4f8cff", accent_bg="#2f6ff0", accent_hover="#4a84ff", accent_pressed="#2457c4",
-    highlight_bg="#1f3a6b",
+    accent="#76d4c3", accent_bg="#22685f", accent_hover="#28756a", accent_pressed="#1b544d",
+    highlight_bg="#284b46",
     # semantic
     green="#2fd27f", red="#ff5c6c", orange="#ffb020", purple="#a879ff",
     # tabs
-    tab_bg="#0d121b", tab_pane="#111826", tab_border="#243044",
-    tab_text="#8c9ab2", tab_active_text="#ffffff", tab_hover_text="#d6deeb",
-    tab_accent="#4f8cff", tab_hover_accent="#1a2332",
+    tab_bg="#11161b", tab_pane="#151c22", tab_border="#303b44",
+    tab_text="#a4b3bd", tab_active_text="#f1f5f6", tab_hover_text="#e0e8ec",
+    tab_accent="#76d4c3", tab_hover_accent="#202a33",
     # progress
-    progress_chunk="background-color: #4f8cff",
+    progress_chunk="background-color: #76d4c3",
     # scrollbar
-    scrollbar_handle="#2f3d55",
+    scrollbar_handle="#3d4d59",
     # cards
-    card_bg="#1a2332", card_border="#2a3649",
-    # optimize btn
-    opt_bg="#2f6ff0", opt_border="#4a84ff", opt_hover="#4a84ff", opt_hover_border="#79a6ff",
+    card_bg="#202a33", card_border="#34424c",
     # elements
     elem_fire="#ff5c6c", elem_water="#45a8ff", elem_wind="#ffd23f",
     elem_light="#f4f6fb", elem_dark="#a879ff",
     # chart
-    chart_bg="#111826", chart_text="#f2f5fa", chart_grid="#243044",
+    chart_bg="#151c22", chart_text="#f1f5f6", chart_grid="#303b44",
     # settings frame
-    settings_bg="#18202e",
+    settings_bg="#1a2229",
     # tooltip
-    tooltip_bg="#0a0e15", tooltip_border="#2f3d55",
+    tooltip_bg="#10151a", tooltip_border="#34424c",
     # popup
-    popup_bg="#0a0e15", popup_border="#2f3d55",
+    popup_bg="#10151a", popup_border="#34424c",
     # overview
-    overview_green="#2fd27f", overview_red="#ff5c6c", overview_accent="#45a8ff",
+    overview_green="#2fd27f", overview_red="#ff5c6c", overview_accent="#76d4c3",
     overview_purple="#a879ff", overview_orange="#ffb020",
     # card title style
     card_title_transform="none",
@@ -57,7 +55,7 @@ _CLASSIC = dict(
     stat_ls_color="#ffcc66",
     # mono font for values (empty = inherit default)
     mono_font="",
-    ui_font='"Segoe UI Variable", "Segoe UI", system-ui, sans-serif',
+    ui_font='"Segoe UI"',
 )
 
 _CYBERPUNK = dict(
@@ -66,7 +64,7 @@ _CYBERPUNK = dict(
     # borders – brighter cyan glow
     border="#0d3a4a", border_hover="#00d4ff",
     # text
-    text="#c8d6e5", text_dim="#4a6080", text_disabled="#1e2a3a",
+    text="#c8d6e5", text_dim="#869bb4", text_disabled="#566780",
     # accents – electric cyan
     accent="#00d4ff", accent_bg="transparent", accent_hover="#0a2a3a",
     accent_pressed="#0d3545",
@@ -75,7 +73,7 @@ _CYBERPUNK = dict(
     green="#00ff88", red="#ff3366", orange="#ff9f1c", purple="#b44aff",
     # tabs – dark with neon accents
     tab_bg="#0a0e16", tab_pane="#080b12", tab_border="#0d2030",
-    tab_text="#3a5570", tab_active_text="#00d4ff", tab_hover_text="#5ab8d8",
+    tab_text="#869bb4", tab_active_text="#00d4ff", tab_hover_text="#5ab8d8",
     tab_accent="#00d4ff", tab_hover_accent="#0d2a3a",
     # progress – neon gradient
     progress_chunk=(
@@ -86,9 +84,6 @@ _CYBERPUNK = dict(
     scrollbar_handle="#152030",
     # cards – dark with subtle cyan border
     card_bg="#0a0e18", card_border="#0d3a4a",
-    # optimize btn – neon outline
-    opt_bg="transparent", opt_border="#00d4ff",
-    opt_hover="#0a2a3a", opt_hover_border="#00d4ff",
     # elements – vivid neon
     elem_fire="#ff3366", elem_water="#00d4ff", elem_wind="#00ff88",
     elem_light="#ffe066", elem_dark="#b44aff",
@@ -113,7 +108,7 @@ _CYBERPUNK = dict(
     stat_ls_color="#ff9f1c",
     # mono font for values
     mono_font='"JetBrains Mono", "Fira Code", "Cascadia Code", "Consolas", monospace',
-    ui_font='"Bahnschrift", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif',
+    ui_font='"Bahnschrift"',
 )
 
 # ── active theme state ─────────────────────────────────────────
@@ -136,6 +131,10 @@ def apply_dark_palette(app: QApplication) -> None:
     """Apply the active theme's palette + global stylesheet."""
     app.setStyle("Fusion")
     c = C  # shorthand
+    font = app.font()
+    font.setFamily(c["ui_font"].strip('"'))
+    font.setPointSizeF(max(12.0, font.pointSizeF()))
+    app.setFont(font)
 
     p = QPalette()
     p.setColor(QPalette.Window, QColor(c["bg"]))
@@ -150,7 +149,7 @@ def apply_dark_palette(app: QApplication) -> None:
     p.setColor(QPalette.ButtonText, QColor(c["text"]))
     p.setColor(QPalette.BrightText, QColor("#ffffff"))
     p.setColor(QPalette.Link, QColor(c["accent"]))
-    p.setColor(QPalette.Highlight, QColor(c["accent"]))
+    p.setColor(QPalette.Highlight, QColor(c["highlight_bg"]))
     p.setColor(QPalette.HighlightedText, QColor("#ffffff"))
     p.setColor(QPalette.Disabled, QPalette.Text, QColor(c["text_disabled"]))
     p.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(c["text_disabled"]))
@@ -224,7 +223,7 @@ def apply_dark_palette(app: QApplication) -> None:
             border: none; border-bottom: 1px solid {c['border']};
             border-right: 1px solid {c['bg']};
             padding: {dp(5)}px {dp(8)}px;
-            font-weight: bold; text-transform: uppercase; letter-spacing: 1px; font-size: 8pt;
+            font-weight: bold; text-transform: uppercase; letter-spacing: 1px; font-size: 11pt;
         }}
 
         QCheckBox::indicator:checked {{ background: {c['accent']}; border-color: {c['accent']}; }}
@@ -247,7 +246,7 @@ def apply_dark_palette(app: QApplication) -> None:
         QPushButton:hover {{ background-color: {c['bg_mid']}; border-color: {c['border_hover']}; color: {c['text']}; }}
         QPushButton:pressed {{ background-color: {c['bg']}; border-color: {c['accent']}; }}
         QPushButton:focus {{
-            border-color: {c['border']};
+            border-color: {c['border_hover']};
             outline: none;
         }}
         QPushButton:default, QPushButton:auto-default {{
@@ -301,7 +300,7 @@ def apply_dark_palette(app: QApplication) -> None:
         QDialog {{ background-color: {c['bg']}; color: {c['text']}; }}
         QMessageBox {{ background-color: {c['bg']}; color: {c['text']}; }}
         QLabel {{ color: {c['text']}; }}
-        QLabel[status="muted"] {{ color: {c['text_dim']}; font-size: 9pt; }}
+        QLabel[status="muted"] {{ color: {c['text_dim']}; font-size: 11pt; }}
         QLabel[status="success"] {{ color: {c['green']}; font-weight: 600; }}
         QLabel[status="error"] {{ color: {c['red']}; font-weight: 600; }}
 

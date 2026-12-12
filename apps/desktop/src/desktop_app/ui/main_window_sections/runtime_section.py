@@ -21,30 +21,16 @@ def apply_dark_palette(app: QApplication) -> None:
 
 
 def _apply_physical_dpi_font_scale(app: QApplication) -> None:
-    """Scale the application font so it stays proportional to dp()-scaled widgets
-    on all monitors.
-
-    dp() scales pixel values by phys_dpi / max(logic_dpi, _REF_DPI).  Fonts
-    specified in pt are rendered at logical DPI, so they do NOT shrink on lower-
-    density screens.  This function applies the same scale factor to the base
-    font, keeping text proportional to widgets on both below-reference (Full HD)
-    and above-reference (4K) displays.
-
-    Qt already handles OS display-scaling (devicePixelRatio), so we only need to
-    cover the gap between physical density and the 2K reference.
-    """
+    """Increase the base font on dense screens without shrinking it below 12 pt."""
     screen = app.primaryScreen()
     if not screen:
         return
     phys_dpi = screen.physicalDotsPerInch()
     logic_dpi = screen.logicalDotsPerInch()
-    # Same formula as dp() in dpi.py – scale in both directions.
     extra_scale = phys_dpi / max(logic_dpi, _REF_DPI)
-    extra_scale = max(0.5, min(2.0, extra_scale))
-    if abs(extra_scale - 1.0) > 0.05:
-        font = app.font()
-        font.setPointSizeF(font.pointSizeF() * extra_scale)
-        app.setFont(font)
+    font = app.font()
+    font.setPointSizeF(max(12.0, font.pointSizeF()) * max(1.0, min(2.0, extra_scale)))
+    app.setFont(font)
 
 
 def acquire_single_instance():
@@ -129,4 +115,7 @@ def run_app(main_window_cls: Type):
     _apply_license_title(w, license_info)
     w.showMaximized()
     QTimer.singleShot(1200, lambda: _start_update_check(w))
+    QTimer.singleShot(2000, w.account_import.start_polling)
+    QTimer.singleShot(4000, w.catalog_sync.start)
+    QTimer.singleShot(6000, w.rune_stats_sync.start)
     sys.exit(app.exec())

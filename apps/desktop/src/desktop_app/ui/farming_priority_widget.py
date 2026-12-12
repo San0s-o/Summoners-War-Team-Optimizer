@@ -133,12 +133,12 @@ class FarmingPriorityWidget(QWidget):
         top.addStretch(1)
 
         self._lbl_summary = QLabel("")
-        self._lbl_summary.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: {dp(10)}px;")
+        self._lbl_summary.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: 11pt;")
         top.addWidget(self._lbl_summary)
         root.addLayout(top)
 
         self._lbl_dungeon_header = QLabel(tr("farming.dungeon_overview_header"))
-        self._lbl_dungeon_header.setStyleSheet(f"font-size: {dp(11)}px; font-weight: 600; color: {_theme.C['text_dim']};")
+        self._lbl_dungeon_header.setStyleSheet(f"font-size: 11pt; font-weight: 600; color: {_theme.C['text_dim']};")
         root.addWidget(self._lbl_dungeon_header)
 
         self._dungeon_host = QWidget()
@@ -150,7 +150,7 @@ class FarmingPriorityWidget(QWidget):
         root.addWidget(self._dungeon_host)
 
         self._lbl_art_header = QLabel(tr("farming.artifacts_header"))
-        self._lbl_art_header.setStyleSheet(f"font-size: {dp(11)}px; font-weight: 600; color: {_theme.C['text_dim']};")
+        self._lbl_art_header.setStyleSheet(f"font-size: 11pt; font-weight: 600; color: {_theme.C['text_dim']};")
         root.addWidget(self._lbl_art_header)
 
         art_row = QHBoxLayout()
@@ -162,11 +162,11 @@ class FarmingPriorityWidget(QWidget):
         root.addLayout(art_row)
 
         self._lbl_art_reco = QLabel("")
-        self._lbl_art_reco.setStyleSheet(f"font-size: {dp(10)}px; color: {_theme.C['text_dim']};")
+        self._lbl_art_reco.setStyleSheet(f"font-size: 11pt; color: {_theme.C['text_dim']};")
         root.addWidget(self._lbl_art_reco)
 
         self._lbl_sets_header = QLabel(tr("farming.sets_header"))
-        self._lbl_sets_header.setStyleSheet(f"font-size: {dp(11)}px; font-weight: 600; color: {_theme.C['text_dim']};")
+        self._lbl_sets_header.setStyleSheet(f"font-size: 11pt; font-weight: 600; color: {_theme.C['text_dim']};")
         root.addWidget(self._lbl_sets_header)
 
         self._sets_scroll = QScrollArea()
@@ -338,9 +338,9 @@ class _ArtifactTypeCard(QFrame):
     def __init__(self, title: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("FarmingArtifactTypeCard")
-        self.setFixedHeight(dp(120))
+        self.setMinimumHeight(dp(120))
         self.setMinimumWidth(dp(280))
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         c = _theme.C
         self.setStyleSheet(
             f"QFrame#FarmingArtifactTypeCard {{"
@@ -354,7 +354,7 @@ class _ArtifactTypeCard(QFrame):
         lay.setSpacing(dp(4))
 
         self._title = QLabel(title)
-        self._title.setStyleSheet(f"font-size: {dp(12)}px; color: {c['text_dim']};")
+        self._title.setStyleSheet(f"font-size: 12pt; color: {c['text_dim']};")
         lay.addWidget(self._title)
 
         self._value = QLabel("—")
@@ -388,11 +388,11 @@ class _DungeonRankCard(QFrame):
 
         head = QHBoxLayout()
         title = QLabel(tr(report.dungeon_key))
-        title.setStyleSheet(f"font-size: {dp(12)}px; font-weight: 700; color: {c['text']};")
+        title.setStyleSheet(f"font-size: 12pt; font-weight: 700; color: {c['text']};")
         head.addWidget(title)
         head.addStretch(1)
         rank_lbl = QLabel(f"#{rank}")
-        rank_lbl.setStyleSheet(f"font-size: {dp(10)}px; font-weight: 700; color: {c['text_dim']};")
+        rank_lbl.setStyleSheet(f"font-size: 11pt; font-weight: 700; color: {c['text_dim']};")
         head.addWidget(rank_lbl)
         lay.addLayout(head)
 
@@ -414,18 +414,18 @@ class _DungeonRankCard(QFrame):
             )
         )
         details.setWordWrap(True)
-        details.setStyleSheet(f"font-size: {dp(10)}px; color: {c['text_dim']};")
+        details.setStyleSheet(f"font-size: 11pt; color: {c['text_dim']};")
         lay.addWidget(details)
 
         if report.is_raid:
             raid_sub = QLabel(tr("farming.raid_one_missing", count=report.raid_one_grind_missing_count))
             raid_sub.setWordWrap(True)
-            raid_sub.setStyleSheet(f"font-size: {dp(10)}px; color: {c['text_dim']};")
+            raid_sub.setStyleSheet(f"font-size: 11pt; color: {c['text_dim']};")
             lay.addWidget(raid_sub)
 
         note = QLabel(report.note)
         note.setWordWrap(True)
-        note.setStyleSheet(f"font-size: {dp(10)}px; color: {c['text_dim']};")
+        note.setStyleSheet(f"font-size: 11pt; color: {c['text_dim']};")
         lay.addWidget(note)
 
 
@@ -433,9 +433,9 @@ class _SetRankCard(QFrame):
     def __init__(self, rank: int, report: SetFarmReport, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("FarmingSetCard")
-        self.setFixedHeight(dp(150))
+        self.setMinimumHeight(dp(150))
         self.setMinimumWidth(dp(300))
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         c = _theme.C
         tone = _eff_color(report.avg_eff)
         self.setStyleSheet(
@@ -448,11 +448,11 @@ class _SetRankCard(QFrame):
 
         head = QHBoxLayout()
         name = QLabel(report.set_name)
-        name.setStyleSheet(f"font-size: {dp(12)}px; font-weight: 700; color: {c['text']};")
+        name.setStyleSheet(f"font-size: 12pt; font-weight: 700; color: {c['text']};")
         head.addWidget(name)
         head.addStretch(1)
         rank_lbl = QLabel(f"#{rank}")
-        rank_lbl.setStyleSheet(f"font-size: {dp(10)}px; color: {c['text_dim']};")
+        rank_lbl.setStyleSheet(f"font-size: 11pt; color: {c['text_dim']};")
         head.addWidget(rank_lbl)
         root.addLayout(head)
 
@@ -465,11 +465,13 @@ class _SetRankCard(QFrame):
             f"  |  {tr('farming.col_potential')}: +{report.avg_gain:.1f}%"
             f"  |  {tr('farming.col_count')}: {report.rune_count}"
         )
-        meta.setStyleSheet(f"font-size: {dp(10)}px; color: {c['text_dim']};")
+        meta.setStyleSheet(f"font-size: 11pt; color: {c['text_dim']};")
+        meta.setWordWrap(True)
         root.addWidget(meta)
 
         action = QLabel(_set_recommendation_text(report))
-        action.setStyleSheet(f"font-size: {dp(10)}px; color: {c['text_dim']};")
+        action.setStyleSheet(f"font-size: 11pt; color: {c['text_dim']};")
+        action.setWordWrap(True)
         root.addWidget(action)
 
 

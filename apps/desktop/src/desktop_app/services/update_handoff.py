@@ -26,6 +26,7 @@ def _asset_to_payload(asset: ReleaseAsset | None) -> dict[str, str] | None:
     return {
         "name": str(asset.name or "").strip(),
         "download_url": str(asset.download_url or "").strip(),
+        "sha256": str(asset.sha256 or "").strip(),
     }
 
 
@@ -36,7 +37,7 @@ def _asset_from_payload(payload: Any) -> ReleaseAsset | None:
     url = str(payload.get("download_url", "")).strip()
     if not name or not url:
         return None
-    return ReleaseAsset(name=name, download_url=url)
+    return ReleaseAsset(name=name, download_url=url, sha256=str(payload.get("sha256") or "").strip() or None)
 
 
 def _release_to_payload(release: ReleaseInfo | None) -> dict[str, Any] | None:

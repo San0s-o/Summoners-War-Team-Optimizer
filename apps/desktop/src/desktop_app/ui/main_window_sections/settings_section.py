@@ -23,8 +23,10 @@ from PySide6.QtWidgets import (
 
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
+from desktop_app.ui.catalog_sync import CatalogSync
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.toast import show_toast
+from desktop_app.ui.main_window_sections.off_optimizer_actions import clear_result_preview
 from desktop_app.domain.presets import SET_ID_BY_NAME, SET_NAMES
 
 
@@ -364,6 +366,16 @@ def _build_settings_cloud(window) -> QGroupBox:
     window.lbl_settings_cloud_learning_hint = _hint_label()
     cloud_layout.addWidget(window.lbl_settings_cloud_learning_hint)
 
+    window.chk_settings_share_rune_stats = QCheckBox(tr("settings.share_rune_stats"))
+    window.chk_settings_share_rune_stats.setChecked(bool(_load_app_settings(window).get("share_rune_stats", False)))
+    window.chk_settings_share_rune_stats.toggled.connect(
+        lambda checked: _save_app_settings(window, {"share_rune_stats": checked})
+    )
+    cloud_layout.addWidget(window.chk_settings_share_rune_stats)
+    window.lbl_settings_share_rune_stats_hint = _hint_label()
+    window.lbl_settings_share_rune_stats_hint.setText(tr("settings.share_rune_stats_hint"))
+    cloud_layout.addWidget(window.lbl_settings_share_rune_stats_hint)
+
     window.chk_settings_desktop_mobile_sync = QCheckBox(tr("settings.desktop_mobile_sync_optin"))
     window.chk_settings_desktop_mobile_sync.setChecked(_desktop_mobile_sync_optin(window))
     window.chk_settings_desktop_mobile_sync.toggled.connect(
@@ -536,6 +548,15 @@ def _build_settings_updates(window) -> QGroupBox:
     window.btn_settings_check_update = QPushButton(tr("settings.btn_check_update"))
     window.btn_settings_check_update.clicked.connect(window._on_settings_check_update)
     update_layout.addWidget(window.btn_settings_check_update)
+
+    window.lbl_settings_catalog_status = QLabel()
+    window.lbl_settings_catalog_status.setWordWrap(True)
+    update_layout.addWidget(window.lbl_settings_catalog_status)
+    window.btn_settings_check_catalog = QPushButton(tr("settings.btn_check_catalog"))
+    window.catalog_sync = CatalogSync(window)
+    window.catalog_sync.refresh_text()
+    window.btn_settings_check_catalog.clicked.connect(lambda: window.catalog_sync.start(force=True))
+    update_layout.addWidget(window.btn_settings_check_catalog)
     return window.grp_settings_updates
 
 
@@ -627,7 +648,6 @@ def init_settings_ui(window) -> None:
 
     # Populate dynamic labels
     window._settings_license_worker = None
-    window._settings_update_worker = None
     window._settings_cloud_delete_worker = None
     window._settings_release_mobile_worker = None
     refresh_settings_import_status(window)
@@ -1078,6 +1098,7 @@ def on_settings_clear_snapshot(window) -> None:
     if reply != QMessageBox.Yes:
         return
     window.account_persistence.clear()
+    inbox_cleared = window.account_import.clear_inbox()
     window.account = None
     window._unit_dropdowns_populated = False
     window._populated_unit_combo_ids = set()
@@ -1087,11 +1108,22 @@ def on_settings_clear_snapshot(window) -> None:
     window._unit_text_cache_by_uid = {}
     window._lazy_view_dirty = {}
     window._off_optimizer_state_restore_pending = False
-    window.lbl_status.setText(tr("main.no_import"))
+    window._set_workspace_account_source(None)
+    window.overview_widget.set_data(None)
+    window.siege_cards.show_empty(tr("card.import_account"))
+    window.rta_overview.set_context(None, window.monster_db, window.assets_dir)
+    for mode in ("siege", "wgb", "rta", "off_optimizer"):
+        window._on_saved_opt_changed(mode)
+    clear_result_preview(window)
+    window.lbl_off_optimizer_validate.setText("—")
+    window.btn_validate_off_optimizer.setEnabled(False)
+    window.btn_edit_presets_off_optimizer.setEnabled(False)
+    window.btn_optimize_off_optimizer.setEnabled(False)
     if hasattr(window, "monster_collection_widget"):
         window.monster_collection_widget.set_context(None, window.monster_db, window.assets_dir)
     refresh_settings_import_status(window)
-    window.statusBar().showMessage(tr("settings.data_cleared", name="Account Snapshot"), 5000)
+    message = tr("settings.data_cleared", name="Account Snapshot") if inbox_cleared else tr("settings.inbox_clear_failed")
+    window.statusBar().showMessage(message, 5000)
 
 
 def on_settings_activate_license(window) -> None:
@@ -1353,43 +1385,9 @@ def on_settings_clear_teams(window) -> None:
 
 
 def on_settings_check_update(window) -> None:
-    if window._settings_update_worker is not None:
-        return
+    from desktop_app.ui.update_flow import start_manual_update_check
 
-    window.lbl_settings_version.setText(tr("settings.update_checking"))
-    window.btn_settings_check_update.setEnabled(False)
-
-    from desktop_app.services.update_service import UpdateCheckResult, check_latest_release
-    from desktop_app.ui.async_worker import _TaskWorker
-    from desktop_app.ui.update_flow import _show_update_dialog
-
-    worker = _TaskWorker(check_latest_release)
-    window._settings_update_worker = worker
-
-    def _on_finished(result_obj: object) -> None:
-        window._settings_update_worker = None
-        window.btn_settings_check_update.setEnabled(True)
-        _refresh_settings_about(window)
-
-        if not isinstance(result_obj, UpdateCheckResult):
-            window.statusBar().showMessage(tr("settings.update_error"), 5000)
-            return
-        if result_obj.update_available:
-            _show_update_dialog(window, result_obj)
-        else:
-            window.statusBar().showMessage(
-                tr("settings.update_no_update", version=result_obj.current_version), 5000
-            )
-
-    def _on_failed(detail: str) -> None:
-        window._settings_update_worker = None
-        window.btn_settings_check_update.setEnabled(True)
-        _refresh_settings_about(window)
-        window.statusBar().showMessage(tr("settings.update_error"), 5000)
-
-    worker.signals.finished.connect(_on_finished)
-    worker.signals.failed.connect(_on_failed)
-    QThreadPool.globalInstance().start(worker)
+    start_manual_update_check(window)
 
 
 def _on_theme_changed(window, index: int) -> None:
@@ -1458,6 +1456,8 @@ def retranslate_settings(window) -> None:
 
     window.grp_settings_cloud.setTitle(tr("settings.group_cloud"))
     window.chk_settings_cloud_learning.setText(tr("settings.cloud_learning_optin"))
+    window.chk_settings_share_rune_stats.setText(tr("settings.share_rune_stats"))
+    window.lbl_settings_share_rune_stats_hint.setText(tr("settings.share_rune_stats_hint"))
     window.chk_settings_desktop_mobile_sync.setText(tr("settings.desktop_mobile_sync_optin"))
     window.btn_settings_release_mobile_device.setText(tr("settings.btn_release_mobile_device"))
     window.chk_settings_community_trends.setText(tr("settings.community_trends_optin"))
@@ -1489,6 +1489,8 @@ def retranslate_settings(window) -> None:
     window.btn_settings_broken_set_exclude_save.setText(tr("btn.save"))
 
     window.grp_settings_updates.setTitle(tr("settings.group_updates"))
+    window.btn_settings_check_catalog.setText(tr("settings.btn_check_catalog"))
+    window.catalog_sync.refresh_text()
     window.btn_settings_check_update.setText(tr("settings.btn_check_update"))
 
     window.grp_settings_about.setTitle(tr("settings.group_about"))

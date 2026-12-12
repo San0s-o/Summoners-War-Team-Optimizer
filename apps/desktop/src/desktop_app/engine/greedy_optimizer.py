@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -12,7 +13,8 @@ from ortools.sat.python import cp_model
 
 from desktop_app.domain.artifact_effects import artifact_effect_is_legacy, ARTIFACT_EFFECT_IDS_BY_ARTIFACT_TYPE
 from desktop_app.domain.models import AccountData, Rune, Artifact
-from desktop_app.domain.speed_ticks import min_spd_for_tick, max_spd_for_tick
+from desktop_app.domain.rune_stats import available_stats
+from desktop_app.domain.speed_ticks import spd_bounds_for_tick
 from desktop_app.engine.efficiency import rune_efficiency, artifact_efficiency
 from desktop_app.domain.presets import (
     BuildStore,
@@ -23,10 +25,9 @@ from desktop_app.domain.presets import (
     EFFECT_ID_TO_MAINSTAT_KEY,
 )
 from desktop_app.i18n import tr
+from desktop_app.services.account_persistence import user_data_dir
 from desktop_app.services.cloud_learning_service import (
     BuildPreferenceTrend,
-    build_trends_artifact_substat_limit,
-    build_trends_mainstat_limit,
     build_trends_set_combo_limit,
     fetch_build_preference_trends,
     upload_build_preferences,
@@ -167,8 +168,6 @@ _ARTIFACT_ALLOWED_EFFECT_IDS_BY_TYPE: Dict[int, Set[int]] = {
 _VALID_SET_IDS = set(int(x) for x in SET_ID_BY_NAME.values())
 _SET_NAME_BY_ID = {int(v): str(k) for k, v in SET_ID_BY_NAME.items()}
 _VALID_MAINSTAT_KEYS = set(str(v) for v in EFFECT_ID_TO_MAINSTAT_KEY.values())
-_RUNE_SET_HINT_PIECE_BONUS_BY_RANK = [35, 24, 16]
-_RUNE_SET_HINT_FULL_BONUS_BY_RANK = [210, 150, 95]
 _ROLE_DEFAULT_RUNE_SET_IDS: Dict[str, List[int]] = {
     "attack": [13, 15, 3, 5, 8, 4],       # Violent/Will/Swift/Rage/Fatal/Blade
     "defense": [13, 15, 17, 18, 10, 3],   # Violent/Will/Revenge/Destroy/Despair/Swift
@@ -442,26 +441,70 @@ def _rune_set_preferences_config() -> Dict[int, List[int]]:
     return out
 
 
-def _preferred_rune_set_ids_for_monster(com2us_id: int, role: str = "") -> List[int]:
-    out: List[int] = []
-    mid = int(com2us_id or 0)
-    cfg = _rune_set_preferences_config()
-    if mid > 0:
-        out.extend(int(x) for x in (cfg.get(int(mid), []) or []) if int(x) in _VALID_SET_IDS)
+def _local_rune_stat_sets(monster_id: int, server_id: int = 0) -> list[int]:
+    stats = available_stats(user_data_dir(), server_id, monster_id)
+    combinations = stats.get("runeset")
+    if not isinstance(combinations, list):
+        return []
+
+    counts: Counter[int] = Counter()
+    for row in combinations:
+        if not isinstance(row, dict):
+            continue
+        sets, count = row.get("set_list"), row.get("count")
+        if type(count) is not int or count < 1 or not isinstance(sets, list) or not 1 <= len(sets) <= 3:
+            continue
+        if not all(type(sid) is int and sid in SET_SIZES for sid in sets):
+            continue
+        for sid in set(sets) - {INTANGIBLE_SET_ID}:
+            counts[sid] += count
+    return [sid for sid, _ in counts.most_common(6)]
+
+
+def _automatic_rune_set_weights(
+    account: AccountData | None,
+    uid: int,
+    equipped_mode: str,
+    role: str,
+    builds: List[Build],
+    learned_set_ids: List[int] | tuple[int, ...] = (),
+) -> Dict[int, int]:
+    """Reward completed sets using role, monster preferences and equipped runes."""
+    if any(build.set_options for build in builds):
+        return {}
+    unit = account.units_by_id.get(uid) if account else None
+    preferred = _rune_set_preferences_config().get(unit.unit_master_id, []) if unit else []
+    observed = _local_rune_stat_sets(unit.unit_master_id, account.server_id) if unit and account else []
     role_key = _arena_role_from_archetype(role)
-    defaults = list(_ROLE_DEFAULT_RUNE_SET_IDS.get(str(role_key), _ROLE_DEFAULT_RUNE_SET_IDS["unknown"]))
-    if not out:
-        out = defaults
-    else:
-        for sid in defaults:
-            if int(sid) not in out:
-                out.append(int(sid))
-    dedup: List[int] = []
-    for sid in out:
-        si = int(sid or 0)
-        if si > 0 and si in _VALID_SET_IDS and si not in dedup:
-            dedup.append(si)
-    return dedup[:6]
+    defaults = _ROLE_DEFAULT_RUNE_SET_IDS[role_key]
+    worn = Counter(rune.set_id for rune in account.equipped_runes_for(uid, equipped_mode)) if account else Counter()
+    weights = {}
+    for sid, pieces in SET_SIZES.items():
+        if sid == INTANGIBLE_SET_ID:
+            continue
+        per_piece = 200
+        if sid in defaults:
+            per_piece += 60 - 8 * defaults.index(sid)
+        if sid in preferred:
+            per_piece += 115 - 15 * preferred.index(sid)
+        if sid in learned_set_ids:
+            per_piece += 155 - 20 * learned_set_ids.index(sid)
+        if sid in observed:
+            per_piece += 175 - 20 * observed.index(sid)
+        if worn[sid] >= pieces:
+            per_piece += 75
+        weights[sid] = per_piece * pieces
+    return weights
+
+
+def _completed_rune_set_reward(set_ids, weights: Dict[int, int]) -> int:
+    counts = Counter(set_ids)
+    score = sum((counts[sid] // SET_SIZES[sid]) * weight for sid, weight in weights.items())
+    if counts[INTANGIBLE_SET_ID] == 1:
+        incomplete = [sid for sid in weights if (counts[sid] + 1) % SET_SIZES[sid] == 0]
+        if len(incomplete) == 1 and incomplete[0] not in SET_STAT_BONUS and incomplete[0] != 3:
+            score += weights[incomplete[0]]
+    return score
 
 
 def _artifact_scaled_effect_value(
@@ -1322,12 +1365,15 @@ def _rune_quality_score(
     uid: int,
     rta_rune_ids_for_unit: Optional[Set[int]] = None,
     stat_multipliers: Optional[Dict[int, float]] = None,
+    *,
+    include_set_piece_bonus: bool = True,
 ) -> int:
     score = 0
     score += int(r.upgrade_curr or 0) * 8
     score += int(r.rank or 0) * 6
     score += int(r.rune_class or 0) * 10
-    score += int(SET_SCORE_BONUS.get(int(r.set_id or 0), 0))
+    if include_set_piece_bonus:
+        score += SET_SCORE_BONUS.get(int(r.set_id or 0), 0)
 
     # Main stat and prefix stat
     score += _score_stat(int(r.pri_eff[0] or 0), int(_projected_rune_mainstat_value(r)), stat_multipliers)
@@ -1730,7 +1776,8 @@ class GreedyRequest:
     unit_archetype_by_uid: Dict[int, str] | None = None
     unit_artifact_hints_by_uid: Dict[int, Dict[str, Any]] | None = None
     unit_team_has_spd_buff_by_uid: Dict[int, bool] | None = None
-    cloud_build_prior_by_uid: Dict[int, List[Build]] | None = None
+    learned_rune_sets_by_uid: Dict[int, List[int]] | None = None
+    equipped_rune_mode: str = ""
 
 @dataclass
 class GreedyUnitResult:
@@ -1744,6 +1791,7 @@ class GreedyUnitResult:
     final_speed: int = 0
     # Fastest combat SPD the unit could reach under this run's constraints (0 = unknown).
     max_speed: int = 0
+    auto_rune_set_score: int | None = None
 
 
 @dataclass
@@ -1832,12 +1880,6 @@ def _build_has_user_constraints(build: Build) -> bool:
     artifact_substats = dict(getattr(build, "artifact_substats", {}) or {})
     min_stats = dict(getattr(build, "min_stats", {}) or {})
     return bool(set_options or mainstats or artifact_focus or artifact_substats or min_stats)
-
-
-def _builds_need_cloud_prior(builds: List[Build]) -> bool:
-    if not builds:
-        return True
-    return not any(_build_has_user_constraints(b) for b in (builds or []))
 
 
 def _set_combos_from_build(build: Build) -> List[List[int]]:
@@ -2005,163 +2047,32 @@ def _upload_cloud_build_preferences_for_request(
         return
 
 
-def _build_from_cloud_trend(base: Build, trend: BuildPreferenceTrend) -> Optional[Build]:
-    set_top_n = max(1, int(build_trends_set_combo_limit()))
-    mainstat_top_n = max(1, int(build_trends_mainstat_limit()))
-    artifact_substat_top_n = max(1, int(build_trends_artifact_substat_limit()))
-
-    set_options: List[List[str]] = []
-    seen_set_opts: Set[Tuple[str, ...]] = set()
-    for combo in list(trend.top_set_combos or [])[:set_top_n]:
-        names: List[str] = []
-        total_pieces = 0
-        for sid in list(combo or [])[:3]:
-            sid_i = int(sid or 0)
-            name = _SET_NAME_BY_ID.get(int(sid_i), "")
-            if not name:
-                continue
-            names.append(str(name))
-            total_pieces += int(SET_SIZES.get(int(sid_i), 2) or 2)
-        if not names or total_pieces > 6:
-            continue
-        key = tuple(names)
-        if key in seen_set_opts:
-            continue
-        seen_set_opts.add(key)
-        set_options.append(names)
-        if len(set_options) >= 16:
-            break
-
-    mainstats: Dict[int, List[str]] = {}
-    for slot in (2, 4, 6):
-        vals: List[str] = []
-        seen_vals: Set[str] = set()
-        raw_vals = list((trend.mainstats_by_slot or {}).get(int(slot), []) or [])[:mainstat_top_n]
-        for item in raw_vals:
-            key = str(item or "").strip().upper()
-            if key not in _VALID_MAINSTAT_KEYS or key in seen_vals:
-                continue
-            seen_vals.add(key)
-            vals.append(key)
-        if vals:
-            mainstats[int(slot)] = vals[:mainstat_top_n]
-
-    for combo in list(trend.top_mainstat_combos_246 or [])[:mainstat_top_n]:
-        if not isinstance(combo, list) or len(combo) < 3:
-            continue
-        for idx, slot in enumerate((2, 4, 6)):
-            key = str(combo[idx] or "").strip().upper()
-            if key not in _VALID_MAINSTAT_KEYS:
-                continue
-            current = list(mainstats.get(int(slot), []) or [])
-            if key not in current:
-                current.append(key)
-            if current:
-                mainstats[int(slot)] = current[:mainstat_top_n]
-
-    artifact_focus: Dict[str, List[str]] = {}
-    for key in ("attribute", "type"):
-        vals = list((trend.artifact_focus or {}).get(key, []) or [])
-        selected = ""
-        for item in vals:
-            candidate = str(item or "").strip().upper()
-            if candidate in ("HP", "ATK", "DEF"):
-                selected = candidate
-                break
-        if selected:
-            artifact_focus[str(key)] = [selected]
-
-    artifact_substats: Dict[str, List[int]] = {}
-    for key in ("attribute", "type"):
-        vals: List[int] = []
-        seen_vals: Set[int] = set()
-        for item in list((trend.artifact_substats or {}).get(key, []) or []):
-            try:
-                eid = int(item or 0)
-            except Exception:
-                eid = 0
-            if eid <= 0 or eid in seen_vals:
-                continue
-            seen_vals.add(eid)
-            vals.append(eid)
-            if len(vals) >= int(artifact_substat_top_n):
-                break
-        if vals:
-            artifact_substats[str(key)] = vals
-
-    if not (set_options or mainstats or artifact_focus or artifact_substats):
-        return None
-
-    return Build(
-        id=str(getattr(base, "id", "default") or "default"),
-        name=str(getattr(base, "name", "Default") or "Default"),
-        enabled=bool(getattr(base, "enabled", True)),
-        priority=int(getattr(base, "priority", 1) or 1),
-        optimize_order=int(getattr(base, "optimize_order", 0) or 0),
-        turn_order=int(getattr(base, "turn_order", 0) or 0),
-        spd_tick=int(getattr(base, "spd_tick", 0) or 0),
-        set_options=list(set_options),
-        mainstats=dict(mainstats),
-        min_stats=dict(getattr(base, "min_stats", {}) or {}),
-        artifact_focus=dict(artifact_focus),
-        artifact_substats=dict(artifact_substats),
-    )
-
-
-def _prepare_cloud_build_prior_by_uid(
-    account: AccountData,
-    presets: BuildStore,
-    req: GreedyRequest,
-) -> Dict[int, List[Build]]:
-    mode_key = str(req.mode or "").strip().lower()
-    unit_ids = [int(x) for x in (req.unit_ids_in_order or []) if int(x) > 0]
-    if not mode_key or not unit_ids:
+def _load_learned_rune_sets(account: AccountData, presets: BuildStore, req: GreedyRequest) -> Dict[int, List[int]]:
+    master_ids_by_uid = {
+        uid: account.units_by_id[uid].unit_master_id
+        for uid in req.unit_ids_in_order
+        if uid in account.units_by_id and not any(b.set_options for b in presets.get_unit_builds(req.mode, uid))
+    }
+    if not req.mode or not master_ids_by_uid:
         return {}
-
-    unit_master_by_uid: Dict[int, int] = {}
-    for uid in unit_ids:
-        unit = account.units_by_id.get(int(uid))
-        unit_master_id = int(getattr(unit, "unit_master_id", 0) or 0) if unit else 0
-        if unit_master_id <= 0:
-            unit_master_id = int(uid)
-        unit_master_by_uid[int(uid)] = int(unit_master_id)
-
-    trends_by_mid: Dict[int, BuildPreferenceTrend] = {}
-    try:
-        trends_by_mid = fetch_build_preference_trends(
-            mode=mode_key,
-            unit_master_ids=list(set(unit_master_by_uid.values())),
-        )
-    except Exception:
-        trends_by_mid = {}
-
-    out: Dict[int, List[Build]] = {}
-    for uid in unit_ids:
-        current_builds = sorted(
-            presets.get_unit_builds(req.mode, int(uid)),
-            key=lambda b: int(getattr(b, "priority", 0) or 0),
-        )
-        if not _builds_need_cloud_prior(current_builds):
-            continue
-        trend = trends_by_mid.get(int(unit_master_by_uid.get(int(uid), 0)), None)
+    trends = fetch_build_preference_trends(mode=req.mode, unit_master_ids=sorted(set(master_ids_by_uid.values())))
+    limit = max(1, int(build_trends_set_combo_limit()))
+    learned = {}
+    for uid, monster_id in master_ids_by_uid.items():
+        trend: BuildPreferenceTrend | None = trends.get(monster_id)
         if trend is None:
             continue
-        base = current_builds[0] if current_builds else Build.default_any()
-        inferred = _build_from_cloud_trend(base, trend)
-        if inferred is None:
-            continue
-        out[int(uid)] = [inferred]
-    return out
+        set_ids = dict.fromkeys(
+            sid for combination in (trend.top_set_combos or [])[:limit]
+            for sid in combination if sid in SET_SIZES and sid != INTANGIBLE_SET_ID
+        )
+        if set_ids:
+            learned[uid] = list(set_ids)[:6]
+    return learned
 
 
-def _builds_for_unit_with_cloud_prior(presets: BuildStore, req: GreedyRequest, uid: int) -> List[Build]:
-    overrides = dict(getattr(req, "cloud_build_prior_by_uid", {}) or {})
-    if int(uid) in overrides and list(overrides.get(int(uid), []) or []):
-        builds = list(overrides.get(int(uid), []) or [])
-    else:
-        builds = list(presets.get_unit_builds(req.mode, int(uid)) or [])
-    builds = sorted(builds, key=lambda b: int(getattr(b, "priority", 0) or 0))
-    return builds if builds else [Build.default_any()]
+def _builds_for_unit(presets: BuildStore, req: GreedyRequest, uid: int) -> List[Build]:
+    return sorted(presets.get_unit_builds(req.mode, uid), key=lambda build: build.priority) or [Build.default_any()]
 
 
 def _count_required_set_pieces(set_names: List[str]) -> Dict[int, int]:
@@ -2532,14 +2443,10 @@ def _diagnose_single_unit_hard_constraint_conflict(
         b_name = str(getattr(b, "name", "") or "Build")
         lo = int(min_final) if min_final > 0 else 0
         hi = int(max_final) if max_final > 0 else 10**9
-        tick = int(getattr(b, "spd_tick", 0) or 0)
-        if tick != 0:
-            tick_min = int(min_spd_for_tick(int(tick), mode) or 0)
-            tick_max = int(max_spd_for_tick(int(tick), mode) or 0)
-            if tick_min > 0:
-                lo = max(int(lo), int(tick_min))
-            if tick_max > 0:
-                hi = min(int(hi), int(tick_max))
+        tick_min, tick_max = spd_bounds_for_tick(b.spd_tick, mode)
+        lo = max(lo, tick_min)
+        if tick_max > 0:
+            hi = min(hi, tick_max)
         mins = dict(getattr(b, "min_stats", {}) or {})
         min_spd_raw = int(mins.get("SPD", 0) or 0)
         min_spd_no_base = int(mins.get("SPD_NO_BASE", 0) or 0)
@@ -2859,43 +2766,60 @@ def _add_build_speed_constraints(
 ) -> None:
     """Build-level SPD rules: min SPD (raw), min SPD without base, tick floor/cap (combat SPD)."""
     min_stats = dict(getattr(build, "min_stats", {}) or {})
-    spd_tick = int(getattr(build, "spd_tick", 0) or 0)
     min_spd_cfg = int(min_stats.get("SPD", 0) or 0)
     min_spd_no_base_cfg = int(min_stats.get("SPD_NO_BASE", 0) or 0)
-    min_spd_tick = int(min_spd_for_tick(spd_tick, mode) or 0)
+    min_spd_tick, max_spd_tick = spd_bounds_for_tick(build.spd_tick, mode)
     if min_spd_cfg > 0:
         model.Add(sm.final_raw >= min_spd_cfg).OnlyEnforceIf(vb)
     if min_spd_no_base_cfg > 0:
         model.Add(sm.final_raw - int(base_spd or 0) >= min_spd_no_base_cfg).OnlyEnforceIf(vb)
     if min_spd_tick > 0:
         model.Add(sm.final >= min_spd_tick).OnlyEnforceIf(vb)
-    if spd_tick != 0:
-        max_spd_tick = int(max_spd_for_tick(spd_tick, mode) or 0)
-        if max_spd_tick > 0:
-            model.Add(sm.final <= max_spd_tick).OnlyEnforceIf(vb)
+    if max_spd_tick > 0:
+        model.Add(sm.final <= max_spd_tick).OnlyEnforceIf(vb)
 
 
 def _rune_set_hint_terms(
     model: cp_model.CpModel,
     uid: int,
-    preferred_set_ids: List[int],
+    weights: Dict[int, int],
     set_choice_vars: Dict[int, List[Any]],
     name_prefix: str,
 ) -> List[Any]:
-    """Soft preference for a monster's usual sets when the build names no set options."""
+    """Reward each full set while letting the solver choose any six runes."""
     out: List[Any] = []
-    for rank, sid in enumerate(preferred_set_ids[:3]):
-        set_vars = list(set_choice_vars.get(int(sid), []) or [])
-        if not set_vars:
+    intangible = set_choice_vars.get(INTANGIBLE_SET_ID, [])
+    if intangible:
+        model.Add(sum(intangible) <= 1)
+    one_short_terms = []
+    wildcard_terms = []
+    for sid, weight in weights.items():
+        set_vars = set_choice_vars.get(sid, [])
+        size = SET_SIZES[sid]
+        count = sum(set_vars)
+        for needed in range(size, min(6, len(set_vars)) + 1, size):
+            complete = model.NewBoolVar(f"{name_prefix}_u{uid}_s{sid}_n{needed}")
+            model.Add(count >= needed).OnlyEnforceIf(complete)
+            model.Add(count < needed).OnlyEnforceIf(complete.Not())
+            out.append(weight * complete)
+        if not intangible:
             continue
-        idx = min(rank, len(_RUNE_SET_HINT_PIECE_BONUS_BY_RANK) - 1)
-        out.append(int(_RUNE_SET_HINT_PIECE_BONUS_BY_RANK[idx]) * sum(set_vars))
-        needed = int(max(1, int(SET_SIZES.get(int(sid), 2) or 2)))
-        count_expr = sum(set_vars)
-        full_var = model.NewBoolVar(f"{name_prefix}_u{uid}_s{int(sid)}_r{int(rank)}")
-        model.Add(count_expr >= needed).OnlyEnforceIf(full_var)
-        model.Add(count_expr <= needed - 1).OnlyEnforceIf(full_var.Not())
-        out.append(int(_RUNE_SET_HINT_FULL_BONUS_BY_RANK[idx]) * full_var)
+        for needed in range(size - 1, min(5, len(set_vars)) + 1, size):
+            one_short = model.NewBoolVar(f"{name_prefix}_u{uid}_s{sid}_missing{needed}")
+            model.Add(count == needed).OnlyEnforceIf(one_short)
+            model.Add(count != needed).OnlyEnforceIf(one_short.Not())
+            one_short_terms.append(one_short)
+            # The existing stat model only counts native pieces for stat bonuses.
+            if sid not in SET_STAT_BONUS and sid != 3:
+                used = model.NewBoolVar(f"{name_prefix}_u{uid}_s{sid}_intangible{needed}")
+                model.Add(used <= one_short)
+                wildcard_terms.append(used)
+                out.append(weight * used)
+    if wildcard_terms:
+        used_count = sum(wildcard_terms)
+        model.Add(used_count <= sum(intangible))
+        for used in wildcard_terms:
+            model.Add(sum(one_short_terms) == 1).OnlyEnforceIf(used)
     return out
 
 
@@ -3079,6 +3003,8 @@ def _solve_single_unit_best(
     register_solver: Optional[Callable[[object], None]] = None,
     mode: str = "normal",
     diagnose: bool = True,
+    auto_set_weights: Optional[Dict[int, int]] = None,
+    balance_speed_with_sets: bool = False,
 ) -> GreedyUnitResult:
     """
     Solve for ONE unit:
@@ -3194,12 +3120,8 @@ def _solve_single_unit_best(
     set_choice_vars = _set_choice_vars(runes_by_slot, x)
     excluded_set_ids = {int(sid) for sid in (broken_set_excluded_set_ids or set()) if int(sid or 0) > 0}
     option_bias_terms: List[Any] = []
-    apply_rune_set_fallback = not any(bool(getattr(bb, "set_options", []) or []) for bb in (builds or []))
-    fallback_rune_set_ids: List[int] = []
-    if apply_rune_set_fallback:
-        unit_obj = account.units_by_id.get(int(uid))
-        master_id = int((unit_obj.unit_master_id if unit_obj else 0) or 0)
-        fallback_rune_set_ids = _preferred_rune_set_ids_for_monster(master_id, role=str(unit_archetype or ""))
+    if auto_set_weights is None:
+        auto_set_weights = _automatic_rune_set_weights(account, uid, mode, unit_archetype, builds)
     for b_idx, b in enumerate(builds):
         option_bias_terms += _add_build_constraints(
             model,
@@ -3273,7 +3195,9 @@ def _solve_single_unit_best(
                     if pref_bonus:
                         quality_terms.append(pref_bonus * v)
             else:
-                quality_terms.append(_rune_quality_score(r, uid, rta_rune_ids_for_unit, _stat_muls) * v)
+                quality_terms.append(_rune_quality_score(
+                    r, uid, rta_rune_ids_for_unit, _stat_muls, include_set_piece_bonus=not auto_set_weights,
+                ) * v)
                 eff_bonus = int(round(float(rune_efficiency(r)) * float(RUNE_EFFICIENCY_WEIGHT_SOLVER)))
                 if eff_bonus:
                     quality_terms.append(eff_bonus * v)
@@ -3326,8 +3250,7 @@ def _solve_single_unit_best(
             if scaling_bonus:
                 quality_terms.append((int(ARTIFACT_SCALING_BONUS_WEIGHT) * scaling_bonus) * av)
 
-    if apply_rune_set_fallback and fallback_rune_set_ids:
-        quality_terms.extend(_rune_set_hint_terms(model, uid, fallback_rune_set_ids, set_choice_vars, "hint_set_full"))
+    quality_terms.extend(_rune_set_hint_terms(model, uid, auto_set_weights, set_choice_vars, "hint_set_full"))
 
     # Unit-level critical hint satisfaction:
     # reward selecting at least one artifact carrying each critical effect
@@ -3474,7 +3397,8 @@ def _solve_single_unit_best(
         return GreedyUnitResult(uid, False, tr("opt.cancelled"), runes_by_slot={})
 
     best_speed = 0
-    if speed_hard_priority or bool(force_speed_priority) or bool(_stat_muls) or int(speed_tiebreak_weight) > 0:
+    balance_speed = balance_speed_with_sets and auto_set_weights and not force_speed_priority and not _stat_muls
+    if not balance_speed and (speed_hard_priority or force_speed_priority or _stat_muls or speed_tiebreak_weight > 0):
         # Fix 1: Phase 1 (max speed) uses a short time cap — in practice done in <0.1s.
         # Phase 2 (quality) gets the full time budget.
         solver.parameters.max_time_in_seconds = min(1.5, float(time_limit_s) * 0.25)
@@ -3500,7 +3424,7 @@ def _solve_single_unit_best(
                 return GreedyUnitResult(uid, False, tr("opt.cancelled"), runes_by_slot={})
     else:
         solver.parameters.max_time_in_seconds = float(time_limit_s)
-        if str(objective_mode) == "efficiency":
+        if str(objective_mode) == "efficiency" and not balance_speed:
             # In refinement we prioritize efficiency; speed only breaks ties.
             model.Maximize((sum(quality_terms) * 1000) + (int(speed_tiebreak_weight) * final_speed_expr))
         else:
@@ -3541,11 +3465,13 @@ def _solve_single_unit_best(
             break
 
     chosen: Dict[int, int] = {}
+    chosen_set_ids = []
     for slot in range(1, 7):
         rid = None
         for r in runes_by_slot[slot]:
             if solver.Value(x[(slot, r.rune_id)]) == 1:
                 rid = r.rune_id
+                chosen_set_ids.append(r.set_id)
                 break
         if rid is None:
             return GreedyUnitResult(uid, False, tr("opt.internal_no_rune", slot=slot), runes_by_slot={})
@@ -3572,6 +3498,7 @@ def _solve_single_unit_best(
         artifacts_by_type=chosen_artifacts,
         final_speed=int(solver.Value(final_speed_expr)),
         max_speed=int(best_speed),
+        auto_rune_set_score=_completed_rune_set_reward(chosen_set_ids, auto_set_weights) if auto_set_weights else None,
     )
 
 
@@ -3676,13 +3603,15 @@ def _evaluate_pass_score(
         rta_aids: Optional[Set[int]] = None
         if rta_art_equip:
             rta_aids = set(int(aid) for aid in rta_art_equip.get(uid, []))
-        unit_quality = 0
+        unit_quality = int(res.auto_rune_set_score or 0)
         unit_eff_scaled = 0
         for rid in res.runes_by_slot.values():
             rune = runes_by_id.get(int(rid))
             if rune is None:
                 continue
-            unit_quality += _rune_quality_score(rune, uid, rta_rids)
+            unit_quality += _rune_quality_score(
+                rune, uid, rta_rids, include_set_piece_bonus=res.auto_rune_set_score is None,
+            )
             unit_eff_scaled += int(round(float(rune_efficiency(rune)) * 10.0))
         for aid in (res.artifacts_by_type or {}).values():
             art = artifacts_by_id.get(int(aid))
@@ -3897,7 +3826,7 @@ def _run_pass_with_profile(
         if rta_art_equip:
             rta_aids = set(int(aid) for aid in rta_art_equip.get(uid, []))
 
-        builds = _builds_for_unit_with_cloud_prior(presets, req, int(uid))
+        builds = _builds_for_unit(presets, req, int(uid))
         avoid_ref = (avoid_solution_by_unit or {}).get(int(uid))
         force_speed_priority = _force_swift_speed_priority(req, uid, builds)
         speed_tie_raw = (req.unit_speed_tiebreak_weight or {}).get(int(uid), None)
@@ -3961,6 +3890,13 @@ def _run_pass_with_profile(
             is_cancelled=req.is_cancelled,
             register_solver=req.register_solver,
             mode=str(req.mode),
+            auto_set_weights=_automatic_rune_set_weights(
+                account, uid, req.equipped_rune_mode or req.mode, unit_archetype, builds,
+                (req.learned_rune_sets_by_uid or {}).get(uid, ()),
+            ),
+            balance_speed_with_sets=(
+                speed_tie_raw is None and not any(_build_has_user_constraints(build) for build in builds)
+            ),
         )
         if str(r.message or "") == tr("opt.cancelled"):
             break
@@ -4041,11 +3977,11 @@ def optimize_greedy(account: AccountData, presets: BuildStore, req: GreedyReques
     if not base_unit_ids:
         return GreedyResult(False, tr("opt.no_units"), [])
 
-    if req.cloud_build_prior_by_uid is None:
+    if req.learned_rune_sets_by_uid is None:
         try:
-            req.cloud_build_prior_by_uid = _prepare_cloud_build_prior_by_uid(account, presets, req)
+            req.learned_rune_sets_by_uid = _load_learned_rune_sets(account, presets, req)
         except Exception:
-            req.cloud_build_prior_by_uid = {}
+            req.learned_rune_sets_by_uid = {}
     try:
         _upload_cloud_build_preferences_for_request(account, presets, req)
     except Exception:

@@ -30,6 +30,8 @@ from desktop_app.engine.efficiency import rune_efficiency, rune_efficiency_max
 from desktop_app.i18n import tr
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.dpi import dp
+from desktop_app.ui.relic_overview_widget import _main_property_text, _unique_property_text, relic_icon
+from desktop_app.ui.siege_cards_widget import _artifact_quality_tier, _artifact_type_icon
 
 _PCT_KEYS = {"HP%", "ATK%", "DEF%", "CR", "CD", "RES", "ACC"}
 _QUALITY_BASE_NAME = {
@@ -256,7 +258,7 @@ class _MonsterDetailDialog(QDialog):
             meta_parts.append(f"Lv{level}")
         meta_lbl = QLabel("  ·  ".join(meta_parts))
         meta_lbl.setStyleSheet(
-            f"font-size: 10pt; color: {_theme.C['text_dim']}; border: none;"
+            f"font-size: 11pt; color: {_theme.C['text_dim']}; border: none;"
         )
         name_col.addWidget(meta_lbl)
 
@@ -276,7 +278,7 @@ class _MonsterDetailDialog(QDialog):
                 badge.setStyleSheet(
                     f"background: transparent; color: {_theme.C['accent']}; "
                     f"border: 1px solid {_theme.C['accent']}; border-radius: {dp(10)}px; "
-                    f"padding: {dp(2)}px {dp(8)}px; font-size: 8pt; font-weight: 600;"
+                    f"padding: {dp(2)}px {dp(8)}px; font-size: 11pt; font-weight: 600;"
                 )
                 teams_h.addWidget(badge)
             teams_h.addStretch()
@@ -329,6 +331,22 @@ class _MonsterDetailDialog(QDialog):
             art_tabs.addTab(self._artifact_tab(arts), tab_label)
         root.addWidget(art_tabs)
 
+        engraved_relics = [relic for relic in account.relics if unit.unit_id in relic.engraved_units]
+        if engraved_relics:
+            self._add_section_title(root, tr("rune_opt.subtab_relics"))
+            for relic in engraved_relics:
+                row = QHBoxLayout()
+                graphic = QLabel()
+                graphic.setPixmap(relic_icon().pixmap(dp(44), dp(44)))
+                row.addWidget(graphic)
+                detail = QLabel(
+                    f"{_main_property_text(relic)}  ·  +{relic.level}\n{_unique_property_text(relic)}"
+                )
+                detail.setTextFormat(Qt.PlainText)
+                detail.setWordWrap(True)
+                row.addWidget(detail, 1)
+                root.addLayout(row)
+
         # ── Close button (außerhalb des Scrollbereichs, immer sichtbar) ──────────────────────────────────
         btn_h = QHBoxLayout()
         btn_h.setContentsMargins(dp(16), dp(8), dp(16), dp(10))
@@ -352,7 +370,7 @@ class _MonsterDetailDialog(QDialog):
                     )
                 )
                 form_header.setStyleSheet(
-                    f"font-size: 9pt; font-weight: 700; color: {_theme.C['accent']}; border: none;"
+                    f"font-size: 11pt; font-weight: 700; color: {_theme.C['accent']}; border: none;"
                 )
                 root.addWidget(form_header)
             skills_w = self._skills_row_widget(list(form.get("skills") or []))
@@ -437,10 +455,10 @@ class _MonsterDetailDialog(QDialog):
         icon_filename = str(self._skill_icons.get(skill_id, "") or "").strip().removesuffix(".png")
         loaded = False
         if icon_filename and self._assets_dir:
-            p = self._assets_dir / "skills" / f"{icon_filename}.png"
-            if p.exists():
+            path = self._monster_db.asset_path(Path("skills") / f"{icon_filename}.png", self._assets_dir)
+            if path is not None:
                 skill_icon_lbl.setPixmap(
-                    QPixmap(str(p)).scaled(sz, sz, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                    QPixmap(str(path)).scaled(sz, sz, Qt.KeepAspectRatio, Qt.SmoothTransformation)
                 )
                 loaded = True
         if not loaded:
@@ -458,7 +476,7 @@ class _MonsterDetailDialog(QDialog):
         nm.setWordWrap(True)
         nm.setFixedWidth(max(sz, dp(150)))
         nm.setStyleSheet(
-            f"font-size: 9pt; color: {_theme.C['text_dim']}; border: none;"
+            f"font-size: 11pt; color: {_theme.C['text_dim']}; border: none;"
         )
         cv.addWidget(nm)
 
@@ -469,7 +487,7 @@ class _MonsterDetailDialog(QDialog):
             desc_lbl.setWordWrap(True)
             desc_lbl.setFixedWidth(max(sz, dp(150)))
             desc_lbl.setStyleSheet(
-                f"font-size: 9pt; color: {_theme.C['text']}; border: none;"
+                f"font-size: 11pt; color: {_theme.C['text']}; border: none;"
             )
             cv.addWidget(desc_lbl)
 
@@ -483,7 +501,7 @@ class _MonsterDetailDialog(QDialog):
         lv_lbl = QLabel(lv_text)
         lv_lbl.setAlignment(Qt.AlignCenter)
         lv_lbl.setStyleSheet(
-            f"font-size: 10pt; font-weight: 700; color: {lv_color}; border: none;"
+            f"font-size: 11pt; font-weight: 700; color: {lv_color}; border: none;"
         )
         cv.addWidget(lv_lbl)
 
@@ -492,7 +510,7 @@ class _MonsterDetailDialog(QDialog):
             current_lbl = QLabel(f"Current: Lv.{max(1, int(current_level or 1))}")
             current_lbl.setAlignment(Qt.AlignCenter)
             current_lbl.setStyleSheet(
-                f"font-size: 8.5pt; font-weight: 700; color: {_theme.C['accent']}; border: none;"
+                f"font-size: 11pt; font-weight: 700; color: {_theme.C['accent']}; border: none;"
             )
             cv.addWidget(current_lbl)
 
@@ -506,17 +524,17 @@ class _MonsterDetailDialog(QDialog):
                 row.setWordWrap(True)
                 if target_level == int(current_level or 0):
                     row.setStyleSheet(
-                        f"font-size: 8.5pt; font-weight: 700; color: {_theme.C['bg']}; "
+                        f"font-size: 11pt; font-weight: 700; color: {_theme.C['bg']}; "
                         f"background: {_theme.C['accent']}; border-radius: {dp(4)}px; "
                         f"padding: {dp(1)}px {dp(4)}px;"
                     )
                 elif target_level < int(current_level or 0):
                     row.setStyleSheet(
-                        f"font-size: 8.5pt; color: {_theme.C['green']}; border: none;"
+                        f"font-size: 11pt; color: {_theme.C['green']}; border: none;"
                     )
                 else:
                     row.setStyleSheet(
-                        f"font-size: 8.5pt; color: {_theme.C['text_dim']}; border: none;"
+                        f"font-size: 11pt; color: {_theme.C['text_dim']}; border: none;"
                     )
                 upgrades_v.addWidget(row)
             cv.addWidget(upgrades_box)
@@ -532,7 +550,7 @@ class _MonsterDetailDialog(QDialog):
 
         lbl = QLabel(text)
         lbl.setStyleSheet(
-            f"font-size: 10pt; font-weight: 700; color: {_theme.C['text']}; border: none;"
+            f"font-size: 11pt; font-weight: 700; color: {_theme.C['text']}; border: none;"
         )
         hh.addWidget(lbl)
 
@@ -570,13 +588,13 @@ class _MonsterDetailDialog(QDialog):
         if rune is None:
             slot_lbl = QLabel(f"{tr('ui.slot')} {slot}")
             slot_lbl.setStyleSheet(
-                f"font-size: 9pt; font-weight: 600; color: {_theme.C['text_dim']}; "
+                f"font-size: 11pt; font-weight: 600; color: {_theme.C['text_dim']}; "
                 f"background: transparent; border: none;"
             )
             v.addWidget(slot_lbl)
             empty = QLabel(tr("collection.detail_rune_empty"))
             empty.setStyleSheet(
-                f"color: {_theme.C['text_dim']}; font-size: 8pt; border: none;"
+                f"color: {_theme.C['text_dim']}; font-size: 11pt; border: none;"
             )
             v.addWidget(empty)
             v.addStretch()
@@ -594,14 +612,14 @@ class _MonsterDetailDialog(QDialog):
         row1.setSpacing(dp(4))
         slot_lbl = QLabel(f"{tr('ui.slot')} {slot}")
         slot_lbl.setStyleSheet(
-            f"font-size: 8pt; font-weight: 600; color: {_theme.C['text_dim']}; "
+            f"font-size: 11pt; font-weight: 600; color: {_theme.C['text_dim']}; "
             f"background: transparent; border: none;"
         )
         row1.addWidget(slot_lbl)
         row1.addStretch()
         eff_lbl = QLabel(f"{eff:.1f}%")
         eff_lbl.setStyleSheet(
-            f"font-size: 8pt; font-weight: 700; color: {eff_color}; "
+            f"font-size: 11pt; font-weight: 700; color: {eff_color}; "
             f"background: transparent; border: none;"
         )
         row1.addWidget(eff_lbl)
@@ -612,20 +630,20 @@ class _MonsterDetailDialog(QDialog):
         row2.setSpacing(dp(5))
         set_icon = self._load_set_icon(rune.set_id)
         icon_lbl = QLabel()
-        icon_lbl.setFixedSize(dp(20), dp(20))
+        icon_lbl.setFixedSize(dp(38), dp(38))
         icon_lbl.setStyleSheet("border: none; background: transparent;")
         if set_icon and not set_icon.isNull():
-            icon_lbl.setPixmap(set_icon.pixmap(dp(20), dp(20)))
+            icon_lbl.setPixmap(set_icon.pixmap(icon_lbl.size()))
         row2.addWidget(icon_lbl)
         set_name = SET_NAMES.get(rune.set_id, f"Set {rune.set_id}")
         set_lbl = QLabel(set_name)
         set_lbl.setStyleSheet(
-            f"font-size: 8pt; font-weight: 600; color: {_theme.C['accent']}; border: none;"
+            f"font-size: 11pt; font-weight: 600; color: {_theme.C['accent']}; border: none;"
         )
         row2.addWidget(set_lbl)
         upg_lbl = QLabel(f"+{int(rune.upgrade_curr or 0)}")
         upg_lbl.setStyleSheet(
-            f"font-size: 8pt; color: {_theme.C['text_dim']}; border: none;"
+            f"font-size: 11pt; color: {_theme.C['text_dim']}; border: none;"
         )
         row2.addWidget(upg_lbl)
         row2.addStretch()
@@ -656,7 +674,7 @@ class _MonsterDetailDialog(QDialog):
         if has_prefix:
             pfx = QLabel(f"{tr('ui.prefix')}: {_stat_label(rune.prefix_eff[0], rune.prefix_eff[1])}")
             pfx.setStyleSheet(
-                f"font-size: 8pt; color: {_theme.C['text_dim']}; border: none;"
+                f"font-size: 11pt; color: {_theme.C['text_dim']}; border: none;"
             )
             v.addWidget(pfx)
 
@@ -678,7 +696,7 @@ class _MonsterDetailDialog(QDialog):
             lbl = QLabel(text)
             lbl.setTextFormat(Qt.RichText)
             lbl.setStyleSheet(
-                f"font-size: 9pt; color: {_theme.C['text']}; border: none;"
+                f"font-size: 11pt; color: {_theme.C['text']}; border: none;"
             )
             v.addWidget(lbl)
 
@@ -714,15 +732,20 @@ class _MonsterDetailDialog(QDialog):
             # Header row: kind label + upgrade level
             kind_h = QHBoxLayout()
             kind_h.setSpacing(dp(6))
+            icon = _artifact_type_icon(art_type, _artifact_quality_tier(art), art)
+            if not icon.isNull():
+                graphic = QLabel()
+                graphic.setPixmap(icon.pixmap(dp(44), dp(44)))
+                kind_h.addWidget(graphic)
             kind_lbl = QLabel(kind)
             kind_lbl.setStyleSheet(
-                f"font-size: 9pt; font-weight: 600; color: {_theme.C['text_dim']}; border: none;"
+                f"font-size: 11pt; font-weight: 600; color: {_theme.C['text_dim']}; border: none;"
             )
             kind_h.addWidget(kind_lbl)
             if art is not None:
                 upg_lbl = QLabel(f"+{int(art.level or 0)}")
                 upg_lbl.setStyleSheet(
-                    f"font-size: 8pt; color: {_theme.C['text_dim']}; border: none;"
+                    f"font-size: 11pt; color: {_theme.C['text_dim']}; border: none;"
                 )
                 kind_h.addWidget(upg_lbl)
             kind_h.addStretch()
@@ -737,7 +760,7 @@ class _MonsterDetailDialog(QDialog):
             if art is None:
                 empty = QLabel(tr("collection.detail_rune_empty"))
                 empty.setStyleSheet(
-                    f"color: {_theme.C['text_dim']}; font-size: 8pt; border: none;"
+                    f"color: {_theme.C['text_dim']}; font-size: 11pt; border: none;"
                 )
                 v.addWidget(empty)
                 v.addStretch()
@@ -766,7 +789,7 @@ class _MonsterDetailDialog(QDialog):
                     continue
                 lbl = QLabel(f"\u2022 {artifact_effect_text(eid, val)}")
                 lbl.setStyleSheet(
-                    f"font-size: 9pt; color: {_theme.C['text']}; border: none;"
+                    f"font-size: 11pt; color: {_theme.C['text']}; border: none;"
                 )
                 v.addWidget(lbl)
 
@@ -776,13 +799,12 @@ class _MonsterDetailDialog(QDialog):
         h.addStretch()
         return w
 
-    @staticmethod
-    def _load_monster_pixmap(info: MonsterInfo, assets_dir: Path) -> Optional[QPixmap]:
+    def _load_monster_pixmap(self, info: MonsterInfo, assets_dir: Path) -> Optional[QPixmap]:
         rel = str(info.icon or "").strip()
         if not rel or not assets_dir:
             return None
-        p = (assets_dir / rel).resolve()
-        return QPixmap(str(p)) if p.exists() else None
+        path = self._monster_db.asset_path(rel, assets_dir)
+        return QPixmap(str(path)) if path is not None else None
 
     @staticmethod
     def _team_memberships(unit_id: int, account: AccountData) -> List[str]:
@@ -954,7 +976,7 @@ class _MonsterIcon(QWidget):
 class MonsterCollectionWidget(QWidget):
     """Small-icon collection overview for owned and missing awakened monsters."""
 
-    _ICON_SIZE = 66
+    _ICON_SIZE = 80
     _ICON_PAD = 1
     _MAX_COLS = 18
 

@@ -82,9 +82,9 @@ class UnitSlotCard(QFrame):
         self._vertical = bool(vertical)
         self.setObjectName("UnitSlotCard")
         self._portrait = _Portrait(self)
-        combo.setMinimumWidth(dp(160))
+        combo.setMinimumWidth(dp(132 if vertical else 160))
         combo.show_field_icon = False
-        combo.set_unit_icon_size(QSize(dp(40), dp(40)))
+        combo.set_unit_icon_size(QSize(dp(52), dp(52)))
 
         if self._vertical:
             lay = QVBoxLayout(self)
@@ -140,9 +140,9 @@ class UnitSlotCard(QFrame):
         return (
             f"QFrame#UnitSlotCard {{ background: {c['card_bg']}; border: 1px solid {c['card_border']};"
             f" border-left: 3px solid {accent}; border-radius: {dp(10)}px; }}"
-            f"QLabel#UnitSlotTitle {{ color: {c['text_dim']}; font-size: 9pt; font-weight: 600; background: transparent; border: none; }}"
+            f"QLabel#UnitSlotTitle {{ color: {c['text_dim']}; font-size: 11pt; font-weight: 600; background: transparent; border: none; }}"
             f"QFrame#UnitSlotCard QComboBox {{ background: transparent; border: 1px solid transparent;"
-            f" font-size: 10.5pt; font-weight: 600; }}"
+            f" font-size: 11pt; font-weight: 600; }}"
             f"QFrame#UnitSlotCard QComboBox:hover, QFrame#UnitSlotCard QComboBox:focus {{"
             f" background: {c['bg_input']}; border-color: {c['border']}; }}"
         )

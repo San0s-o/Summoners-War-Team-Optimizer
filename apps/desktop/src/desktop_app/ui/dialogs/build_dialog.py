@@ -142,7 +142,7 @@ class BuildDialog(QDialog):
         order_speed_lead_pct_by_unit: Dict[int, int] | None = None,
         order_speed_lead_pct_by_team: List[int] | None = None,
         persist_order_fields: bool = True,
-        skill_icons_dir: str | None = None,
+        skill_icon_path: Callable[[str], Path | None] | None = None,
         current_rune_mode: str | None = None,
     ):
         super().__init__(parent)
@@ -197,7 +197,7 @@ class BuildDialog(QDialog):
                 show_speed_lead_controls=show_speed_lead_controls,
                 preset_store=preset_store,
                 unit_icon_fn=unit_icon_fn,
-                skill_icons_dir=Path(skill_icons_dir) if skill_icons_dir else None,
+                skill_icon_path=skill_icon_path,
             )
             self._order_section.unit_selected.connect(self._on_order_section_unit_selected)
             layout.addWidget(self._order_section)
@@ -218,7 +218,7 @@ class BuildDialog(QDialog):
         self._unit_editor_stack = QStackedWidget()
         self._unit_list = QListWidget()
         self._unit_list.setSelectionMode(QAbstractItemView.SingleSelection)
-        self._unit_list.setIconSize(QSize(dp(34), dp(34)))
+        self._unit_list.setIconSize(QSize(dp(50), dp(50)))
         self._unit_list.setDragDropMode(QAbstractItemView.InternalMove)
         self._unit_list.setDefaultDropAction(Qt.MoveAction)
         self._unit_list.setToolTip(tr("tooltip.optimize_order_priority"))

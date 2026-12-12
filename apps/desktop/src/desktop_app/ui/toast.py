@@ -59,7 +59,7 @@ class Toast(QWidget):
         msg.setMaximumWidth(dp(300))
         font_family = c["ui_font"] if is_cp else ""
         msg.setStyleSheet(
-            f"color: {c['text']}; font-size: 9pt;"
+            f"color: {c['text']}; font-size: 11pt;"
             f" {'font-family: ' + font_family + ';' if font_family else ''}"
             " background: transparent; border: none;"
         )

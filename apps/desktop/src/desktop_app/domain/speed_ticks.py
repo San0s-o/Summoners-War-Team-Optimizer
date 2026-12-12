@@ -57,38 +57,26 @@ def allowed_spd_ticks(mode: str | None = None) -> List[int]:
     return out
 
 
-def min_spd_for_tick(tick: int, mode: str | None = None) -> int:
+def spd_bounds_for_tick(tick: int, mode: str | None = None) -> tuple[int, int]:
+    """Return inclusive speed bounds, or (0, 0) for an unconfigured tick."""
     try:
         t = int(tick or 0)
-    except Exception:
-        return 0
-    mode_key = str(mode or "").strip().lower()
-    if mode_key != "rta" and t == int(LEO_LOW_SPD_TICK):
-        return 0
-    return int(_tick_table_for_mode(mode).get(t, 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0, 0
+
+    table = _tick_table_for_mode(mode)
+    if table is SPD_TICK_MIN_SPD_NORMAL and t == LEO_LOW_SPD_TICK:
+        return 0, table[11] - 1
+    if t not in table:
+        return 0, 0
+
+    faster_min = table.get(t - 1)
+    return table[t], faster_min - 1 if faster_min else 10**9
+
+
+def min_spd_for_tick(tick: int, mode: str | None = None) -> int:
+    return spd_bounds_for_tick(tick, mode)[0]
 
 
 def max_spd_for_tick(tick: int, mode: str | None = None) -> int:
-    """Inclusive max SPD that still remains in the given tick bucket.
-
-    Returns 0 when no valid tick is given. For the fastest configured bucket
-    (lowest tick count), returns a very high ceiling.
-    """
-    try:
-        t = int(tick or 0)
-    except Exception:
-        return 0
-    table = _tick_table_for_mode(mode)
-    mode_key = str(mode or "").strip().lower()
-    if mode_key != "rta" and t == int(LEO_LOW_SPD_TICK):
-        # Below normal Tick-11 (130 SPD): <=129.
-        normal_tick_11_min = int(table.get(11, 0) or 0)
-        return int(normal_tick_11_min - 1) if normal_tick_11_min > 0 else 0
-    if t not in table:
-        return 0
-
-    faster_tick = t - 1
-    faster_min = int(table.get(faster_tick, 0))
-    if faster_min <= 0:
-        return 10**9
-    return int(faster_min - 1)
+    return spd_bounds_for_tick(tick, mode)[1]
