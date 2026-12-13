@@ -409,13 +409,13 @@ try {{
         Wait-Process -InputObject $swotParent -Timeout 60 -ErrorAction Stop
     }}
     $swotInstallDir = Split-Path -Parent $swotExecutable
-    if ([IO.Path]::GetExtension($swotInstaller) -eq '.msi') {{
-        $swotArguments = '/i "{{0}}" /passive /norestart /L*v "{{1}}"' -f $swotInstaller, $swotLog
-        $swotSetup = Start-Process -FilePath 'msiexec.exe' -ArgumentList $swotArguments -Wait -PassThru -WindowStyle Normal
-    }} else {{
-        $swotArguments = '/SP- /SILENT /SUPPRESSMSGBOXES /NOCANCEL /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /NORESTART /LANG={setup_language} /DIR="{{0}}" /LOG="{{1}}"' -f $swotInstallDir, $swotLog
-        $swotSetup = Start-Process -FilePath $swotInstaller -ArgumentList $swotArguments -Wait -PassThru -WindowStyle Normal
+    if ([IO.Path]::GetExtension($swotInstaller) -eq '.exe') {{
+        $swotArguments = '/SP- /SILENT /NOCANCEL /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /NORESTART /SWTOAUTOSTART=1 /LANG={setup_language} /DIR="{{0}}" /LOG="{{1}}"' -f $swotInstallDir, $swotLog
+        Start-Process -FilePath $swotInstaller -ArgumentList $swotArguments -WindowStyle Normal
+        exit 0
     }}
+    $swotArguments = '/i "{{0}}" /passive /norestart /L*v "{{1}}"' -f $swotInstaller, $swotLog
+    $swotSetup = Start-Process -FilePath 'msiexec.exe' -ArgumentList $swotArguments -Wait -PassThru -WindowStyle Normal
     if ($swotSetup.ExitCode -ne 0) {{
         throw "Setup exit code $($swotSetup.ExitCode)."
     }}

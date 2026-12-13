@@ -5,7 +5,7 @@ import base64
 from desktop_app.services import update_service
 
 
-def test_windows_setup_shows_progress_and_restarts_after_success(monkeypatch, tmp_path):
+def test_windows_setup_shows_progress_and_handles_its_own_restart(monkeypatch, tmp_path):
     commands = []
     installer = tmp_path / "SWTO Update.exe"
 
@@ -30,5 +30,6 @@ def test_windows_setup_shows_progress_and_restarts_after_success(monkeypatch, tm
     assert "/VERYSILENT" not in script
     assert "-WindowStyle Hidden" not in script
     assert "/LANG=de" in script
-    assert script.index("$swotSetup.ExitCode -ne 0") < script.index("[System.Diagnostics.Process]::Start($swotStart)")
-    assert "PYINSTALLER_RESET_ENVIRONMENT" in script
+    assert "/SWTOAUTOSTART=1" in script
+    launch = "Start-Process -FilePath $swotInstaller -ArgumentList $swotArguments -WindowStyle Normal"
+    assert f"{launch}\n        exit 0" in script
