@@ -34,6 +34,18 @@ def turn_order_by_uid(window, mode: str, unit_ids: List[int]) -> Dict[int, int]:
     return out
 
 
+def leader_overcap_bonus_by_uid(window, teams: List[List[int]]) -> Dict[int, Dict[str, int]]:
+    """CR/RES/ACC each unit gets from its team's leader skill (the same values the stat cards show)."""
+    out: Dict[int, Dict[str, int]] = {}
+    for team in teams or []:
+        ids = [int(uid) for uid in (team or []) if int(uid or 0) > 0]
+        for uid in ids:
+            bonus = {k: int(v) for k, v in window._unit_leader_bonus(uid, ids).items() if k in ("CR", "RES", "ACC") and v}
+            if bonus:
+                out[uid] = bonus
+    return out
+
+
 def run_mode_optimization(
     window,
     *,
@@ -73,6 +85,7 @@ def run_mode_optimization(
         unit_team_index=team_idx_by_uid,
         unit_team_turn_order=team_turn_by_uid,
         unit_spd_leader_bonus_flat=leader_spd_bonus_by_uid,
+        unit_leader_stat_bonus=leader_overcap_bonus_by_uid(window, teams),
         unit_archetype_by_uid=ctx.optimizer_archetype_by_uid(window, unit_ids_in_order),
         unit_artifact_hints_by_uid=ctx.optimizer_artifact_hints_by_uid(window, unit_ids_in_order),
         unit_team_has_spd_buff_by_uid=ctx.team_has_spd_buff_by_uid(window, teams),

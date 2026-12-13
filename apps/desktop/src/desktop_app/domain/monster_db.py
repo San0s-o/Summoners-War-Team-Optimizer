@@ -292,6 +292,7 @@ class MonsterDB:
                 "max_atb_boost_pct": 0,
                 "spd_buff_skill_icon": "",
                 "atb_boost_skill_icon": "",
+                "atb_boost_single_target": False,
             }
         raw = dict(info.turn_effect_capabilities or {})
         return {
@@ -300,6 +301,7 @@ class MonsterDB:
             "max_atb_boost_pct": int(raw.get("max_atb_boost_pct", 0) or 0),
             "spd_buff_skill_icon": str(raw.get("spd_buff_skill_icon", "") or ""),
             "atb_boost_skill_icon": str(raw.get("atb_boost_skill_icon", "") or ""),
+            "atb_boost_single_target": bool(raw.get("atb_boost_single_target", False)),
         }
 
     def speed_lead_percent_for(self, com2us_id: int) -> int:
@@ -365,6 +367,7 @@ class MonsterDB:
             "max_atb_boost_pct": max(0, int(max_atb)),
             "spd_buff_skill_icon": str(data.get("spd_buff_skill_icon", "") or ""),
             "atb_boost_skill_icon": str(data.get("atb_boost_skill_icon", "") or ""),
+            "atb_boost_single_target": has_atb_boost and bool(data.get("atb_boost_single_target", False)),
         }
 
     @staticmethod

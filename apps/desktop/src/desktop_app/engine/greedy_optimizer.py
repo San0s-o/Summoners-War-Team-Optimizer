@@ -107,6 +107,8 @@ DEFENSIVE_RUNE_WEIGHT = 3
 DEFENSIVE_ART_WEIGHT = 3
 DEFENSIVE_OFFSTAT_PENALTY_WEIGHT = 2
 STAT_OVERCAP_LIMIT = 100
+# Resist chance is max(15%, RES - ACC): beyond 85 ACC no extra debuff lands, even on 100% RES.
+ACC_OVERCAP_LIMIT = 85
 CR_OVERCAP_PENALTY_PER_POINT = 20
 RES_OVERCAP_PENALTY_PER_POINT = 16
 ACC_OVERCAP_PENALTY_PER_POINT = 16
@@ -1437,6 +1439,20 @@ def _rune_quality_score_defensive(
     return int(score)
 
 
+def _stat_multipliers_for(builds: List[Build], default_weights: Optional[Dict[str, float]] = None) -> Optional[Dict[int, float]]:
+    """Per-effect-ID multipliers from the first active build's stat_weights (0.5 = neutral -> 1.0, 0.0 = ignore).
+    default_weights stand in when that build sets no non-neutral weight."""
+    weights: Dict[str, float] = {}
+    for b in builds:
+        if getattr(b, "enabled", True):
+            weights = dict(getattr(b, "stat_weights", {}) or {})
+            break
+    if default_weights and not any(float(v) != 0.5 for v in weights.values()):
+        weights = dict(default_weights)
+    out = {sid: float(w) * 2.0 for name, w in weights.items() for sid in _STAT_NAME_TO_IDS.get(str(name), [])}
+    return out or None
+
+
 def _rune_stat_preference_bonus(r: Rune, stat_multipliers: Dict[int, float]) -> int:
     """Extra score for stats the user has weighted above default (multiplier > 1.0).
     Applied in ALL objective modes so preferences are always respected."""
@@ -1761,6 +1777,10 @@ class GreedyRequest:
     unit_team_index: Dict[int, int] | None = None
     unit_team_turn_order: Dict[int, int] | None = None
     unit_spd_leader_bonus_flat: Dict[int, int] | None = None
+    # Combat-only CR/RES/ACC (leader skill) per unit: only used to spot wasted overcap.
+    unit_leader_stat_bonus: Dict[int, Dict[str, int]] | None = None
+    # Stat weights (Build.stat_weights scale, 0.5 = neutral) for units whose build sets none, e.g. the off strategy.
+    unit_stat_weights_by_uid: Dict[int, Dict[str, float]] | None = None
     unit_min_final_speed: Dict[int, int] | None = None
     unit_max_final_speed: Dict[int, int] | None = None
     unit_speed_tiebreak_weight: Dict[int, int] | None = None
@@ -2593,6 +2613,24 @@ def _add_unit_speed_model(
     )
 
 
+def _completed_set_stat_bonus(set_ids: List[int], eff_id: int) -> int:
+    """Stat bonus of the completed stat sets (Blade CR, Endure RES, Focus ACC, ...) among these runes."""
+    counts = Counter(int(sid or 0) for sid in set_ids)
+    return sum(
+        int(bonus) * (counts[int(sid)] // int(SET_SIZES[int(sid)]))
+        for sid, (eid, bonus) in SET_STAT_BONUS.items()
+        if int(eid) == int(eff_id)
+    )
+
+
+def _overcap_points(cr_total: int, res_total: int, acc_total: int) -> int:
+    return (
+        (int(CR_OVERCAP_PENALTY_PER_POINT) * max(0, int(cr_total) - int(STAT_OVERCAP_LIMIT)))
+        + (int(RES_OVERCAP_PENALTY_PER_POINT) * max(0, int(res_total) - int(STAT_OVERCAP_LIMIT)))
+        + (int(ACC_OVERCAP_PENALTY_PER_POINT) * max(0, int(acc_total) - int(ACC_OVERCAP_LIMIT)))
+    )
+
+
 def _add_overcap_penalty(
     model: cp_model.CpModel,
     uid: int,
@@ -2600,14 +2638,32 @@ def _add_overcap_penalty(
     base_res: int,
     base_acc: int,
     sm: _UnitSpeedModel,
+    set_choice_vars: Optional[Dict[int, List[Any]]] = None,
 ) -> Any:
-    """Penalty for wasted CR/RES/ACC above 100 (slack vars bounded below, minimized by the objective)."""
+    """Penalty for wasted CR/RES above 100 and ACC above 85 (slack vars bounded below,
+    minimized by the objective). Completed stat sets count like in combat; pass combat-only
+    bonuses such as a leader skill inside base_cr/base_res/base_acc."""
+    set_terms: Dict[int, List[Any]] = {9: [], 11: [], 12: []}
+    for sid, (eff_id, bonus) in SET_STAT_BONUS.items():
+        pieces = list((set_choice_vars or {}).get(int(sid)) or [])
+        size = int(SET_SIZES[int(sid)])
+        if int(eff_id) not in set_terms or len(pieces) < size:
+            continue
+        # Bounded below: a completed set always counts (the objective keeps it at the floor).
+        done = model.NewIntVar(0, 6 // size, f"stat_overcap_set{int(sid)}_u{uid}")
+        model.Add(size * done >= sum(pieces) - (size - 1))
+        set_terms[int(eff_id)].append(int(bonus) * done)
     over_vars = []
-    for key, base_value, terms in (("cr", base_cr, sm.cr_terms), ("res", base_res, sm.res_terms), ("acc", base_acc, sm.acc_terms)):
-        total_var = model.NewIntVar(0, 500, f"stat_{key}_total_u{uid}")
-        model.Add(total_var == int(base_value or 0) + (sum(terms) if terms else 0))
-        over_var = model.NewIntVar(0, 400, f"stat_{key}_overcap_u{uid}")
-        model.Add(over_var >= total_var - int(STAT_OVERCAP_LIMIT))
+    for key, eff_id, base_value, terms, limit in (
+        ("cr", 9, base_cr, sm.cr_terms, STAT_OVERCAP_LIMIT),
+        ("res", 11, base_res, sm.res_terms, STAT_OVERCAP_LIMIT),
+        ("acc", 12, base_acc, sm.acc_terms, ACC_OVERCAP_LIMIT),
+    ):
+        all_terms = list(terms or []) + set_terms[eff_id]
+        total_var = model.NewIntVar(0, 600, f"stat_{key}_total_u{uid}")
+        model.Add(total_var == int(base_value or 0) + (sum(all_terms) if all_terms else 0))
+        over_var = model.NewIntVar(0, 600, f"stat_{key}_overcap_u{uid}")
+        model.Add(over_var >= total_var - int(limit))
         over_vars.append(over_var)
     return (
         (int(CR_OVERCAP_PENALTY_PER_POINT) * over_vars[0])
@@ -2801,8 +2857,13 @@ def _rune_set_hint_terms(
     wildcard_terms = []
     for sid, weight in weights.items():
         set_vars = set_choice_vars.get(sid, [])
+        if not set_vars:
+            continue
         size = SET_SIZES[sid]
-        count = sum(set_vars)
+        # One count var instead of re-flattening the full sum (hundreds of runes)
+        # in every reified constraint below.
+        count = model.NewIntVar(0, min(6, len(set_vars)), f"{name_prefix}_u{uid}_s{sid}_count")
+        model.Add(count == sum(set_vars))
         for needed in range(size, min(6, len(set_vars)) + 1, size):
             complete = model.NewBoolVar(f"{name_prefix}_u{uid}_s{sid}_n{needed}")
             model.Add(count >= needed).OnlyEnforceIf(complete)
@@ -2824,8 +2885,9 @@ def _rune_set_hint_terms(
     if wildcard_terms:
         used_count = sum(wildcard_terms)
         model.Add(used_count <= sum(intangible))
+        one_short_count = sum(one_short_terms)
         for used in wildcard_terms:
-            model.Add(sum(one_short_terms) == 1).OnlyEnforceIf(used)
+            model.Add(one_short_count == 1).OnlyEnforceIf(used)
     return out
 
 
@@ -2924,13 +2986,15 @@ def _add_baseline_guard_shortfall(
     guard_expr = (sum(guard_terms) if guard_terms else 0) - (int(overcap_scale) * overcap_penalty_expr)
 
     baseline_score = sum(_rune_coef(r) for r in baseline_runes) + sum(_art_coef(a) for a in baseline_artifacts)
-    baseline_cr = int(base_cr or 0) + sum(int(_rune_stat_total(r, 9) or 0) for r in baseline_runes)
-    baseline_res = int(base_res or 0) + sum(int(_rune_stat_total(r, 11) or 0) for r in baseline_runes)
-    baseline_acc = int(base_acc or 0) + sum(int(_rune_stat_total(r, 12) or 0) for r in baseline_runes)
-    baseline_over = (
-        (int(CR_OVERCAP_PENALTY_PER_POINT) * max(0, baseline_cr - int(STAT_OVERCAP_LIMIT)))
-        + (int(RES_OVERCAP_PENALTY_PER_POINT) * max(0, baseline_res - int(STAT_OVERCAP_LIMIT)))
-        + (int(ACC_OVERCAP_PENALTY_PER_POINT) * max(0, baseline_acc - int(STAT_OVERCAP_LIMIT)))
+    # Same totals as _add_overcap_penalty, so keeping the baseline is not penalized by accident.
+    baseline_sets = [int(r.set_id or 0) for r in baseline_runes]
+    baseline_over = _overcap_points(
+        *(
+            int(base_value or 0)
+            + sum(int(_rune_stat_total(r, eff_id) or 0) for r in baseline_runes)
+            + _completed_set_stat_bonus(baseline_sets, eff_id)
+            for eff_id, base_value in ((9, base_cr), (11, base_res), (12, base_acc))
+        )
     )
     baseline_score -= int(overcap_scale) * int(baseline_over)
     shortfall_cap = max(int(shortfall_floor), abs(int(baseline_score)) + int(shortfall_floor))
@@ -3011,6 +3075,8 @@ def _solve_single_unit_best(
     diagnose: bool = True,
     auto_set_weights: Optional[Dict[int, int]] = None,
     balance_speed_with_sets: bool = False,
+    combat_stat_bonus: Optional[Dict[str, int]] = None,
+    default_stat_weights: Optional[Dict[str, float]] = None,
 ) -> GreedyUnitResult:
     """
     Solve for ONE unit:
@@ -3094,14 +3160,11 @@ def _solve_single_unit_best(
         model.Add(sum(vs) == 1)
 
     # rune unique within this unit is automatically true because each rune has fixed slot,
-    # but keep it safe anyway (in case slot_no mismatch exists)
+    # but keep it safe anyway (in case slot_no mismatch exists). A single use is
+    # trivially <= 1; skipping it saves ~one constraint per pool rune per solve.
     for r in pool:
-        uses = []
-        for slot in range(1, 7):
-            key = (slot, r.rune_id)
-            if key in x:
-                uses.append(x[key])
-        if uses:
+        uses = [x[(slot, r.rune_id)] for slot in range(1, 7) if (slot, r.rune_id) in x]
+        if len(uses) > 1:
             model.Add(sum(uses) <= 1)
 
     # artifact selection: exactly one per artifact type (1=attribute, 2=type)
@@ -3162,7 +3225,11 @@ def _solve_single_unit_best(
         model.Add(final_speed_expr <= int(max_final_speed))
     for b_idx, b in enumerate(builds):
         _add_build_speed_constraints(model, b, use_build[b_idx], mode, sm, base_spd)
-    overcap_penalty_expr = _add_overcap_penalty(model, uid, base_cr, base_res, base_acc, sm)
+    combat_bonus = dict(combat_stat_bonus or {})
+    overcap_cr = int(base_cr or 0) + int(combat_bonus.get("CR", 0) or 0)
+    overcap_res = int(base_res or 0) + int(combat_bonus.get("RES", 0) or 0)
+    overcap_acc = int(base_acc or 0) + int(combat_bonus.get("ACC", 0) or 0)
+    overcap_penalty_expr = _add_overcap_penalty(model, uid, overcap_cr, overcap_res, overcap_acc, sm, set_choice_vars)
 
     # quality objective (2nd phase after speed is pinned)
     unit_role = _arena_role_from_archetype(str(unit_archetype or ""))
@@ -3175,18 +3242,7 @@ def _solve_single_unit_best(
         )
     scaling_stat = _scaling_stat_from_hints(artifact_hints)
 
-    # Build per-effect-ID multipliers from the first active build's stat_weights.
-    # Missing stat = 1.0 (no change). 0.0 = ignore stat in scoring.
-    _stat_multipliers: Dict[int, float] = {}
-    for _b in builds:
-        if getattr(_b, "enabled", True):
-            _sw = dict(getattr(_b, "stat_weights", {}) or {})
-            if _sw:
-                for _sname, _wval in _sw.items():
-                    for _sid in _STAT_NAME_TO_IDS.get(str(_sname), []):
-                        _stat_multipliers[_sid] = float(_wval) * 2.0
-            break
-    _stat_muls: Optional[Dict[int, float]] = _stat_multipliers if _stat_multipliers else None
+    _stat_muls = _stat_multipliers_for(builds, default_stat_weights)
 
     quality_terms = []
     efficiency_mode = str(objective_mode) == "efficiency"
@@ -3378,9 +3434,9 @@ def _solve_single_unit_best(
             base_atk=int(base_atk or 0),
             base_def=int(base_def or 0),
             base_spd=int(base_spd or 0),
-            base_cr=int(base_cr or 0),
-            base_res=int(base_res or 0),
-            base_acc=int(base_acc or 0),
+            base_cr=overcap_cr,
+            base_res=overcap_res,
+            base_acc=overcap_acc,
             rta_rune_ids_for_unit=rta_rune_ids_for_unit,
             rta_artifact_ids_for_unit=rta_artifact_ids_for_unit,
             overcap_penalty_expr=overcap_penalty_expr,
@@ -3404,8 +3460,12 @@ def _solve_single_unit_best(
         return GreedyUnitResult(uid, False, tr("opt.cancelled"), runes_by_slot={})
 
     best_speed = 0
-    balance_speed = balance_speed_with_sets and auto_set_weights and not force_speed_priority and not _stat_muls
-    if not balance_speed and (speed_hard_priority or force_speed_priority or _stat_muls or speed_tiebreak_weight > 0):
+    # Only the user's own build weights leave the soft speed balance; strategy weights just rescore stats.
+    balance_speed = (
+        balance_speed_with_sets and auto_set_weights and not force_speed_priority and not _stat_multipliers_for(builds)
+    )
+    # Speed tiebreak 0 (e.g. Second Turn) means speed is just a stat: no max-speed phase first.
+    if not balance_speed and (speed_hard_priority or force_speed_priority or speed_tiebreak_weight > 0):
         # Fix 1: Phase 1 (max speed) uses a short time cap — in practice done in <0.1s.
         # Phase 2 (quality) gets the full time budget.
         solver.parameters.max_time_in_seconds = min(1.5, float(time_limit_s) * 0.25)
@@ -3905,6 +3965,8 @@ def _run_pass_with_profile(
             balance_speed_with_sets=(
                 speed_tie_raw is None and not any(_build_has_user_constraints(build) for build in builds)
             ),
+            combat_stat_bonus=(req.unit_leader_stat_bonus or {}).get(int(uid)),
+            default_stat_weights=(req.unit_stat_weights_by_uid or {}).get(int(uid)),
         )
         if str(r.message or "") == tr("opt.cancelled"):
             break

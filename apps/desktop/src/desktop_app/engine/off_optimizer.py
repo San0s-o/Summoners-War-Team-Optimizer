@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import ceil
 from typing import Dict, List
 
@@ -10,6 +10,7 @@ from desktop_app.engine.greedy_optimizer import (
     GreedyRequest,
     GreedyResult,
     GreedyUnitResult,
+    _is_attack_type_unit,
     optimize_greedy,
 )
 
@@ -23,6 +24,9 @@ OFF_OPTIMIZER_MAX_TEAM_SIZE = 4
 # Artifact effect 206: "SPD Increasing Effect +{}%".
 SPD_BUFF_INCREASE_EFFECT_ID = 206
 DEFAULT_SPD_BUFF_PCT = 30.0
+# Build.stat_weights scale: 0.5 = neutral, 1.0 = double weight.
+DAMAGE_STAT_WEIGHTS = {"ATK": 1.0, "CR": 1.0, "CD": 1.0}
+TANK_STAT_WEIGHTS = {"HP": 1.0, "DEF": 1.0, "RES": 1.0}
 
 
 @dataclass(frozen=True)
@@ -30,6 +34,9 @@ class OpeningTurnEffect:
     atb_boost_pct: float = 0.0
     applies_spd_buff: bool = False
     include_caster: bool = True
+    # ATB fill on one ally (e.g. Nezuko S3) instead of the whole team, aimed at target_uid.
+    single_target: bool = False
+    target_uid: int = 0
 
 
 def effective_spd_buff_pct_for_unit(spd_buff_increase_pct: float, base_spd_buff_pct: float = DEFAULT_SPD_BUFF_PCT) -> float:
@@ -95,7 +102,8 @@ class OffOptimizerResult:
     ok: bool
     message: str
     optimization: GreedyResult
-    mirror_tune: MirrorTuneResult
+    # None for Second Turn: the enemy moves first by design, so there is no opening race to check.
+    mirror_tune: MirrorTuneResult | None
     strategy: str = STRATEGY_FIRST_TURN
 
 
@@ -220,11 +228,18 @@ def _simulate_mirror_opening(
         if effect is None:
             continue
         boost = max(0.0, float(effect.atb_boost_pct or 0.0))
+        boosted = set(order)
+        if effect.single_target:
+            # The fill goes to its target, or to the next ally in the order if that one already moved.
+            waiting = [a for a in order if not acted_once.get(_side_label(side, a), False)]
+            target = int(effect.target_uid) if int(effect.target_uid) in waiting else (waiting[0] if waiting else 0)
+            boosted = {target} if target else set()
         for ally in order:
             if ally == uid and not effect.include_caster:
                 continue
             label = _side_label(side, ally)
-            atb[label] += boost
+            if ally in boosted:
+                atb[label] += boost
             if effect.applies_spd_buff:
                 spd_buff_active[label] = True
     return turns
@@ -235,7 +250,6 @@ def evaluate_mirror_tune(
     results: List[GreedyUnitResult],
     turn_effects_by_unit: Dict[int, OpeningTurnEffect],
     artifact_lookup,
-    strategy: str,
 ) -> MirrorTuneResult:
     order = [int(uid) for uid in (expected_order or []) if int(uid) > 0]
     by_uid = _result_by_uid(results)
@@ -268,20 +282,8 @@ def evaluate_mirror_tune(
             first_cut = turn.unit_id
             break
 
-    strategy_key = str(strategy or STRATEGY_FIRST_TURN).strip().lower()
-    if strategy_key == STRATEGY_SECOND_TURN:
-        expected_labels = [_side_label("def", uid) for uid in order] + [_side_label("off", uid) for uid in order]
-        ok = observed[: len(expected_labels)] == expected_labels
-        return MirrorTuneResult(
-            ok=bool(ok),
-            message="Second Turn mirror order ok." if ok else "Second Turn mirror order was not reached cleanly.",
-            observed_order=observed,
-            offense_first_round=off_round,
-            first_cut_by_uid=0 if ok else int(first_cut),
-            turns=turns,
-        )
-
-    ok = off_round == order and int(first_cut) == 0
+    # Every offense unit moves before the mirror's first turn; a fill may change their order.
+    ok = len(off_round) == len(order)
     rec: Dict[int, int] = {}
     if not ok:
         # Conservative repair hint: speed up the first missing/offending unit first.
@@ -312,8 +314,61 @@ def _team_has_spd_buff_by_uid(order: List[int], effects: Dict[int, OpeningTurnEf
     return out
 
 
+def _is_attacker(account: AccountData, req: OffOptimizerRequest, uid: int) -> bool:
+    unit = account.units_by_id.get(int(uid))
+    return unit is not None and _is_attack_type_unit(
+        int(unit.base_con or 0) * 15, int(unit.base_atk or 0), int(unit.base_def or 0),
+        archetype=str((req.unit_archetype_by_uid or {}).get(int(uid), "") or ""),
+    )
+
+
+def aim_single_target_fills(
+    account: AccountData, req: OffOptimizerRequest, order: List[int]
+) -> Dict[int, OpeningTurnEffect]:
+    """Opening effects with single-target fills aimed like a player would: at the damage dealer
+    (else the next unit after the caster)."""
+    attackers = [uid for uid in order if _is_attacker(account, req, uid)]
+    out: Dict[int, OpeningTurnEffect] = {}
+    for uid, effect in dict(req.turn_effects_by_unit or {}).items():
+        if effect.single_target and not effect.target_uid:
+            others = [u for u in order if u != int(uid)]
+            after = order[order.index(int(uid)) + 1:] if int(uid) in order else []
+            target = next((u for u in attackers if u != int(uid)), (after or others or [0])[0])
+            effect = replace(effect, target_uid=int(target))
+        out[int(uid)] = effect
+    return out
+
+
+def strategy_build_focus(
+    account: AccountData, req: OffOptimizerRequest, order: List[int]
+) -> tuple[Dict[int, Dict[str, float]], Dict[int, int]]:
+    """Per-unit (stat weights, speed tiebreak) for the strategy; a unit's own build weights still win.
+
+    First Turn: unchanged speed-first builds.
+    Boosted Damage: openers (ATB boost / SPD buff) stay strictly speed-first, damage dealers favour ATK/CR/CD.
+    Second Turn: no speed race, so speed is just a stat; damage dealers favour damage, everyone else HP/DEF/RES.
+    """
+    strategy = str(req.strategy or STRATEGY_FIRST_TURN).strip().lower()
+    weights: Dict[int, Dict[str, float]] = {}
+    speed: Dict[int, int] = {}
+    if strategy not in (STRATEGY_BOOSTED_DAMAGE, STRATEGY_SECOND_TURN):
+        return weights, speed
+    for uid in order:
+        attack = _is_attacker(account, req, uid)
+        if strategy == STRATEGY_SECOND_TURN:
+            speed[int(uid)] = 0
+            weights[int(uid)] = dict(DAMAGE_STAT_WEIGHTS if attack else TANK_STAT_WEIGHTS)
+        elif int(uid) in (req.turn_effects_by_unit or {}):
+            speed[int(uid)] = 1
+        elif attack:
+            weights[int(uid)] = dict(DAMAGE_STAT_WEIGHTS)
+    return weights, speed
+
+
 def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOptimizerRequest) -> OffOptimizerResult:
     unit_ids = _unique_unit_ids(req.unit_ids)
+    strategy = str(req.strategy or STRATEGY_FIRST_TURN).strip().lower()
+    second_turn = strategy == STRATEGY_SECOND_TURN
     if not unit_ids:
         empty = GreedyResult(False, "Off-Optimizer: no units selected.", [])
         return OffOptimizerResult(False, empty.message, empty, MirrorTuneResult(False, empty.message), req.strategy)
@@ -325,11 +380,16 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
         turn_by_uid.setdefault(int(uid), int(idx + 1))
 
     artifact_lookup = {int(a.artifact_id): a for a in account.artifacts}
+    focus_weights, focus_speed = strategy_build_focus(account, req, order)
+    effects = aim_single_target_fills(account, req, order)
+    # A fully filled unit moves on the fill, not on its speed: it must not cap the units after it.
+    filled = {e.target_uid for e in effects.values() if e.single_target and float(e.atb_boost_pct) >= 100.0}
+    speed_turns = {int(uid): int(t) for uid, t in turn_by_uid.items() if int(uid) not in filled}
     floors: Dict[int, int] = {}
     best_result: GreedyResult | None = None
     best_tune: MirrorTuneResult | None = None
     best_key: tuple[int, bool] | None = None
-    max_attempts = 1 if str(req.strategy).strip().lower() == STRATEGY_SECOND_TURN else 4
+    max_attempts = 1 if second_turn else 4
     for attempt in range(max_attempts):
         if req.is_cancelled and req.is_cancelled():
             break
@@ -349,22 +409,27 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
             register_solver=req.register_solver,
             enforce_turn_order=True,
             unit_team_index={int(uid): 0 for uid in order},
-            unit_team_turn_order=turn_by_uid,
+            unit_team_turn_order=speed_turns,
             unit_spd_leader_bonus_flat=dict(req.unit_spd_leader_bonus_flat or {}),
             unit_min_final_speed=(dict(floors) or None),
+            unit_stat_weights_by_uid=(dict(focus_weights) or None),
+            unit_speed_tiebreak_weight=(dict(focus_speed) or None),
             unit_archetype_by_uid=dict(req.unit_archetype_by_uid or {}),
             unit_artifact_hints_by_uid=dict(req.unit_artifact_hints_by_uid or {}),
-            unit_team_has_spd_buff_by_uid=_team_has_spd_buff_by_uid(order, dict(req.turn_effects_by_unit or {})),
+            unit_team_has_spd_buff_by_uid=_team_has_spd_buff_by_uid(order, effects),
             broken_set_excluded_set_ids=set(req.broken_set_excluded_set_ids or set()),
         )
         result = optimize_greedy(account, presets, greedy_req)
-        tune = evaluate_mirror_tune(order, result.results, dict(req.turn_effects_by_unit or {}), artifact_lookup, req.strategy)
+        if second_turn:
+            best_result = result
+            break
+        tune = evaluate_mirror_tune(order, result.results, effects, artifact_lookup)
         key = (sum(1 for r in (result.results or []) if r.ok), bool(tune.ok))
         if best_key is not None and key < best_key:
             # The speed floors made it worse (e.g. a unit cannot reach its floor): keep the previous result.
             break
         best_result, best_tune, best_key = result, tune, key
-        if tune.ok or str(req.strategy).strip().lower() == STRATEGY_BOOSTED_DAMAGE:
+        if tune.ok or strategy == STRATEGY_BOOSTED_DAMAGE:
             # Boosted Damage accepts the greedy damage result unless the mirror check
             # can be repaired by cheap speed floors in the first retry.
             if tune.ok or attempt >= 1:
@@ -387,7 +452,9 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
         if not changed:
             break
     final_result = best_result or GreedyResult(False, "Off-Optimizer: no result.", [])
+    if second_turn:
+        return OffOptimizerResult(bool(final_result.ok), str(final_result.message), final_result, None, strategy)
     final_tune = best_tune or MirrorTuneResult(False, "Off-Optimizer: mirror tune not evaluated.")
-    ok = bool(final_result.ok) and (bool(final_tune.ok) or str(req.strategy).strip().lower() == STRATEGY_BOOSTED_DAMAGE)
+    ok = bool(final_result.ok) and (bool(final_tune.ok) or strategy == STRATEGY_BOOSTED_DAMAGE)
     msg = final_tune.message if final_result.ok else final_result.message
-    return OffOptimizerResult(bool(ok), str(msg), final_result, final_tune, str(req.strategy or STRATEGY_FIRST_TURN))
+    return OffOptimizerResult(bool(ok), str(msg), final_result, final_tune, strategy)

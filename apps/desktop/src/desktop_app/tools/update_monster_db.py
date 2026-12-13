@@ -164,6 +164,42 @@ def _merge_skill_def_entry(current: Dict[str, Any], incoming: Dict[str, Any]) ->
     return merged
 
 
+_ATB_EFFECT = r"attack (?:bar|gauge)|turn instantly"
+_SPD_EFFECT = r"attack speed"
+_ONE_ALLY = re.compile(r"ally target|target ally|an ally\b|another ally|\bthe ally\b|ally's", re.I)
+_ALL_ALLIES = re.compile(r"all (?:other )?allies|allies'", re.I)
+_EFFECT_DOWN = re.compile(r"\b(?:decreas|reduc|absorb|reset)", re.I)
+
+
+def _ally_effect_scope(description: str, effect: str) -> str:
+    """'team', 'single' or '' for an ally effect (ATB boost, SPD buff), read from the in-game skill text.
+
+    SWARFARM's aoe/single_target/all flags are unreliable here in both directions (Mephisto S2
+    "Attack Bar of all allies" is flagged single, Resurge "an ally target's" all, and team skills
+    that hit no enemy, like "Increases all allies' Attack Speed", are not aoe at all).
+    """
+    word = re.compile(effect, re.I)
+    # "of the allies with full HP" counts: everyone has full HP at the opening.
+    of_all = re.compile(rf"(?:{effect})s? of (?:all |the )?(?:other )?allies|allies'? (?:{effect})", re.I)
+    their = re.compile(rf"\btheir (?:{effect})", re.I)
+    scopes = set()
+    previous = ""  # ally scope of the sentence before, for "... all allies. Additionally, increases their Attack Bar"
+    for sentence in re.split(r"(?<=[.!?])\s+", (description or "").replace("\u2019", "'")):
+        scope = (
+            "team" if of_all.search(sentence)
+            else "single" if _ONE_ALLY.search(sentence)
+            else "team" if _ALL_ALLIES.search(sentence)
+            else ""
+        )
+        if word.search(sentence):
+            if not scope and their.search(sentence) and not _EFFECT_DOWN.search(sentence):
+                scope = previous
+            if scope:
+                scopes.add(scope)
+        previous = scope
+    return "team" if "team" in scopes else ("single" if scopes else "")
+
+
 def _capability_from_skill_payload(skill_payload: Dict[str, Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {
         "has_spd_buff": False,
@@ -171,11 +207,17 @@ def _capability_from_skill_payload(skill_payload: Dict[str, Any]) -> Dict[str, A
         "max_atb_boost_pct": 0,
         "spd_buff_skill_icon": "",
         "atb_boost_skill_icon": "",
+        "atb_boost_single_target": False,
     }
-    # Only active, team-wide skills should expose opening turn effects.
-    if bool(skill_payload.get("passive", False)) or not bool(skill_payload.get("aoe", False)):
+    # Only active skills expose opening turn effects: team-wide SPD buffs and ATB boosts,
+    # plus single-target ATB fills on an ally (e.g. Nezuko S3), flagged as such.
+    if bool(skill_payload.get("passive", False)):
         return out
+    description = str(skill_payload.get("description") or "")
+    atb_scope = _ally_effect_scope(description, _ATB_EFFECT)
+    spd_team = _ally_effect_scope(description, _SPD_EFFECT) == "team"
     icon_filename = str(skill_payload.get("icon_filename") or "")
+    team_pct = single_pct = 0
     for effect_entry in list(skill_payload.get("effects") or []):
         if not isinstance(effect_entry, dict):
             continue
@@ -183,19 +225,22 @@ def _capability_from_skill_payload(skill_payload: Dict[str, Any]) -> Dict[str, A
             continue
         effect_obj = dict(effect_entry.get("effect") or {})
         effect_id = _safe_int(effect_obj.get("id"), 0)
-        qty = max(0, _safe_int(effect_entry.get("quantity"), 0))
-        if effect_id == EFFECT_ID_SPEED_BUFF:
+        qty = max(0, _safe_int(effect_entry.get("quantity"), 0)) or 100
+        if effect_id == EFFECT_ID_SPEED_BUFF and spd_team:
             out["has_spd_buff"] = True
             if icon_filename:
                 out["spd_buff_skill_icon"] = icon_filename
         if effect_id == EFFECT_ID_INCREASE_ATB:
-            out["has_atb_boost"] = True
-            if qty > int(out.get("max_atb_boost_pct", 0) or 0):
-                out["max_atb_boost_pct"] = int(qty)
-            if icon_filename:
-                out["atb_boost_skill_icon"] = icon_filename
-    if bool(out.get("has_atb_boost")) and int(out.get("max_atb_boost_pct", 0) or 0) <= 0:
-        out["max_atb_boost_pct"] = 100
+            if atb_scope == "team":
+                team_pct = max(team_pct, qty)
+            elif atb_scope == "single":
+                single_pct = max(single_pct, qty)
+    if team_pct or single_pct:
+        out["has_atb_boost"] = True
+        out["max_atb_boost_pct"] = int(team_pct or single_pct)
+        out["atb_boost_single_target"] = not team_pct
+        if icon_filename:
+            out["atb_boost_skill_icon"] = icon_filename
     return out
 
 
@@ -206,20 +251,22 @@ def _merge_turn_effect_caps(skill_caps: List[Dict[str, Any]]) -> Dict[str, Any]:
         "max_atb_boost_pct": 0,
         "spd_buff_skill_icon": "",
         "atb_boost_skill_icon": "",
+        "atb_boost_single_target": False,
     }
     for cap in (skill_caps or []):
         if bool(cap.get("has_spd_buff", False)) and not bool(out["has_spd_buff"]):
             out["spd_buff_skill_icon"] = str(cap.get("spd_buff_skill_icon", "") or "")
-        if bool(cap.get("has_atb_boost", False)) and not bool(out["has_atb_boost"]):
-            out["atb_boost_skill_icon"] = str(cap.get("atb_boost_skill_icon", "") or "")
         out["has_spd_buff"] = bool(out["has_spd_buff"] or bool(cap.get("has_spd_buff", False)))
-        out["has_atb_boost"] = bool(out["has_atb_boost"] or bool(cap.get("has_atb_boost", False)))
-        out["max_atb_boost_pct"] = max(
-            int(out.get("max_atb_boost_pct", 0) or 0),
-            int(cap.get("max_atb_boost_pct", 0) or 0),
-        )
-    if bool(out.get("has_atb_boost")) and int(out.get("max_atb_boost_pct", 0) or 0) <= 0:
-        out["max_atb_boost_pct"] = 100
+    # A team-wide ATB boost wins over a single-target fill for the opening.
+    boosts = [cap for cap in (skill_caps or []) if bool(cap.get("has_atb_boost", False))]
+    team = [cap for cap in boosts if not bool(cap.get("atb_boost_single_target", False))]
+    chosen = team or boosts
+    if chosen:
+        best = max(chosen, key=lambda cap: int(cap.get("max_atb_boost_pct", 0) or 0))
+        out["has_atb_boost"] = True
+        out["max_atb_boost_pct"] = int(best.get("max_atb_boost_pct", 0) or 0) or 100
+        out["atb_boost_skill_icon"] = str(best.get("atb_boost_skill_icon", "") or "")
+        out["atb_boost_single_target"] = not team
     return out
 
 

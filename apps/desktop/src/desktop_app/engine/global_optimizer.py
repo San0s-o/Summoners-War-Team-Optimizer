@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+import time
 from typing import Dict, List, Optional, Set, Tuple
 
 from ortools.sat.python import cp_model
@@ -49,6 +51,57 @@ from desktop_app.i18n import tr
 GLOBAL_SOLVER_OVERCAP_PENALTY_SCALE = 100
 GLOBAL_BASELINE_REGRESSION_GUARD_WEIGHT = 1500
 GLOBAL_RUNE_EFFICIENCY_WEIGHT = 100
+# Stop the main solve once the objective has not grown by STALL_MIN_GAIN (relative) for
+# STALL_S seconds. Replayed on 7 logged 15-unit siege runs: stops after ~60 s instead of
+# the 113 s limit, losing 0.05 % objective on average (two identical runs differ ~0.1 %).
+GLOBAL_STALL_STOP_S = 20.0
+GLOBAL_STALL_MIN_GAIN = 0.0002
+
+
+class _StallStop(cp_model.CpSolverSolutionCallback):
+    """Stops the search when the objective stalls; small gains add up until they count."""
+
+    def __init__(self, solver: cp_model.CpSolver, stall_s: float, min_gain: float) -> None:
+        super().__init__()
+        self._solver = solver
+        self._stall_s = float(stall_s)
+        self._min_gain = float(min_gain)
+        self._anchor: Optional[float] = None
+        self._anchor_t = 0.0
+        self._done = threading.Event()
+        self.stopped_on_stall = False
+
+    def on_solution_callback(self) -> None:
+        obj = float(self.ObjectiveValue())
+        if self._anchor is None or obj >= self._anchor + self._min_gain * max(1.0, abs(self._anchor)):
+            self._anchor, self._anchor_t = obj, time.monotonic()
+
+    def _watch(self) -> None:
+        while not self._done.wait(0.25):
+            if self._anchor is not None and time.monotonic() - self._anchor_t >= self._stall_s:
+                self.stopped_on_stall = True
+                self._solver.StopSearch()
+                return
+
+    def solve(self, model: cp_model.CpModel) -> int:
+        watcher = threading.Thread(target=self._watch, name="cp-sat-stall-stop", daemon=True)
+        watcher.start()
+        try:
+            return self._solver.Solve(model, self)
+        finally:
+            self._done.set()
+            watcher.join(timeout=1.0)
+
+
+def _guard_role(archetype: str, base_hp: int, base_atk: int, base_def: int) -> str:
+    role = str(archetype or "").strip().lower()
+    if role in ("rueckhalt", "rückhalt"):
+        role = "support"
+    if role == "":
+        role = "attack" if _is_attack_type_unit(base_hp, base_atk, base_def, archetype="") else "support"
+    if role not in ("attack", "defense", "hp", "support"):
+        role = "attack" if _is_attack_type_unit(base_hp, base_atk, base_def, archetype=role) else "support"
+    return role
 
 
 def optimize_global(account: AccountData, presets: BuildStore, req: GreedyRequest) -> GreedyResult:
@@ -91,6 +144,45 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
     rune_set_hint_terms: List[cp_model.LinearExpr] = []
     auto_set_weights_by_uid: Dict[int, Dict[int, int]] = {}
     runes_by_id = account.runes_by_id()
+
+    def art_obj_coef(uid: int, a: Artifact) -> int:
+        """Objective coefficient of artifact a on unit uid (shared by pruning and objective)."""
+        base_hp, base_atk, base_def, base_spd = unit_base_stats_by_uid.get(int(uid), (0, 0, 0, 0))
+        unit_hint = dict((req.unit_artifact_hints_by_uid or {}).get(int(uid), {}) or {})
+        context_score = int(
+            _artifact_context_score_proxy(
+                a,
+                role=str(artifact_role_by_uid.get(int(uid), "unknown") or "unknown"),
+                base_hp=int(base_hp or 0),
+                base_atk=int(base_atk or 0),
+                base_def=int(base_def or 0),
+                base_spd=int(base_spd or 0),
+            )
+        )
+        return int(
+            int(round(float(artifact_efficiency(a)) * 100.0)) * 80
+            + int(_artifact_quality_score(a, uid, None))
+            + (int(ARTIFACT_ROLE_CONTEXT_WEIGHT) * context_score)
+            + int(_artifact_hint_score(a, unit_hint))
+            + (int(ARTIFACT_SCALING_BONUS_WEIGHT)
+               * int(_artifact_scaling_score_proxy(a, scaling_stat=str(scaling_stat_by_uid.get(int(uid), "") or ""))))
+        )
+
+    def rune_obj_coef(uid: int, r: Rune) -> int:
+        """Objective coefficient of rune r on unit uid (shared by pruning and objective)."""
+        base_hp, base_atk, base_def, _base_spd = unit_base_stats_by_uid.get(int(uid), (0, 0, 0, 0))
+        scaling_bonus = int(
+            _rune_scaling_score_proxy(
+                r,
+                scaling_stat=str(scaling_stat_by_uid.get(int(uid), "") or ""),
+                base_hp=int(base_hp or 0),
+                base_atk=int(base_atk or 0),
+                base_def=int(base_def or 0),
+            )
+        )
+        eff_score = int(round(float(rune_efficiency(r)) * 100.0))
+        qual_score = _rune_quality_score(r, uid, None, include_set_piece_bonus=not auto_set_weights_by_uid.get(uid))
+        return int(eff_score * GLOBAL_RUNE_EFFICIENCY_WEIGHT + qual_score + int(RUNE_SCALING_BONUS_WEIGHT) * scaling_bonus)
 
     # Keep deterministic build order
     builds_by_uid: Dict[int, List[Build]] = {}
@@ -144,6 +236,10 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
             if int(art_type or 0) in (1, 2) and int(aid or 0) > 0
         }
 
+        auto_set_weights_by_uid[uid] = _automatic_rune_set_weights(
+            account, uid, req.equipped_rune_mode or req.mode, unit_arch, builds_by_uid[uid],
+            (req.learned_rune_sets_by_uid or {}).get(uid, ()),
+        )
         # rune pick: exactly one per slot
         rune_candidates_by_slot: Dict[int, List[Rune]] = {}
         for slot in range(1, 7):
@@ -189,7 +285,6 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
                     account=account,
                 )
             ]
-            compatible_ids = {int(a.artifact_id or 0) for a in compatible_cands}
             if not compatible_cands:
                 fallback = _run_greedy_pass(
                     account=account,
@@ -201,13 +296,13 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
                     rune_top_per_set_override=0,
                 )
                 return GreedyResult(False, "Global fallback: artifact pool incomplete.", fallback)
+            # Only compatible artifacts get a variable: incompatible ones would just be
+            # fixed to 0 (~20k dead vars for 15 units that presolve has to strip again).
             vars_for_type: List[cp_model.IntVar] = []
-            for a in cands:
+            for a in compatible_cands:
                 av = model.NewBoolVar(f"xa_u{uid}_t{art_type}_a{int(a.artifact_id)}")
                 xa[(uid, art_type, int(a.artifact_id))] = av
                 vars_for_type.append(av)
-                if int(a.artifact_id or 0) not in compatible_ids:
-                    model.Add(av == 0)
             model.Add(sum(vars_for_type) == 1)
 
         # This unit's variables keyed like the per-unit solver: (slot, rune_id) / (type, artifact_id).
@@ -232,11 +327,7 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
         model.Add(sum(use_vars) == 1)
 
         set_choice_vars = _set_choice_vars(rune_candidates_by_slot, xs)
-        set_weights = _automatic_rune_set_weights(
-            account, uid, req.equipped_rune_mode or req.mode, unit_arch, builds,
-            (req.learned_rune_sets_by_uid or {}).get(uid, ()),
-        )
-        auto_set_weights_by_uid[uid] = set_weights
+        set_weights = auto_set_weights_by_uid[uid]
         rune_set_hint_terms.extend(_rune_set_hint_terms(model, uid, set_weights, set_choice_vars, "g_hint_set_full"))
 
         sm = _add_unit_speed_model(model, uid, rune_candidates_by_slot, xs, base_spd, base_spd_bonus_flat)
@@ -276,7 +367,13 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
         if unit_min_tick_floor > 0:
             model.Add(final_spd >= int(unit_min_tick_floor))
 
-        overcap_penalty_expr_by_uid[int(uid)] = _add_overcap_penalty(model, uid, base_cr, base_res, base_acc, sm)
+        combat_bonus = dict((req.unit_leader_stat_bonus or {}).get(int(uid)) or {})
+        overcap_cr = int(base_cr or 0) + int(combat_bonus.get("CR", 0) or 0)
+        overcap_res = int(base_res or 0) + int(combat_bonus.get("RES", 0) or 0)
+        overcap_acc = int(base_acc or 0) + int(combat_bonus.get("ACC", 0) or 0)
+        overcap_penalty_expr_by_uid[int(uid)] = _add_overcap_penalty(
+            model, uid, overcap_cr, overcap_res, overcap_acc, sm, set_choice_vars
+        )
 
         baseline_guard_weight = int(
             getattr(req, "baseline_regression_guard_weight", BASELINE_REGRESSION_GUARD_WEIGHT) or 0
@@ -293,13 +390,7 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
                 if int(t or 0) in (1, 2) and int(aid or 0) > 0
             }
             if len(baseline_slots) == 6 and len(baseline_arts) == 2:
-                guard_role = str(archetype_by_uid.get(int(uid), "") or "").strip().lower()
-                if guard_role in ("rueckhalt", "rückhalt"):
-                    guard_role = "support"
-                if guard_role == "":
-                    guard_role = "attack" if _is_attack_type_unit(base_hp, base_atk, base_def, archetype="") else "support"
-                if guard_role not in ("attack", "defense", "hp", "support"):
-                    guard_role = "attack" if _is_attack_type_unit(base_hp, base_atk, base_def, archetype=guard_role) else "support"
+                guard_role = _guard_role(str(archetype_by_uid.get(int(uid), "") or ""), base_hp, base_atk, base_def)
                 shortfall = _add_baseline_guard_shortfall(
                     model,
                     uid=uid,
@@ -314,9 +405,9 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
                     base_atk=int(base_atk or 0),
                     base_def=int(base_def or 0),
                     base_spd=int(base_spd or 0),
-                    base_cr=int(base_cr or 0),
-                    base_res=int(base_res or 0),
-                    base_acc=int(base_acc or 0),
+                    base_cr=overcap_cr,
+                    base_res=overcap_res,
+                    base_acc=overcap_acc,
                     rta_rune_ids_for_unit=None,
                     rta_artifact_ids_for_unit=None,
                     overcap_penalty_expr=overcap_penalty_expr_by_uid[int(uid)],
@@ -386,56 +477,13 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
     obj_terms: List[cp_model.LinearExpr] = []
     for (uid, _slot, rid), vv in x.items():
         r = runes_by_id.get(rid)
-        if r is None:
-            continue
-        base_hp, base_atk, base_def, _base_spd = unit_base_stats_by_uid.get(int(uid), (0, 0, 0, 0))
-        scaling_stat = str(scaling_stat_by_uid.get(int(uid), "") or "")
-        scaling_bonus = int(
-            _rune_scaling_score_proxy(
-                r,
-                scaling_stat=scaling_stat,
-                base_hp=int(base_hp or 0),
-                base_atk=int(base_atk or 0),
-                base_def=int(base_def or 0),
-            )
-        )
-        eff_score = int(round(float(rune_efficiency(r)) * 100.0))
-        qual_score = _rune_quality_score(
-            r, uid, None, include_set_piece_bonus=not auto_set_weights_by_uid.get(uid),
-        )
-        obj_terms.append((eff_score * GLOBAL_RUNE_EFFICIENCY_WEIGHT + qual_score
-                          + int(RUNE_SCALING_BONUS_WEIGHT) * scaling_bonus) * vv)
+        if r is not None:
+            obj_terms.append(rune_obj_coef(uid, r) * vv)
+    artifacts_by_id = {int(aa.artifact_id): aa for aa in artifact_pool}
     for (uid, t, aid), vv in xa.items():
-        a = next((aa for aa in artifacts_by_type_global[t] if int(aa.artifact_id) == int(aid)), None)
-        if a is None:
-            continue
-        base_hp, base_atk, base_def, base_spd = unit_base_stats_by_uid.get(int(uid), (0, 0, 0, 0))
-        role_for_art = str(artifact_role_by_uid.get(int(uid), "unknown") or "unknown")
-        scaling_stat = str(scaling_stat_by_uid.get(int(uid), "") or "")
-        unit_hint = dict((req.unit_artifact_hints_by_uid or {}).get(int(uid), {}) or {})
-        hint_score = int(_artifact_hint_score(a, unit_hint))
-        scaling_score = int(_artifact_scaling_score_proxy(a, scaling_stat=scaling_stat))
-        eff_score = int(round(float(artifact_efficiency(a)) * 100.0))
-        qual_score = int(_artifact_quality_score(a, uid, None))
-        context_score = int(
-            _artifact_context_score_proxy(
-                a,
-                role=role_for_art,
-                base_hp=int(base_hp or 0),
-                base_atk=int(base_atk or 0),
-                base_def=int(base_def or 0),
-                base_spd=int(base_spd or 0),
-            )
-        )
-        obj_terms.append(
-            (
-                eff_score * 80
-                + qual_score
-                + (int(ARTIFACT_ROLE_CONTEXT_WEIGHT) * context_score)
-                + hint_score
-                + (int(ARTIFACT_SCALING_BONUS_WEIGHT) * scaling_score)
-            ) * vv
-        )
+        a = artifacts_by_id.get(int(aid))
+        if a is not None:
+            obj_terms.append(art_obj_coef(uid, a) * vv)
     # Unit-level critical hint satisfaction (balanced/quality guidance):
     # if the candidate pool contains key hint effects, reward selecting at least one.
     for uid in unit_ids:
@@ -559,6 +607,8 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
     best_speed_by_uid: Dict[int, int] = {}
     seen_solution_signatures: Set[Tuple[Tuple[Tuple[int, int, int], ...], Tuple[Tuple[int, int, int], ...]]] = set()
     unique_solution_count = 0
+    best_gap_pct = 0.0
+    best_stop_reason = ""
 
     for run_idx in range(int(run_count)):
         try:
@@ -568,7 +618,8 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
         except Exception:
             pass
         model.Maximize(objective_expr)
-        status = solver.Solve(model)
+        stall = _StallStop(solver, GLOBAL_STALL_STOP_S, GLOBAL_STALL_MIN_GAIN)
+        status = stall.solve(model)
         if req.is_cancelled and req.is_cancelled():
             return GreedyResult(False, tr("opt.cancelled"), [])
         if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -608,6 +659,10 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
         cur_obj = int(solver.Value(objective_expr))
         if best_obj is None or int(cur_obj) > int(best_obj):
             best_obj = int(cur_obj)
+            # Upper bound on what more search could still add (0 = proven optimal).
+            bound = float(solver.BestObjectiveBound())
+            best_gap_pct = 0.0 if status == cp_model.OPTIMAL else max(0.0, (bound - cur_obj) / max(1.0, abs(bound)) * 100.0)
+            best_stop_reason = "optimal" if status == cp_model.OPTIMAL else ("stall" if stall.stopped_on_stall else "time limit")
             best_x_assign = set(cur_x_assign)
             best_xa_assign = set(cur_xa_assign)
             best_build_by_uid = dict(cur_build_by_uid)
@@ -740,5 +795,8 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
 
     ok_all = len(results) == len(unit_ids) and all(r.ok for r in results)
     msg_base = "Global optimization finished." if ok_all else "Global optimization partial."
-    msg = f"{msg_base} runs={int(run_count)}, unique={int(max(1, unique_solution_count))}."
+    msg = (
+        f"{msg_base} runs={int(run_count)}, unique={int(max(1, unique_solution_count))}, "
+        f"stop={best_stop_reason}, max. {best_gap_pct:.2f}% below optimum."
+    )
     return GreedyResult(ok_all, msg, results)

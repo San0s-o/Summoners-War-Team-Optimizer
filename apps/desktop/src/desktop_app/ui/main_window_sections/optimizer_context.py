@@ -319,8 +319,14 @@ def effect_capabilities_by_unit(window, unit_ids: List[int]) -> Dict[int, Dict[s
             "max_atb_boost_pct": int(max_atb_boost_pct),
             "spd_buff_skill_icon": str(base.get("spd_buff_skill_icon", "") or ""),
             "atb_boost_skill_icon": str(base.get("atb_boost_skill_icon", "") or ""),
+            "atb_boost_single_target": bool(base.get("atb_boost_single_target", False)),
         }
     return out
+
+
+def lead_areas_for_pool(pool_mode: str) -> Tuple[str, ...]:
+    """Leader-skill areas active in a pool: Arena leads only work in Arena, Guild leads in Siege/WGB."""
+    return ("Arena", "General") if str(pool_mode or "").strip().lower() == "arena" else ("Guild", "General")
 
 
 def speed_leader_bonus_map(
@@ -328,6 +334,7 @@ def speed_leader_bonus_map(
     team_unit_ids: List[int],
     leader_uid: int = 0,
     lead_pct_override: int = 0,
+    pool_mode: str = "arena",
 ) -> Dict[int, int]:
     """Flat SPD each unit gets from the team's speed lead (override % or the leader's own skill)."""
     out: Dict[int, int] = {}
@@ -343,7 +350,7 @@ def speed_leader_bonus_map(
         if leader is None:
             return out
         ls = window.monster_db.leader_skill_for(int(leader.unit_master_id))
-        if not ls or str(ls.stat) != "SPD%" or str(ls.area) not in ("Arena", "General"):
+        if not ls or str(ls.stat) != "SPD%" or str(ls.area) not in lead_areas_for_pool(pool_mode):
             return out
         pct = int(ls.amount or 0)
     if pct <= 0:

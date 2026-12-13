@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from typing import Dict, List, Tuple
 
 from desktop_app.domain.presets import SET_SIZES, SET_STAT_BONUS
+from desktop_app.ui.main_window_sections.optimizer_context import lead_areas_for_pool
 
 def unit_base_stats(window, unit_id: int) -> Dict[str, int]:
     if not window.account:
@@ -251,7 +252,9 @@ def team_leader_skill(window, team_unit_ids: List[int]):
                 lead_unit = window.account.units_by_id.get(int(lead_uid))
                 if lead_unit is not None:
                     ls = window.monster_db.leader_skill_for(int(lead_unit.unit_master_id))
-                    if ls and str(ls.stat).strip().upper() == "SPD%" and str(ls.area).strip() in ("Arena", "General"):
+                    combo = getattr(window, "combo_off_optimizer_pool", None)
+                    pool = str(combo.currentData() or "siege") if combo is not None else "siege"
+                    if ls and str(ls.stat).strip().upper() == "SPD%" and str(ls.area).strip() in lead_areas_for_pool(pool):
                         lead_pct = int(ls.amount or 0)
             if lead_pct > 0:
                 return SimpleNamespace(stat="SPD%", amount=int(lead_pct), area="Arena", element="")

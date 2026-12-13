@@ -17,7 +17,6 @@ from desktop_app.engine.off_optimizer import (
     OpeningTurnEffect,
     STRATEGY_BOOSTED_DAMAGE,
     STRATEGY_FIRST_TURN,
-    STRATEGY_SECOND_TURN,
     OffOptimizerRequest,
     optimize_off_optimizer,
 )
@@ -52,15 +51,16 @@ def _turn_effects_with_defaults(window, ids: List[int]) -> Dict[int, Dict[str, o
     caps = ctx.effect_capabilities_by_unit(window, ids)
     out: Dict[int, Dict[str, object]] = {}
     for uid in ids:
+        cap = dict(caps.get(int(uid), {}) or {})
         if int(uid) in saved:
             out[int(uid)] = dict(saved[int(uid)] or {})
-            continue
-        cap = dict(caps.get(int(uid), {}) or {})
-        out[int(uid)] = {
-            "applies_spd_buff": bool(cap.get("has_spd_buff", False)),
-            "atb_boost_pct": float(cap.get("max_atb_boost_pct", 0) or 0) if cap.get("has_atb_boost") else 0.0,
-            "include_caster": True,
-        }
+        else:
+            out[int(uid)] = {
+                "applies_spd_buff": bool(cap.get("has_spd_buff", False)),
+                "atb_boost_pct": float(cap.get("max_atb_boost_pct", 0) or 0) if cap.get("has_atb_boost") else 0.0,
+                "include_caster": True,
+            }
+        out[int(uid)]["single_target"] = bool(cap.get("atb_boost_single_target", False))
     return out
 
 
@@ -92,6 +92,7 @@ def _leader_bonus(window, ids: List[int]) -> Dict[int, int]:
         ids,
         leader_uid=int(getattr(window, "off_optimizer_speed_lead_uid", 0) or 0),
         lead_pct_override=int(getattr(window, "off_optimizer_speed_lead_pct", 0) or 0),
+        pool_mode=_current_pool_mode(window),
     )
 
 
@@ -108,12 +109,9 @@ def _result_summary(window, ids: List[int], results, tune, strategy: str) -> Tup
     if missing:
         parts.append(tr("off.not_built", names=", ".join(_short_name(window, uid) for uid in missing)))
         return " · ".join(parts), False
-    if tune is None:
+    if tune is None:  # Second Turn: no mirror check
         return parts[0], True
     strategy_key = str(strategy or "").strip().lower()
-    if strategy_key == STRATEGY_SECOND_TURN:
-        parts.append(tr("off.second_turn_ok" if tune.ok else "off.second_turn_fail"))
-        return " · ".join(parts), bool(tune.ok)
     if tune.ok:
         parts.append(tr("off.turn_ok"))
         return " · ".join(parts), True
@@ -431,6 +429,7 @@ def on_optimize(window) -> None:
                 atb_boost_pct=float(atb),
                 applies_spd_buff=bool(spd),
                 include_caster=bool(include_caster),
+                single_target=bool(cfg.get("single_target", False)),
             )
     leader_bonus = _leader_bonus(window, ids)
     unit_archetype_by_uid = ctx.optimizer_archetype_by_uid(window, ids)

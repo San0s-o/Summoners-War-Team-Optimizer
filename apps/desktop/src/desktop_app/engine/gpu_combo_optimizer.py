@@ -41,6 +41,8 @@ from desktop_app.domain.presets import (
 from desktop_app.domain.speed_ticks import spd_bounds_for_tick
 from desktop_app.engine.efficiency import rune_efficiency, artifact_efficiency
 from desktop_app.engine.greedy_optimizer import (
+    ACC_OVERCAP_LIMIT,
+    STAT_OVERCAP_LIMIT,
     INTANGIBLE_SET_ID,
     SET_SCORE_BONUS,
     DEFAULT_BUILD_PRIORITY_PENALTY,
@@ -527,6 +529,26 @@ def _set_stat_bonus(xp: Any, set_ids: Any, stat_key: str) -> Any:
     return total
 
 
+def _unique_row_index(rows: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Like np.unique(rows, axis=0, return_index=True, return_inverse=True)[1:], but
+    sorts one int64 mixed-radix key per row instead of row structs (~10x faster)."""
+    n = int(len(rows))
+    if n == 0:
+        return np.zeros(0, dtype=np.intp), np.zeros(0, dtype=np.intp)
+    key = np.zeros(n, dtype=np.int64)
+    span = 1
+    for col in rows.T.astype(np.int64):
+        lo = int(col.min())
+        width = int(col.max()) - lo + 1
+        if span * width >= 1 << 62:  # re-densify before the key overflows
+            key = np.unique(key, return_inverse=True)[1].astype(np.int64).reshape(-1)
+            span = int(key.max()) + 1
+        key = key * width + (col - lo)
+        span *= width
+    _, first, inverse = np.unique(key, return_index=True, return_inverse=True)
+    return first, inverse.reshape(-1)
+
+
 def _score_combinations_full(
     slot_matrices: Dict[int, np.ndarray],  # slot -> (N_slot, _VEC_LEN)
     combo_indices: np.ndarray,             # (batch, 6) – indices into slot matrices
@@ -555,7 +577,8 @@ def _score_combinations_full(
     """
     batch = combo_indices.shape[0]
     combo_indices_i32 = combo_indices.astype(np.int32, copy=False)
-    unique_combos, combo_inverse = np.unique(combo_indices_i32, axis=0, return_inverse=True)
+    unique_first, combo_inverse = _unique_row_index(combo_indices_i32)
+    unique_combos = combo_indices_i32[unique_first]
     unique_batch = int(unique_combos.shape[0])
 
     # Sub-combo cache: compute rune subtotal signals once per unique rune combination.
@@ -652,13 +675,13 @@ def _score_combinations_full(
             set_bonus_stat = _set_stat_bonus(np, set_ids_per_slot, stat_key)
             valid &= (base_val + total_stats[:, col] + set_bonus_stat) >= float(threshold)
 
-    # CR/RES/ACC overcap penalties
-    cr_total = float(base_cr) + total_stats[:, _COL_CR]
-    res_total = float(base_res) + total_stats[:, _COL_RES]
-    acc_total = float(base_acc) + total_stats[:, _COL_ACC]
-    cr_overcap = np.maximum(0.0, cr_total - 100.0)
-    res_overcap = np.maximum(0.0, res_total - 100.0)
-    acc_overcap = np.maximum(0.0, acc_total - 100.0)
+    # CR/RES/ACC overcap penalties (completed stat sets count; ACC caps at 85 like the solver)
+    cr_total = float(base_cr) + total_stats[:, _COL_CR] + _set_stat_bonus(np, set_ids_per_slot, "CR")
+    res_total = float(base_res) + total_stats[:, _COL_RES] + _set_stat_bonus(np, set_ids_per_slot, "RES")
+    acc_total = float(base_acc) + total_stats[:, _COL_ACC] + _set_stat_bonus(np, set_ids_per_slot, "ACC")
+    cr_overcap = np.maximum(0.0, cr_total - float(STAT_OVERCAP_LIMIT))
+    res_overcap = np.maximum(0.0, res_total - float(STAT_OVERCAP_LIMIT))
+    acc_overcap = np.maximum(0.0, acc_total - float(ACC_OVERCAP_LIMIT))
 
     # ----- Scoring -----
     if gpu_scorer is not None and gpu_scorer.available:
@@ -718,7 +741,7 @@ def _dedupe_full_combo_batch(
         key[:, 6] = art1_indices.astype(np.int32, copy=False)
     if art2_indices is not None and len(art2_indices) == n:
         key[:, 7] = art2_indices.astype(np.int32, copy=False)
-    _, unique_idx = np.unique(key, axis=0, return_index=True)
+    unique_idx, _ = _unique_row_index(key)
     if len(unique_idx) == n:
         return combos, art1_indices, art2_indices
     unique_idx = np.sort(unique_idx)
@@ -799,7 +822,7 @@ def _select_elite_indices(
         key[:, 7] = art2_indices[candidate_idx].astype(np.int32, copy=False)
 
     # candidate_idx is sorted by score desc, so first occurrence per key is best.
-    _, unique_first = np.unique(key, axis=0, return_index=True)
+    unique_first, _ = _unique_row_index(key)
     unique_first = np.sort(unique_first)
     picked = candidate_idx[unique_first]
     if len(picked) >= elite_size:
@@ -1044,6 +1067,7 @@ def _adaptive_plan_for_run(
 
     req_time = max(0.4, float(getattr(req, "time_limit_per_unit_s", 1.0) or 1.0))
     time_budget_s = float(req_time * unit_count * 4.0)
+    # A 4th pass was measured (2026-12, 15-unit siege): +7 s, KPI changes within run-to-run noise.
     pass_limit = 3
     pass_time_s = float(max(0.5, req_time * 0.7))
     solver_top_per_set = int(max(_ADAPTIVE_MIN_SOLVER_TOP, int(_ADAPTIVE_DEFAULT_SOLVER_TOP)))
@@ -1335,6 +1359,8 @@ def _build_replay_payload(req: GreedyRequest) -> Dict[str, Any]:
         "unit_team_index": _jsonify(dict(getattr(req, "unit_team_index", {}) or {})),
         "unit_team_turn_order": _jsonify(dict(getattr(req, "unit_team_turn_order", {}) or {})),
         "unit_spd_leader_bonus_flat": _jsonify(dict(getattr(req, "unit_spd_leader_bonus_flat", {}) or {})),
+        "unit_leader_stat_bonus": _jsonify(dict(getattr(req, "unit_leader_stat_bonus", {}) or {})),
+        "unit_stat_weights_by_uid": _jsonify(dict(getattr(req, "unit_stat_weights_by_uid", {}) or {})),
         "unit_archetype_by_uid": _jsonify(dict(getattr(req, "unit_archetype_by_uid", {}) or {})),
         "equipped_rune_mode": req.equipped_rune_mode,
         "learned_rune_sets_by_uid": _jsonify(req.learned_rune_sets_by_uid or {}),
@@ -1383,6 +1409,16 @@ def _request_from_replay_payload(payload: Dict[str, Any]) -> GreedyRequest | Non
         unit_team_index=_int_int_dict(payload.get("unit_team_index")),
         unit_team_turn_order=_int_int_dict(payload.get("unit_team_turn_order")),
         unit_spd_leader_bonus_flat=_int_int_dict(payload.get("unit_spd_leader_bonus_flat")),
+        unit_leader_stat_bonus={
+            int(k): {str(stat): int(_int_or(val, 0)) for stat, val in dict(v or {}).items()}
+            for k, v in _int_key_dict(payload.get("unit_leader_stat_bonus")).items()
+            if isinstance(v, dict)
+        } or None,
+        unit_stat_weights_by_uid={
+            int(k): {str(stat): float(_float_or(val, 0.5)) for stat, val in dict(v or {}).items()}
+            for k, v in _int_key_dict(payload.get("unit_stat_weights_by_uid")).items()
+            if isinstance(v, dict)
+        } or None,
         unit_archetype_by_uid={
             int(k): str(v or "")
             for k, v in _int_key_dict(payload.get("unit_archetype_by_uid")).items()
@@ -1399,7 +1435,10 @@ def _request_from_replay_payload(payload: Dict[str, Any]) -> GreedyRequest | Non
         },
         unit_min_final_speed=_int_int_dict(payload.get("unit_min_final_speed")),
         unit_max_final_speed=_int_int_dict(payload.get("unit_max_final_speed")),
-        unit_speed_tiebreak_weight=_int_int_dict(payload.get("unit_speed_tiebreak_weight")),
+        # 0 is meaningful here (speed not prioritized), so no _int_int_dict, which drops zeros.
+        unit_speed_tiebreak_weight={
+            int(k): int(_int_or(v, 1)) for k, v in _int_key_dict(payload.get("unit_speed_tiebreak_weight")).items()
+        },
         unit_fixed_runes_by_slot=_int_nested_dict(payload.get("unit_fixed_runes_by_slot")),
         unit_fixed_artifacts_by_type=_int_nested_dict(payload.get("unit_fixed_artifacts_by_type")),
         unit_baseline_runes_by_slot=_int_nested_dict(payload.get("unit_baseline_runes_by_slot")),
