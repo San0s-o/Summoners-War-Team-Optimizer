@@ -265,6 +265,23 @@ class AccountData:
 # ============================================================
 # Stat computation: base + rune bonuses
 # ============================================================
+# Main stat at +15 by rune stars (ancient runes match their normal counterpart).
+_MAINSTAT_AT_15: Dict[int, Dict[int, int]] = {
+    6: {1: 2448, 2: 63, 3: 160, 4: 63, 5: 160, 6: 63, 8: 42, 9: 58, 10: 80, 11: 64, 12: 64},
+    5: {1: 2088, 2: 51, 3: 135, 4: 51, 5: 135, 6: 51, 8: 39, 9: 47, 10: 65, 11: 51, 12: 51},
+}
+
+
+def projected_mainstat_value(rune: Rune) -> int:
+    """Main stat as if the rune were +15. From +12 on a rune has all its substats, so only the main stat grows."""
+    eff_id, raw = (int(v or 0) for v in (rune.pri_eff or (0, 0))[:2])
+    upgrade = int(rune.upgrade_curr or 0)
+    if raw <= 0 or upgrade < 12 or upgrade >= 15:
+        return raw
+    at_15 = _MAINSTAT_AT_15.get(int(rune.rune_class or 0) % 10, {}).get(eff_id)
+    return int(at_15) if at_15 else int(round(raw * 15.0 / upgrade))
+
+
 def compute_unit_stats(unit: Unit, equipped_runes: List[Rune],
                        speed_lead_pct: int = 0,
                        sky_tribe_totem_spd_pct: int = 0,

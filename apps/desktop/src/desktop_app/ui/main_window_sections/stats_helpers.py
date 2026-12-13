@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Dict, List, Tuple
 
+from desktop_app.domain.models import projected_mainstat_value
 from desktop_app.domain.presets import SET_SIZES, SET_STAT_BONUS
 from desktop_app.ui.main_window_sections.optimizer_context import lead_areas_for_pool
 
@@ -94,7 +95,7 @@ def unit_final_spd_value(
         if not rune:
             continue
         rune_set_ids.append(int(rune.set_id or 0))
-        rune_spd_flat += window._spd_from_stat_tuple(rune.pri_eff)
+        rune_spd_flat += window._spd_from_stat_tuple((rune.pri_eff[0], projected_mainstat_value(rune)))
         rune_spd_flat += window._spd_from_stat_tuple(rune.prefix_eff)
         rune_spd_flat += window._spd_from_substats(rune.sec_eff)
 
@@ -170,7 +171,7 @@ def unit_final_stats_values(
             continue
         rune_set_ids.append(int(rune.set_id or 0))
         try:
-            _acc_stat(int(rune.pri_eff[0] or 0), int(rune.pri_eff[1] or 0))
+            _acc_stat(int(rune.pri_eff[0] or 0), projected_mainstat_value(rune))  # +12..14 count as +15
         except Exception:
             pass
         try:

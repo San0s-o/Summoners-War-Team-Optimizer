@@ -13,6 +13,7 @@ from ortools.sat.python import cp_model
 
 from desktop_app.domain.artifact_effects import artifact_effect_is_legacy, ARTIFACT_EFFECT_IDS_BY_ARTIFACT_TYPE
 from desktop_app.domain.models import AccountData, Rune, Artifact
+from desktop_app.domain.models import projected_mainstat_value as _projected_rune_mainstat_value
 from desktop_app.domain.rune_stats import available_stats
 from desktop_app.domain.speed_ticks import spd_bounds_for_tick
 from desktop_app.engine.efficiency import rune_efficiency, artifact_efficiency
@@ -1346,22 +1347,6 @@ def _is_good_even_slot_mainstat(eff_id: int, slot_no: int) -> bool:
     return int(eff_id or 0) in (2, 4, 6, 8, 9, 10, 11, 12)
 
 
-def _projected_rune_mainstat_value(r: Rune) -> int:
-    try:
-        raw = int((r.pri_eff or (0, 0))[1] or 0)
-    except Exception:
-        return 0
-    if raw <= 0:
-        return 0
-    upgrade = int(getattr(r, "upgrade_curr", 0) or 0)
-    # Requested behavior: allow +12 runes and project their main stat to +15.
-    # Keep lower upgrades untouched to avoid over-projecting unfinished runes.
-    if upgrade < 12 or upgrade >= 15:
-        return int(raw)
-    factor = float(15.0 / max(1.0, float(upgrade)))
-    return int(round(float(raw) * factor))
-
-
 def _rune_quality_score(
     r: Rune,
     uid: int,
@@ -1453,15 +1438,23 @@ def _stat_multipliers_for(builds: List[Build], default_weights: Optional[Dict[st
     return out or None
 
 
+# Efficiency-mode solver points per stat point (rune_efficiency() * 100, see efficiency.py).
+_EFFICIENCY_POINTS_PER_STAT: Dict[int, float] = {
+    eid: share / 2.8 * 10000.0
+    for eid, share in {1: 0.35 / 1875, 2: 1 / 40, 3: 0.35 / 100, 4: 1 / 40, 5: 0.35 / 100, 6: 1 / 40,
+                       8: 1 / 30, 9: 1 / 30, 10: 1 / 35, 11: 1 / 40, 12: 1 / 40}.items()
+}
+
+
 def _rune_stat_preference_bonus(r: Rune, stat_multipliers: Dict[int, float]) -> int:
-    """Extra score for stats the user has weighted above default (multiplier > 1.0).
-    Applied in ALL objective modes so preferences are always respected."""
+    """Efficiency mode: rescale each weighted stat's share of the efficiency, in the same units,
+    so weight 0 drops the stat, 0.5 keeps it and 1.0 counts it double."""
     score = 0
     for eff_id, mult in stat_multipliers.items():
         delta = float(mult) - 1.0
         if delta == 0.0:
             continue
-        base_weight = int(STAT_SCORE_WEIGHTS.get(int(eff_id), 0))
+        base_weight = _EFFICIENCY_POINTS_PER_STAT.get(int(eff_id), 0.0)
         if base_weight == 0:
             continue
         total_val = 0
@@ -1767,7 +1760,6 @@ class GreedyRequest:
     multi_pass_count: int = 3
     multi_pass_time_factor: float = 0.2
     multi_pass_strategy: str = "greedy_refine"  # greedy_only | greedy_refine
-    rune_top_per_set: int = 200
     quality_profile: str = "balanced"  # fast | balanced | max_quality | gpu_combo
     speed_slack_for_quality: int = DEFAULT_SPEED_SLACK_FOR_QUALITY
     progress_callback: Optional[Callable[[int, int], None]] = None
@@ -1781,6 +1773,8 @@ class GreedyRequest:
     unit_leader_stat_bonus: Dict[int, Dict[str, int]] | None = None
     # Stat weights (Build.stat_weights scale, 0.5 = neutral) for units whose build sets none, e.g. the off strategy.
     unit_stat_weights_by_uid: Dict[int, Dict[str, float]] | None = None
+    # Damage dealers whose runes count only through expected damage (ATK, CD, CR up to 100).
+    unit_damage_focus_uids: Set[int] | None = None
     unit_min_final_speed: Dict[int, int] | None = None
     unit_max_final_speed: Dict[int, int] | None = None
     unit_speed_tiebreak_weight: Dict[int, int] | None = None
@@ -1826,54 +1820,21 @@ class _PassOutcome:
     pass_idx: int
     order: List[int]
     results: List[GreedyUnitResult]
-    score: Tuple[int, int, int, int, int, int, int]
-
-
-def _rune_pool_rank_score(r: Rune) -> int:
-    # Unit-agnostic pre-ranking for pool pruning (fast and stable enough).
-    base = 0
-    base += int(round(float(rune_efficiency(r)) * 100.0))
-    base += int(r.upgrade_curr or 0) * 40
-    base += int(r.rank or 0) * 30
-    base += int(r.rune_class or 0) * 25
-    return int(base)
+    score: Tuple[int, ...]
 
 
 def _allowed_runes_for_mode(
     account: AccountData,
     req: GreedyRequest,
     _selected_unit_ids: List[int],
-    rune_top_per_set_override: Optional[int] = None,
 ) -> List[Rune]:
-    # Full account pool optionally pruned to top-N per set to keep search tractable.
-    all_runes = list(account.runes)
-    excluded_rune_ids = {
-        int(rid)
-        for rid in (req.excluded_rune_ids or set())
-        if int(rid or 0) > 0
-    }
-    if excluded_rune_ids:
-        all_runes = [r for r in all_runes if int(r.rune_id or 0) not in excluded_rune_ids]
-    top_n_raw = rune_top_per_set_override if rune_top_per_set_override is not None else getattr(req, "rune_top_per_set", 0)
-    top_n = int(top_n_raw or 0)
-    if top_n <= 0:
-        return all_runes
-
-    by_set: Dict[int, List[Rune]] = {}
-    for r in all_runes:
-        sid = int(r.set_id or 0)
-        by_set.setdefault(sid, []).append(r)
-
-    pruned: List[Rune] = []
-    for sid, runes in by_set.items():
-        per_set_cap = int(top_n)
-        ranked = sorted(
-            runes,
-            key=lambda rr: (_rune_pool_rank_score(rr), int(rr.slot_no or 0), -int(rr.rune_id or 0)),
-            reverse=True,
-        )
-        pruned.extend(ranked[:max(0, int(per_set_cap))])
-    return pruned
+    # Every rune from +12 up (it has all its substats; the main stat is projected to +15), plus locked ones.
+    excluded_rune_ids = {int(rid) for rid in (req.excluded_rune_ids or set()) if int(rid or 0) > 0}
+    locked = {int(rid) for by_slot in (req.unit_fixed_runes_by_slot or {}).values() for rid in (by_slot or {}).values()}
+    return [
+        r for r in account.runes
+        if (int(r.upgrade_curr or 0) >= 12 or int(r.rune_id) in locked) and int(r.rune_id or 0) not in excluded_rune_ids
+    ]
 
 
 def _allowed_artifacts_for_mode(
@@ -2121,6 +2082,80 @@ def _add_set_stat_bonus_terms(
         done = model.NewIntVar(0, 6 // size, f"{name}_setbonus{int(sid)}")
         model.Add(size * done <= sum(pieces))
         terms_by_effect[int(eff_id)].append(int(bonus) * done)
+
+
+_ARTIFACT_FLAT_ATK_MAIN = 101
+
+
+@dataclass
+class _DamageParts:
+    """Model expressions behind expected damage: ATK% and flat ATK bonus, CD, and CR capped at 100."""
+    atk_pct: Any
+    atk_flat: Any
+    cd: Any
+    cr: Any
+
+
+def _add_damage_parts(
+    model: cp_model.CpModel,
+    uid: int,
+    runes_by_slot: Dict[int, List[Rune]],
+    xs: Dict[Tuple[int, int], Any],
+    artifacts_by_type: Dict[int, List[Artifact]],
+    xas: Dict[Tuple[int, int], Any],
+    set_piece_vars: Dict[int, List[Any]],
+    base_cr_total: int,
+) -> _DamageParts:
+    terms: Dict[int, List[Any]] = {3: [], 4: [], 9: [], 10: []}
+    for slot in range(1, 7):
+        for r in runes_by_slot[slot]:
+            xv = xs[(slot, int(r.rune_id))]
+            for eff_id, eff_terms in terms.items():
+                value = _rune_stat_total(r, eff_id)
+                if value:
+                    eff_terms.append(value * xv)
+    _add_set_stat_bonus_terms(model, set_piece_vars, terms, f"dmg_u{uid}")
+    for art_type in (1, 2):
+        for art in artifacts_by_type[art_type]:
+            if art.pri_effect and int(art.pri_effect[0] or 0) == _ARTIFACT_FLAT_ATK_MAIN:
+                terms[3].append(int(art.pri_effect[1] or 0) * xas[(art_type, int(art.artifact_id))])
+    cr = model.NewIntVar(0, 100, f"dmg_cr_u{uid}")
+    model.Add(cr <= int(base_cr_total) + sum(terms[9]))
+    return _DamageParts(sum(terms[4]), sum(terms[3]), sum(terms[10]), cr)
+
+
+def _damage_objective(parts: _DamageParts, base_atk: int, ref: Tuple[float, float, float]) -> Any:
+    """Expected damage ATK * (1 + CD% * CR% / 10^4), linearised at ref = (ATK, CD, CR), x100."""
+    atk, cd, cr = ref
+    d_atk = 1.0 + cd * cr / 10000.0
+    return (
+        int(round(d_atk * base_atk)) * parts.atk_pct
+        + int(round(100 * d_atk)) * parts.atk_flat
+        + int(round(atk * cr / 100.0)) * parts.cd
+        + int(round(atk * cd / 100.0)) * parts.cr
+    )
+
+
+def _damage_ref_from(solver: cp_model.CpSolver, parts: _DamageParts, base_atk: int, base_cd: int) -> Tuple[float, float, float]:
+    def value(expr: Any) -> int:
+        return int(expr) if isinstance(expr, int) else int(solver.Value(expr))
+    return (
+        base_atk * (1 + value(parts.atk_pct) / 100.0) + value(parts.atk_flat),
+        float(base_cd + value(parts.cd)),
+        float(value(parts.cr)),
+    )
+
+
+def _expected_damage(runes: List[Rune], artifacts: List[Artifact], base_atk: int, base_cd: int, base_cr_total: int) -> float:
+    """Same quantity the damage objective maximises, for a finished build."""
+    total = {eff_id: sum(_rune_stat_total(r, eff_id) for r in runes) for eff_id in (3, 4, 9, 10)}
+    set_ids = [int(r.set_id or 0) for r in runes]
+    for sid, (eff_id, bonus) in SET_STAT_BONUS.items():
+        if int(eff_id) in total:
+            total[int(eff_id)] += int(bonus) * (set_ids.count(int(sid)) // int(SET_SIZES.get(int(sid), 2) or 2))
+    total[3] += sum(int(a.pri_effect[1] or 0) for a in artifacts if a.pri_effect and int(a.pri_effect[0] or 0) == _ARTIFACT_FLAT_ATK_MAIN)
+    atk = base_atk * (1 + total[4] / 100.0) + total[3]
+    return atk * (1 + (base_cd + total[10]) * min(100, base_cr_total + total[9]) / 10000.0)
 
 
 def _max_set_stat_bonus(eff_id: int) -> int:
@@ -3077,6 +3112,7 @@ def _solve_single_unit_best(
     balance_speed_with_sets: bool = False,
     combat_stat_bonus: Optional[Dict[str, int]] = None,
     default_stat_weights: Optional[Dict[str, float]] = None,
+    damage_focus: bool = False,
 ) -> GreedyUnitResult:
     """
     Solve for ONE unit:
@@ -3230,6 +3266,10 @@ def _solve_single_unit_best(
     overcap_res = int(base_res or 0) + int(combat_bonus.get("RES", 0) or 0)
     overcap_acc = int(base_acc or 0) + int(combat_bonus.get("ACC", 0) or 0)
     overcap_penalty_expr = _add_overcap_penalty(model, uid, overcap_cr, overcap_res, overcap_acc, sm, set_choice_vars)
+    damage_parts = None
+    damage_ref = (3.2 * int(base_atk or 0), 250.0, 100.0)  # start: a typical nuker, refined after each solve
+    if damage_focus:
+        damage_parts = _add_damage_parts(model, uid, runes_by_slot, x, artifacts_by_type, xa, set_choice_vars, overcap_cr)
 
     # quality objective (2nd phase after speed is pinned)
     unit_role = _arena_role_from_archetype(str(unit_archetype or ""))
@@ -3246,7 +3286,7 @@ def _solve_single_unit_best(
 
     quality_terms = []
     efficiency_mode = str(objective_mode) == "efficiency"
-    for slot in range(1, 7):
+    for slot in (() if damage_focus else range(1, 7)):  # a damage dealer's runes count only through damage
         for r in runes_by_slot[slot]:
             v = x[(slot, r.rune_id)]
             if efficiency_mode:
@@ -3313,7 +3353,8 @@ def _solve_single_unit_best(
             if scaling_bonus:
                 quality_terms.append((int(ARTIFACT_SCALING_BONUS_WEIGHT) * scaling_bonus) * av)
 
-    quality_terms.extend(_rune_set_hint_terms(model, uid, auto_set_weights, set_choice_vars, "hint_set_full"))
+    if not damage_focus:
+        quality_terms.extend(_rune_set_hint_terms(model, uid, auto_set_weights, set_choice_vars, "hint_set_full"))
 
     # Unit-level critical hint satisfaction:
     # reward selecting at least one artifact carrying each critical effect
@@ -3459,6 +3500,12 @@ def _solve_single_unit_best(
     if is_cancelled and is_cancelled():
         return GreedyUnitResult(uid, False, tr("opt.cancelled"), runes_by_slot={})
 
+    def quality_sum() -> Any:
+        if damage_parts is None:
+            return sum(quality_terms)
+        return sum(quality_terms) + _damage_objective(damage_parts, int(base_atk or 0), damage_ref)
+
+    objective: Optional[Callable[[], Any]] = None
     best_speed = 0
     # Only the user's own build weights leave the soft speed balance; strategy weights just rescore stats.
     balance_speed = (
@@ -3484,7 +3531,8 @@ def _solve_single_unit_best(
                 keep_speed_min = max(0, int(best_speed) - max(0, int(speed_slack_for_quality)))
             # Keep speed near optimum but allow small slack so quality can win.
             model.Add(final_speed_expr >= keep_speed_min)
-            model.Maximize(sum(quality_terms) + (int(speed_tiebreak_weight) * final_speed_expr))
+            objective = lambda: quality_sum() + (int(speed_tiebreak_weight) * final_speed_expr)
+            model.Maximize(objective())
             solver.parameters.max_time_in_seconds = float(time_limit_s)
             status = solver.Solve(model)
             if is_cancelled and is_cancelled():
@@ -3493,12 +3541,29 @@ def _solve_single_unit_best(
         solver.parameters.max_time_in_seconds = float(time_limit_s)
         if str(objective_mode) == "efficiency" and not balance_speed:
             # In refinement we prioritize efficiency; speed only breaks ties.
-            model.Maximize((sum(quality_terms) * 1000) + (int(speed_tiebreak_weight) * final_speed_expr))
+            objective = lambda: (quality_sum() * 1000) + (int(speed_tiebreak_weight) * final_speed_expr)
         else:
-            model.Maximize(sum(quality_terms) + (int(speed_weight_soft) * final_speed_expr))
+            objective = lambda: quality_sum() + (int(speed_weight_soft) * final_speed_expr)
+        model.Maximize(objective())
         status = solver.Solve(model)
         if is_cancelled and is_cancelled():
             return GreedyUnitResult(uid, False, tr("opt.cancelled"), runes_by_slot={})
+
+    if damage_parts is not None and objective is not None and status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        # The damage objective is linear around damage_ref: re-centre it on the build found until it settles.
+        for _ in range(2):
+            new_ref = _damage_ref_from(solver, damage_parts, int(base_atk or 0), int(base_cd or 0))
+            if all(abs(a - b) <= 0.01 * max(1.0, abs(b)) for a, b in zip(new_ref, damage_ref)):
+                break
+            damage_ref = new_ref
+            found = list(solver.ResponseProto().solution)
+            model.ClearHints()
+            model.Proto().solution_hint.vars.extend(range(len(found)))
+            model.Proto().solution_hint.values.extend(found)
+            model.Maximize(objective())
+            status = solver.Solve(model)  # starts from the complete hint, so it stays feasible
+            if is_cancelled and is_cancelled():
+                return GreedyUnitResult(uid, False, tr("opt.cancelled"), runes_by_slot={})
 
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         detail = _diagnose_single_unit_infeasible(pool, artifact_pool, builds)
@@ -3637,13 +3702,14 @@ def _evaluate_pass_score(
     account: AccountData,
     req: GreedyRequest,
     results: List[GreedyUnitResult],
-) -> Tuple[int, int, int, int, int, int, int]:
+) -> Tuple[int, ...]:
     runes_by_id = account.runes_by_id()
     artifacts_by_id: Dict[int, Artifact] = {int(a.artifact_id): a for a in account.artifacts}
     rta_equip = account.rta_rune_equip if req.mode == "rta" else {}
     rta_art_equip = account.rta_artifact_equip if req.mode == "rta" else {}
 
     ok_count = 0
+    focus_damage = 0.0
     unit_scores: List[int] = []
     total_eff_scaled = 0
     speed_sum = 0
@@ -3709,6 +3775,13 @@ def _evaluate_pass_score(
                 )
             )
             unit_eff_scaled += int(round(float(artifact_efficiency(art)) * 10.0))
+        if int(uid) in (req.unit_damage_focus_uids or set()):
+            combat_cr = int(((req.unit_leader_stat_bonus or {}).get(int(uid)) or {}).get("CR", 0) or 0)
+            focus_damage += _expected_damage(
+                [runes_by_id[int(rid)] for rid in res.runes_by_slot.values() if int(rid) in runes_by_id],
+                [artifacts_by_id[int(aid)] for aid in (res.artifacts_by_type or {}).values() if int(aid) in artifacts_by_id],
+                base_atk, int((unit.crit_dmg or 50) if unit else 50), int((unit.crit_rate or 15) if unit else 15) + combat_cr,
+            )
         ok_count += 1
         unit_scores.append(int(unit_quality))
         total_eff_scaled += int(unit_eff_scaled)
@@ -3735,6 +3808,7 @@ def _evaluate_pass_score(
 
     # Score ordering:
     # 1) as many successful units as possible
+    # 1b) most expected damage of the damage dealers (Boosted Damage)
     # 2) maximize effective quality (total quality minus turn-gap penalty)
     # 3) maximize total quality
     # 4) maximize average quality (scaled int) for stability if success count differs
@@ -3751,6 +3825,7 @@ def _evaluate_pass_score(
     )
     return (
         int(ok_count),
+        int(focus_damage),
         int(effective_quality),
         int(total_quality),
         int(avg_quality_scaled),
@@ -3775,16 +3850,11 @@ def _run_pass_with_profile(
     avoid_same_artifact_penalty: int = 0,
     speed_slack_for_quality: int = 0,
     objective_mode: str = "balanced",
-    rune_top_per_set_override: Optional[int] = None,
-    rune_pool_override: Optional[List[Any]] = None,
 ) -> List[GreedyUnitResult]:
     unit_ids = _reorder_for_turn_order(req, unit_ids)
 
     # initial pool
-    if rune_pool_override is not None:
-        pool = list(rune_pool_override)
-    else:
-        pool = _allowed_runes_for_mode(account, req, unit_ids, rune_top_per_set_override=rune_top_per_set_override)
+    pool = _allowed_runes_for_mode(account, req, unit_ids)
     artifact_pool = _allowed_artifacts_for_mode(account, unit_ids, req=req)
     # Reserve fixed assignments for their owner unit so no other unit can consume them.
     reserved_rune_owner: Dict[int, int] = {}
@@ -3967,6 +4037,7 @@ def _run_pass_with_profile(
             ),
             combat_stat_bonus=(req.unit_leader_stat_bonus or {}).get(int(uid)),
             default_stat_weights=(req.unit_stat_weights_by_uid or {}).get(int(uid)),
+            damage_focus=int(uid) in (req.unit_damage_focus_uids or set()),
         )
         if str(r.message or "") == tr("opt.cancelled"):
             break
@@ -3991,7 +4062,6 @@ def _run_greedy_pass(
     unit_ids: List[int],
     time_limit_per_unit_s: float,
     speed_slack_for_quality: int = 0,
-    rune_top_per_set_override: Optional[int] = None,
 ) -> List[GreedyUnitResult]:
     return _run_pass_with_profile(
         account=account,
@@ -4005,7 +4075,6 @@ def _run_greedy_pass(
         set_option_preference_bonus=0,
         speed_slack_for_quality=max(0, int(speed_slack_for_quality)),
         objective_mode="balanced",
-        rune_top_per_set_override=rune_top_per_set_override,
     )
 
 
@@ -4144,7 +4213,7 @@ def optimize_greedy(account: AccountData, presets: BuildStore, req: GreedyReques
 
         best_idx = -1
         best_result: Optional[GreedyResult] = None
-        best_score: Optional[Tuple[int, int, int, int, int, int, int]] = None
+        best_score: Optional[Tuple[int, ...]] = None
         seen_signatures: Set[
             Tuple[Tuple[int, bool, Tuple[Tuple[int, int], ...], Tuple[Tuple[int, int], ...], int, str], ...]
         ] = set()
@@ -4169,27 +4238,22 @@ def optimize_greedy(account: AccountData, presets: BuildStore, req: GreedyReques
     strategy = str(getattr(req, "multi_pass_strategy", "greedy_refine") or "greedy_refine").strip().lower()
     if strategy not in ("greedy_only", "greedy_refine"):
         strategy = "greedy_refine"
-    requested_top_n_raw = int(getattr(req, "rune_top_per_set", 200) or 200)
-    use_full_rune_pool = int(requested_top_n_raw) <= 0
     if profile == "fast":
         strategy = "greedy_only"
         no_improve_patience = 2
-        rune_top_per_set_effective = 0 if use_full_rune_pool else min(int(requested_top_n_raw), 120)
         speed_slack_effective = 0
     elif profile == "max_quality":
         no_improve_patience = 6 if strategy == "greedy_refine" else 3
-        rune_top_per_set_effective = 0
         speed_slack_effective = max(2, int(getattr(req, "speed_slack_for_quality", DEFAULT_SPEED_SLACK_FOR_QUALITY) or 2))
     else:
         no_improve_patience = 4 if strategy == "greedy_refine" else 2
-        rune_top_per_set_effective = 0 if use_full_rune_pool else max(int(requested_top_n_raw), 300)
         speed_slack_effective = int(getattr(req, "speed_slack_for_quality", DEFAULT_SPEED_SLACK_FOR_QUALITY) or DEFAULT_SPEED_SLACK_FOR_QUALITY)
 
     outcomes: List[_PassOutcome] = []
     seen_signatures: Set[
         Tuple[Tuple[int, bool, Tuple[Tuple[int, int], ...], Tuple[Tuple[int, int], ...], int, str], ...]
     ] = set()
-    best_score: Optional[Tuple[int, int, int, int, int, int, int]] = None
+    best_score: Optional[Tuple[int, ...]] = None
     no_improve_streak = 0
     early_stop_reason = ""
     best_outcome: Optional[_PassOutcome] = None
@@ -4226,7 +4290,6 @@ def optimize_greedy(account: AccountData, presets: BuildStore, req: GreedyReques
                     {int(r.unit_id): r for r in (best_outcome.results if best_outcome else [])}
                 ),
                 speed_slack_for_quality=max(0, int(speed_slack_effective)),
-                rune_top_per_set_override=max(0, int(rune_top_per_set_effective)),
             )
         else:
             pass_results = _run_greedy_pass(
@@ -4238,7 +4301,6 @@ def optimize_greedy(account: AccountData, presets: BuildStore, req: GreedyReques
                 speed_slack_for_quality=(
                     0 if idx == 0 else max(0, int(speed_slack_effective))
                 ),
-                rune_top_per_set_override=max(0, int(rune_top_per_set_effective)),
             )
         outcome = _PassOutcome(
             pass_idx=idx,

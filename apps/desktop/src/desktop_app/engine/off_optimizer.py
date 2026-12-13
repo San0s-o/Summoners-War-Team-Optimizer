@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from math import ceil
-from typing import Dict, List
+from typing import Dict, List, Set
 
 from desktop_app.domain.models import AccountData
 from desktop_app.domain.presets import Build, BuildStore
@@ -71,7 +71,6 @@ class OffOptimizerRequest:
     time_limit_per_unit_s: float = 5.0
     pass_count: int = 3
     quality_profile: str = "gpu_combo"
-    rune_top_per_set: int = 0
     broken_set_excluded_set_ids: set[int] = field(default_factory=set)
     is_cancelled: object | None = None
     register_solver: object | None = None
@@ -287,8 +286,10 @@ def evaluate_mirror_tune(
     rec: Dict[int, int] = {}
     if not ok:
         # Conservative repair hint: speed up the first missing/offending unit first.
-        missing = [uid for uid in order if uid not in off_round]
-        target = int(missing[0]) if missing else int(order[min(len(off_round), len(order) - 1)])
+        # A filled unit moves on its fill, so speeding it up fixes nothing.
+        filled = {e.target_uid for e in (turn_effects_by_unit or {}).values() if e.single_target and float(e.atb_boost_pct) >= 100.0}
+        missing = [uid for uid in order if uid not in off_round and uid not in filled]
+        target = int(missing[0]) if missing else 0
         cur = int(speed_by_uid.get(int(target), 0) or 0)
         if cur > 0:
             rec[int(target)] = int(cur + 3)
@@ -341,18 +342,20 @@ def aim_single_target_fills(
 
 def strategy_build_focus(
     account: AccountData, req: OffOptimizerRequest, order: List[int]
-) -> tuple[Dict[int, Dict[str, float]], Dict[int, int]]:
-    """Per-unit (stat weights, speed tiebreak) for the strategy; a unit's own build weights still win.
+) -> tuple[Dict[int, Dict[str, float]], Dict[int, int], Set[int]]:
+    """Per-unit (stat weights, speed tiebreak, damage dealers) for the strategy; own build weights still win.
 
     First Turn: unchanged speed-first builds.
-    Boosted Damage: openers (ATB boost / SPD buff) stay strictly speed-first, damage dealers favour ATK/CR/CD.
+    Boosted Damage: openers (ATB boost / SPD buff) stay strictly speed-first; damage dealers count only
+    expected damage (ATK, CD, CR up to 100), no efficiency or other stats.
     Second Turn: no speed race, so speed is just a stat; damage dealers favour damage, everyone else HP/DEF/RES.
     """
     strategy = str(req.strategy or STRATEGY_FIRST_TURN).strip().lower()
     weights: Dict[int, Dict[str, float]] = {}
     speed: Dict[int, int] = {}
+    damage: Set[int] = set()
     if strategy not in (STRATEGY_BOOSTED_DAMAGE, STRATEGY_SECOND_TURN):
-        return weights, speed
+        return weights, speed, damage
     for uid in order:
         attack = _is_attacker(account, req, uid)
         if strategy == STRATEGY_SECOND_TURN:
@@ -361,8 +364,8 @@ def strategy_build_focus(
         elif int(uid) in (req.turn_effects_by_unit or {}):
             speed[int(uid)] = 1
         elif attack:
-            weights[int(uid)] = dict(DAMAGE_STAT_WEIGHTS)
-    return weights, speed
+            damage.add(int(uid))
+    return weights, speed, damage
 
 
 def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOptimizerRequest) -> OffOptimizerResult:
@@ -380,11 +383,13 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
         turn_by_uid.setdefault(int(uid), int(idx + 1))
 
     artifact_lookup = {int(a.artifact_id): a for a in account.artifacts}
-    focus_weights, focus_speed = strategy_build_focus(account, req, order)
+    focus_weights, focus_speed, damage_uids = strategy_build_focus(account, req, order)
     effects = aim_single_target_fills(account, req, order)
     # A fully filled unit moves on the fill, not on its speed: it must not cap the units after it.
     filled = {e.target_uid for e in effects.values() if e.single_target and float(e.atb_boost_pct) >= 100.0}
     speed_turns = {int(uid): int(t) for uid, t in turn_by_uid.items() if int(uid) not in filled}
+    for uid in filled:  # ... so its speed gets no priority (SPD still counts as a normal stat).
+        focus_speed[int(uid)] = 0
     floors: Dict[int, int] = {}
     best_result: GreedyResult | None = None
     best_tune: MirrorTuneResult | None = None
@@ -403,7 +408,6 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
             multi_pass_count=max(1, int(req.pass_count or 1)),
             multi_pass_strategy="greedy_refine",
             quality_profile=str(req.quality_profile or "gpu_combo"),
-            rune_top_per_set=int(req.rune_top_per_set or 0),
             progress_callback=req.progress_callback,
             is_cancelled=req.is_cancelled,
             register_solver=req.register_solver,
@@ -414,6 +418,7 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
             unit_min_final_speed=(dict(floors) or None),
             unit_stat_weights_by_uid=(dict(focus_weights) or None),
             unit_speed_tiebreak_weight=(dict(focus_speed) or None),
+            unit_damage_focus_uids=(set(damage_uids) or None),
             unit_archetype_by_uid=dict(req.unit_archetype_by_uid or {}),
             unit_artifact_hints_by_uid=dict(req.unit_artifact_hints_by_uid or {}),
             unit_team_has_spd_buff_by_uid=_team_has_spd_buff_by_uid(order, effects),

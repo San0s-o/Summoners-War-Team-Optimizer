@@ -39,6 +39,8 @@ from desktop_app.engine.greedy_optimizer import (
     _artifact_scaling_score_proxy,
     _builds_for_unit,
     _add_baseline_guard_shortfall,
+    _add_damage_parts,
+    _damage_objective,
     _add_build_constraints,
     _add_build_speed_constraints,
     _add_overcap_penalty,
@@ -143,6 +145,8 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
     baseline_guard_shortfall_by_uid: Dict[int, cp_model.IntVar] = {}
     rune_set_hint_terms: List[cp_model.LinearExpr] = []
     auto_set_weights_by_uid: Dict[int, Dict[int, int]] = {}
+    damage_uids = {int(u) for u in (req.unit_damage_focus_uids or ())}
+    damage_parts_by_uid: Dict[int, object] = {}
     runes_by_id = account.runes_by_id()
 
     def art_obj_coef(uid: int, a: Artifact) -> int:
@@ -256,7 +260,6 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
                     unit_ids=unit_ids,
                     time_limit_per_unit_s=float(req.time_limit_per_unit_s),
                     speed_slack_for_quality=0,
-                    rune_top_per_set_override=0,
                 )
                 return GreedyResult(False, "Global fallback: slot has no candidates.", fallback)
             vars_for_slot: List[cp_model.IntVar] = []
@@ -293,7 +296,6 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
                     unit_ids=unit_ids,
                     time_limit_per_unit_s=float(req.time_limit_per_unit_s),
                     speed_slack_for_quality=0,
-                    rune_top_per_set_override=0,
                 )
                 return GreedyResult(False, "Global fallback: artifact pool incomplete.", fallback)
             # Only compatible artifacts get a variable: incompatible ones would just be
@@ -328,7 +330,8 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
 
         set_choice_vars = _set_choice_vars(rune_candidates_by_slot, xs)
         set_weights = auto_set_weights_by_uid[uid]
-        rune_set_hint_terms.extend(_rune_set_hint_terms(model, uid, set_weights, set_choice_vars, "g_hint_set_full"))
+        if int(uid) not in damage_uids:
+            rune_set_hint_terms.extend(_rune_set_hint_terms(model, uid, set_weights, set_choice_vars, "g_hint_set_full"))
 
         sm = _add_unit_speed_model(model, uid, rune_candidates_by_slot, xs, base_spd, base_spd_bonus_flat)
         swift_active_by_uid[int(uid)] = sm.swift_active
@@ -374,6 +377,10 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
         overcap_penalty_expr_by_uid[int(uid)] = _add_overcap_penalty(
             model, uid, overcap_cr, overcap_res, overcap_acc, sm, set_choice_vars
         )
+        if int(uid) in damage_uids:
+            damage_parts_by_uid[int(uid)] = _add_damage_parts(
+                model, uid, rune_candidates_by_slot, xs, art_candidates_by_type, xas, set_choice_vars, overcap_cr
+            )
 
         baseline_guard_weight = int(
             getattr(req, "baseline_regression_guard_weight", BASELINE_REGRESSION_GUARD_WEIGHT) or 0
@@ -477,8 +484,14 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
     obj_terms: List[cp_model.LinearExpr] = []
     for (uid, _slot, rid), vv in x.items():
         r = runes_by_id.get(rid)
-        if r is not None:
+        if r is not None and int(uid) not in damage_uids:  # a damage dealer's runes count only through damage
             obj_terms.append(rune_obj_coef(uid, r) * vv)
+    for uid, parts in damage_parts_by_uid.items():
+        base_atk = int(unit_base_stats_by_uid[int(uid)][1])
+        # Same weight against rune efficiency as in the per-unit solver.
+        # ponytail: linearised once at a typical nuker (ATK 3.2x base, CD 250, CR 100), not re-centred like Smart;
+        # the ATK/CD trade-off barely moves with the reference (Lushen: 8.23 vs 8.26).
+        obj_terms.append(GLOBAL_RUNE_EFFICIENCY_WEIGHT * _damage_objective(parts, base_atk, (3.2 * base_atk, 250.0, 100.0)))
     artifacts_by_id = {int(aa.artifact_id): aa for aa in artifact_pool}
     for (uid, t, aid), vv in xa.items():
         a = artifacts_by_id.get(int(aid))
@@ -679,7 +692,6 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
             unit_ids=unit_ids,
             time_limit_per_unit_s=float(req.time_limit_per_unit_s),
             speed_slack_for_quality=0,
-            rune_top_per_set_override=0,
         )
         ok_all = all(r.ok for r in fallback)
         msg = "Global infeasible/time limit; fallback heuristic used."

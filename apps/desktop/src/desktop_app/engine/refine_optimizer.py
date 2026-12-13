@@ -22,7 +22,6 @@ def run_refine_pass(
     pass_idx: int,
     avoid_solution_by_unit: dict[int, GreedyUnitResult] | None = None,
     speed_slack_for_quality: int = 1,
-    rune_top_per_set_override: int | None = None,
 ) -> list[GreedyUnitResult]:
     # Refinement pass: soften build-priority pressure and rotate set-option preference.
     penalty = max(40, int(DEFAULT_BUILD_PRIORITY_PENALTY - (int(pass_idx) * 60)))
@@ -41,5 +40,4 @@ def run_refine_pass(
         avoid_same_artifact_penalty=REFINE_SAME_ARTIFACT_PENALTY,
         speed_slack_for_quality=max(0, int(speed_slack_for_quality)),
         objective_mode="efficiency",
-        rune_top_per_set_override=rune_top_per_set_override,
     )

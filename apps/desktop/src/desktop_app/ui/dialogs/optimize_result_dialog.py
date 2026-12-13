@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from desktop_app.domain.artifact_effects import artifact_effect_text, ARTIFACT_MAIN_FOCUS_BY_EFFECT_ID
-from desktop_app.domain.models import Artifact, Rune
+from desktop_app.domain.models import Artifact, Rune, projected_mainstat_value
 from desktop_app.domain.presets import EFFECT_ID_TO_MAINSTAT_KEY, SET_NAMES
 from desktop_app.engine.efficiency import rune_efficiency
 from desktop_app.engine.greedy_optimizer import GreedyUnitResult
@@ -746,10 +746,18 @@ class OptimizeResultDialog(QDialog):
             f"font-size: 12pt; font-weight: 600; color: {_theme.C['accent']}; border: none;"
         )
         row2.addWidget(set_lbl)
-        upg_lbl = QLabel(f"+{int(rune.upgrade_curr or 0)}")
+        level = int(rune.upgrade_curr or 0)
+        projected = projected_mainstat_value(rune)
+        unfinished = 12 <= level < 15
+        upg_lbl = QLabel(f"+{level} → +15" if unfinished else f"+{level}")
         upg_lbl.setStyleSheet(
-            f"font-size: 12pt; color: {_theme.C['text_dim']}; border: none;"
+            f"font-size: 12pt; color: {_theme.C['orange' if unfinished else 'text_dim']}; border: none;"
         )
+        if unfinished:
+            upg_lbl.setToolTip(tr(
+                "result.rune_projected", level=level,
+                current=self._stat_label(rune.pri_eff), projected=self._stat_label((rune.pri_eff[0], projected)),
+            ))
         row2.addWidget(upg_lbl)
         row2.addStretch()
         main_v.addLayout(row2)
@@ -766,7 +774,7 @@ class OptimizeResultDialog(QDialog):
             main_v.addWidget(owner_src)
 
         # Main stat
-        main_lbl = QLabel(self._stat_label(rune.pri_eff))
+        main_lbl = QLabel(self._stat_label((rune.pri_eff[0], projected)))
         main_lbl.setStyleSheet(
             f"font-size: 16pt; font-weight: bold; color: {_theme.C['text']}; "
             f"border: none; padding: {dp(2)}px 0 {dp(3)}px 0;"

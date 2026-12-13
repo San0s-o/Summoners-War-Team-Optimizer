@@ -428,6 +428,7 @@ STRINGS: dict[str, str] = {
     "off.details": "Technical details: {details}",
     "result.team_opt_running": "Team '{name}' optimization running",
     "result.avg_rune_eff": "Avg rune eff: <b>{eff}%</b>",
+    "result.rune_projected": "Rune is only +{level} and is calculated as +15 (main stat {current} → {projected}).",
     "result.avg_rune_eff_none": "Avg rune eff: <b>–</b>",
     "result.compare_before_after": "Show before/after",
     "result.rune_changes": "Changed rune slots: {changes}",
@@ -675,6 +676,7 @@ STRINGS: dict[str, str] = {
     "opt.progress.step_defense": "Defense",
     "opt.progress.step_offense": "Offense Teams",
     "opt.partial_fail": "Done, but at least one monster could not be built.",
+    "opt.smart_done": "{prefix} Smart: {passes}/{total} solver passes over {runes} runes in {seconds}s.",
     "opt.stable_solution": "stable solution without further improvement",
     "opt.no_improvement": "no improvement in the last passes",
     "opt.multi_pass": (
