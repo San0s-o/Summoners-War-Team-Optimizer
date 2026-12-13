@@ -362,7 +362,8 @@ class UpdateWizardDialog(QDialog):
             self._show_done(False, tr("svc.no_asset"))
             return
         self._lbl_download_status.setText(tr("update.wizard.installing"))
-        self._btn_cancel.setEnabled(False)
+        self._lbl_download_bytes.clear()
+        self._btn_cancel.hide()
         self._progress_bar.setRange(0, 0)
 
         worker = _TaskWorker(apply_update, self._downloaded_path)

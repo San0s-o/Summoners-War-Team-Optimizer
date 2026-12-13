@@ -713,7 +713,7 @@ STRINGS: dict[str, str] = {
     "svc.auto_relaunch_failed": "Update installiert, aber Neustart fehlgeschlagen: {detail}",
     "svc.auto_zip_installed": "Update installiert. App wird neu gestartet.",
     "svc.auto_installer_failed": "Installer konnte nicht gestartet werden: {detail}",
-    "svc.auto_installer_started": "Update wird im Hintergrund installiert. App startet automatisch neu.",
+    "svc.auto_installer_started": "Windows-Setup wurde gestartet.",
     "svc.auto_updater_launch_failed": "Updater konnte nicht gestartet werden: {detail}",
     "svc.auto_updater_state_invalid": "Updater-Start fehlgeschlagen: {detail}",
 

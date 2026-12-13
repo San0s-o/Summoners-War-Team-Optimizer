@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from desktop_app.i18n import tr
+from desktop_app.i18n import get_language, tr
 
 APP_NAME = "SWOT"
 CONFIG_FILENAME = "license_config.json"
@@ -392,7 +392,9 @@ def _launch_installer(installer_path: Path) -> AutoUpdateResult:
     exe_path = _current_executable_path()
     setup_path = str(installer_path.resolve()).replace("'", "''")
     app_path = str(exe_path).replace("'", "''")
-    error_prefix = tr("svc.auto_install_failed", detail="").replace("'", "''")
+    install_error = tr("svc.auto_install_failed", detail="").replace("'", "''")
+    restart_error = tr("svc.auto_relaunch_failed", detail="").replace("'", "''")
+    setup_language = "de" if get_language() == "de" else "en"
     log_path = installer_path.with_suffix(".install.log").resolve()
     log_str = str(log_path).replace("'", "''")
     script = f"""
@@ -400,6 +402,7 @@ $ErrorActionPreference = 'Stop'
 $swotInstaller = '{setup_path}'
 $swotExecutable = '{app_path}'
 $swotLog = '{log_str}'
+$swotError = '{install_error}'
 try {{
     $swotParent = Get-Process -Id {os.getpid()} -ErrorAction SilentlyContinue
     if ($swotParent) {{
@@ -408,34 +411,37 @@ try {{
     $swotInstallDir = Split-Path -Parent $swotExecutable
     if ([IO.Path]::GetExtension($swotInstaller) -eq '.msi') {{
         $swotArguments = '/i "{{0}}" /passive /norestart /L*v "{{1}}"' -f $swotInstaller, $swotLog
-        $swotSetup = Start-Process -FilePath 'msiexec.exe' -ArgumentList $swotArguments -Wait -PassThru -WindowStyle Hidden
+        $swotSetup = Start-Process -FilePath 'msiexec.exe' -ArgumentList $swotArguments -Wait -PassThru -WindowStyle Normal
     }} else {{
-        $swotArguments = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART /DIR="{{0}}" /LOG="{{1}}"' -f $swotInstallDir, $swotLog
-        $swotSetup = Start-Process -FilePath $swotInstaller -ArgumentList $swotArguments -Wait -PassThru -WindowStyle Hidden
+        $swotArguments = '/SP- /SILENT /SUPPRESSMSGBOXES /NOCANCEL /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /NORESTART /LANG={setup_language} /DIR="{{0}}" /LOG="{{1}}"' -f $swotInstallDir, $swotLog
+        $swotSetup = Start-Process -FilePath $swotInstaller -ArgumentList $swotArguments -Wait -PassThru -WindowStyle Normal
     }}
     if ($swotSetup.ExitCode -ne 0) {{
         throw "Setup exit code $($swotSetup.ExitCode)."
     }}
+    $swotError = '{restart_error}'
     $swotStart = New-Object System.Diagnostics.ProcessStartInfo
     $swotStart.FileName = $swotExecutable
     $swotStart.WorkingDirectory = $swotInstallDir
-    [void][System.Diagnostics.Process]::Start($swotStart)
+    $swotStart.UseShellExecute = $false
+    $swotStart.EnvironmentVariables['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+    $swotApp = [System.Diagnostics.Process]::Start($swotStart)
+    if ($swotApp.WaitForExit(5000) -and $swotApp.ExitCode -ne 0) {{
+        throw "Application exit code $($swotApp.ExitCode)."
+    }}
 }} catch {{
     Add-Type -AssemblyName System.Windows.Forms
-    [void][System.Windows.Forms.MessageBox]::Show(('{error_prefix}' + $_.Exception.Message + [Environment]::NewLine + $swotLog), 'SW Team Optimizer')
+    $swotMessage = $swotError + $_.Exception.Message + [Environment]::NewLine + $swotLog
+    [void][System.Windows.Forms.MessageBox]::Show($swotMessage, 'SW Team Optimizer', 'OK', 'Error')
     exit 1
 }}
 """
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    creationflags = (
-        getattr(subprocess, "DETACHED_PROCESS", 0)
-        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    )
     try:
         subprocess.Popen(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-            creationflags=creationflags,
+            # Windows PowerShell can exit without running the command when detached.
+            creationflags=subprocess.CREATE_NO_WINDOW,
             close_fds=True,
         )
     except Exception as exc:
