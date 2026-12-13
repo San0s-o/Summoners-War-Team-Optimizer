@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Set, Tuple
 
-from PySide6.QtCore import Qt, QPoint, QSize, QThreadPool, QTimer, Slot
+from PySide6.QtCore import Qt, QSize, QThreadPool, QTimer, Slot
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
-    QMenu,
     QMessageBox,
     QPushButton,
     QSplitter,
@@ -405,31 +404,14 @@ class BuildDialog(QDialog):
         )
 
     def _build_footer(self) -> QHBoxLayout:
-        """Bulk actions in an "Actions" menu on the left, Save/Cancel on the right."""
-        actions = []
-        if can_load_current_runes(self._account, self.mode):
-            actions.append(("btn.load_current_runes", "tooltip.load_current_runes", self._on_load_current_runes))
-        actions += [
-            ("btn.load_preferred_runes_all", "tooltip.load_preferred_runes_all", self._on_load_preferred_runes_for_all),
-            ("btn.load_preferred_artifacts_all", "tooltip.load_preferred_artifacts_all", self._on_load_preferred_artifacts_for_all),
-            ("btn.load_community_trends_all", "tooltip.load_community_trends_all", self._on_load_community_trends_for_all),
-            ("btn.restore_saved_preset", "tooltip.restore_saved_preset", self._on_restore_saved_preset),
-        ]
-        actions_menu = QMenu(self)
-        actions_menu.setToolTipsVisible(True)
-        for text_key, tip_key, slot in actions:
-            action = actions_menu.addAction(tr(text_key))
-            action.setToolTip(tr(tip_key))
-            action.triggered.connect(lambda _checked=False, _slot=slot: _slot())
-
-        actions_btn = QPushButton(tr("btn.actions") + "  ▲")
-        actions_btn.clicked.connect(
-            lambda: actions_menu.exec_(actions_btn.mapToGlobal(QPoint(0, -actions_menu.sizeHint().height())))
-        )
+        """Restore on the left, Save/Cancel on the right; the load actions sit in the editor cards."""
+        restore_btn = QPushButton(tr("btn.restore_saved_preset"))
+        restore_btn.setToolTip(tr("tooltip.restore_saved_preset"))
+        restore_btn.clicked.connect(lambda _checked=False: self._on_restore_saved_preset())
         footer_row = QHBoxLayout()
         footer_row.setContentsMargins(0, 0, 0, 0)
         footer_row.setSpacing(dp(8))
-        footer_row.addWidget(actions_btn)
+        footer_row.addWidget(restore_btn)
         footer_row.addStretch(1)
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         btns.accepted.connect(self.accept)
@@ -629,7 +611,13 @@ class BuildDialog(QDialog):
             has_artifact_pref=self._rune_pref_cache.has_artifact_pref(int(unit_id)),
             community_status_text=self._community_status_text_for_unit(int(unit_id)),
             rune_mode=self._current_rune_mode or rune_mode_for_mode(self.mode),
+            can_load_current=can_load_current_runes(self._account, self.mode),
         )
+        widget.load_current_runes_requested.connect(lambda uid: self._load_current_runes([int(uid)]))
+        widget.load_current_runes_all_requested.connect(self._on_load_current_runes)
+        widget.load_pref_runes_all_requested.connect(self._on_load_preferred_runes_for_all)
+        widget.load_community_trends_all_requested.connect(self._on_load_community_trends_for_all)
+        widget.load_pref_artifacts_all_requested.connect(self._on_load_preferred_artifacts_for_all)
         widget.load_pref_runes_requested.connect(self._on_load_preferred_runes_for_unit)
         widget.load_community_trends_requested.connect(self._on_load_community_trends_for_unit)
         widget.save_pref_runes_requested.connect(self._on_save_preferred_runes_for_unit)
@@ -1274,12 +1262,15 @@ class BuildDialog(QDialog):
 
     def _on_load_current_runes(self) -> None:
         """Load currently equipped rune sets and mainstats for all units."""
-        if not self._account:
-            return
         # This action updates all units, so ensure all editors exist first.
         self._ensure_all_editor_pages()
+        self._load_current_runes(list(self._unit_editors.keys()))
+
+    def _load_current_runes(self, unit_ids: List[int]) -> None:
+        if not self._account:
+            return
         rune_mode = self._current_rune_mode or rune_mode_for_mode(self.mode)
-        for unit_id in list(self._unit_editors.keys()):
+        for unit_id in unit_ids:
             refs = self._editor_refs(unit_id)
             if refs is None:
                 continue

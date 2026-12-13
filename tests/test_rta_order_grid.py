@@ -42,6 +42,8 @@ def test_dragging_rta_cards_across_rows_changes_optimizer_turn_order(monkeypatch
         app.processEvents()
 
     try:
+        # Real drags land on the viewport; setMovement(Static) silently turns its drops off.
+        assert grid.viewport().acceptDrops()
         first = grid.visualItemRect(grid.item(0))
         second = grid.visualItemRect(grid.item(1))
         assert second.top() == first.top()

@@ -64,6 +64,8 @@ class RtaOrderGrid(QListWidget):
         self.setUniformItemSizes(True)
         self.setSelectionMode(QListWidget.ExtendedSelection)
         self.setDragDropMode(QListWidget.InternalMove)
+        # setMovement(Static) disables drops on the viewport, where drag events actually arrive.
+        self.viewport().setAcceptDrops(True)
         self.setDropIndicatorShown(False)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollMode(QListWidget.ScrollPerPixel)

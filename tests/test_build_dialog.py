@@ -3,10 +3,11 @@ from threading import Event
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton, QWidget
 
 from desktop_app.domain.models import AccountData, Unit
 from desktop_app.domain.presets import Build, BuildStore
+from desktop_app.i18n import tr
 from desktop_app.ui.dialogs import build_dialog
 from desktop_app.ui.dialogs.build_dialog import BuildDialog
 
@@ -98,6 +99,27 @@ def test_off_optimizer_dialog_has_no_second_order_list(tmp_path, monkeypatch):
         order_list.setCurrentRow(2)
         app.processEvents()
         assert dialog._unit_editor_stack.currentWidget()._unit_id == 2
+    finally:
+        dialog.reject()
+
+
+def test_current_runes_chip_loads_this_monster_and_its_arrow_loads_all(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(build_dialog, "can_load_current_runes", lambda *_: True)
+    parent = QWidget()
+    units = [(1, "Sylvia"), (2, "Brita")]
+    dialog = BuildDialog(parent, "Builds", units, BuildStore(tmp_path / "builds.json"), "rta", None, lambda uid: QIcon())
+    loaded = []
+    monkeypatch.setattr(dialog, "_load_current_runes", loaded.append)
+    try:
+        app.processEvents()
+        editor = dialog._unit_editor_stack.currentWidget()
+        current, arrow = [b for b in editor.findChildren(QPushButton) if b.property("split")][:2]
+        assert current.text() == tr("build.current")
+        current.click()
+        arrow.findChild(QMenu).actions()[0].trigger()
+        assert loaded == [[1], [1, 2]]
     finally:
         dialog.reject()
 

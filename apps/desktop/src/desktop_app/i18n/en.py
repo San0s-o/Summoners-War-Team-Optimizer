@@ -78,12 +78,7 @@ STRINGS: dict[str, str] = {
     "btn.optimize_team": "Optimize Team",
     "btn.take_siege": "Load current Siege defs",
     "btn.take_rta": "Load current RTA monsters",
-    "btn.load_current_runes": "Load current runes",
     "btn.restore_saved_preset": "Restore saved preset",
-    "btn.load_preferred_runes_all": "Load preferred runes for all",
-    "btn.load_preferred_artifacts_all": "Load preferred artifacts for all",
-    "btn.load_community_trends_all": "Load community trends for all",
-    "btn.actions": "Actions",
 
     # -- Labels --------------------------------------------------
     "label.passes": "Passes",
@@ -124,6 +119,7 @@ STRINGS: dict[str, str] = {
 
     # -- Tooltips ------------------------------------------------
     "tooltip.load_current_runes": "Load currently equipped rune sets and mainstats for all monsters.",
+    "tooltip.load_current_runes_unit": "Load currently equipped rune sets and mainstats for this monster.",
     "tooltip.restore_saved_preset": "Restore the build settings that were loaded when this dialog was opened.",
     "tooltip.load_preferred_runes": "Load preferred rune set combinations and mainstats from monster_rune_set_preferences.json for this monster.",
     "tooltip.load_preferred_runes_all": "Load preferred rune set combinations and mainstats from monster_rune_set_preferences.json for all monsters.",
@@ -174,6 +170,8 @@ STRINGS: dict[str, str] = {
     "build.load": "Load",
     "build.save": "Save",
     "build.community": "Community trend",
+    "build.current": "Current",
+    "build.for_all": "For all monsters",
     "build.col_base": "Base",
     "build.col_current": "Current",
     "build.col_min": "Min",

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -342,12 +343,32 @@ def _card(title: str, *actions: QWidget) -> tuple[QFrame, QVBoxLayout]:
     return card, lay
 
 
-def _action(text: str, tooltip: str, on_click) -> QPushButton:
+def _action(text: str, tooltip: str, on_click, on_all=None, all_tooltip: str = "") -> QWidget:
+    """Chip for this monster; with on_all a glued ▾ chip offers the same action for all monsters."""
     btn = QPushButton(text)
     btn.setProperty("chip", True)
     btn.setToolTip(tooltip)
     btn.clicked.connect(lambda _chk=False: on_click())
-    return btn
+    if on_all is None:
+        return btn
+    btn.setProperty("split", "left")
+    arrow = QPushButton("▾")
+    arrow.setProperty("chip", True)
+    arrow.setProperty("split", "right")
+    arrow.setToolTip(all_tooltip)
+    menu = QMenu(arrow)
+    menu.setToolTipsVisible(True)
+    for_all = menu.addAction(tr("build.for_all"))
+    for_all.setToolTip(all_tooltip)
+    for_all.triggered.connect(lambda _chk=False: on_all())
+    arrow.clicked.connect(lambda _chk=False: menu.exec(arrow.mapToGlobal(QPoint(0, arrow.height()))))
+    box = QWidget()
+    row = QHBoxLayout(box)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(0)
+    row.addWidget(btn)
+    row.addWidget(arrow)
+    return box
 
 
 def _sub_head(text: str) -> QLabel:
@@ -420,11 +441,17 @@ class UnitBuildEditorWidget(QScrollArea):
     dialog can connect and handle them without tight coupling.
     """
 
+    load_current_runes_requested = Signal(object)
     load_pref_runes_requested = Signal(object)
     load_community_trends_requested = Signal(object)
     save_pref_runes_requested = Signal(object)
     load_pref_artifacts_requested = Signal(object)
     save_pref_artifacts_requested = Signal(object)
+    # Same actions for every monster in the dialog (the ▾ next to a chip).
+    load_current_runes_all_requested = Signal()
+    load_pref_runes_all_requested = Signal()
+    load_community_trends_all_requested = Signal()
+    load_pref_artifacts_all_requested = Signal()
     # Emitted when any set selection changes; the dialog syncs constraints.
     set_constraints_changed = Signal(object)
 
@@ -439,6 +466,7 @@ class UnitBuildEditorWidget(QScrollArea):
         community_status_text: str,
         parent: QWidget | None = None,
         rune_mode: str = "pve",
+        can_load_current: bool = False,
     ) -> None:
         super().__init__(parent)
         self.setWidgetResizable(True)
@@ -447,7 +475,7 @@ class UnitBuildEditorWidget(QScrollArea):
         self._refs: UnitEditorRefs | None = None
         self._setup_ui(
             build, account, artifact_options_by_type,
-            has_rune_pref, has_artifact_pref, community_status_text, rune_mode,
+            has_rune_pref, has_artifact_pref, community_status_text, rune_mode, can_load_current,
         )
 
     # ------------------------------------------------------------------
@@ -520,6 +548,7 @@ class UnitBuildEditorWidget(QScrollArea):
         has_artifact_pref: bool,
         community_status_text: str,
         rune_mode: str,
+        can_load_current: bool,
     ) -> None:
         uid = self._unit_id
         content = QWidget()
@@ -629,18 +658,27 @@ class UnitBuildEditorWidget(QScrollArea):
         stats_grid.setColumnStretch(4, 1)
 
         # ---- Layout: runes card ----
-        runes_card, runes_lay = _card(
-            tr("group.build_runes"),
+        rune_actions = []
+        if can_load_current:
+            rune_actions.append(_action(
+                tr("build.current"), tr("tooltip.load_current_runes_unit"),
+                lambda: self.load_current_runes_requested.emit(uid),
+                self.load_current_runes_all_requested.emit, tr("tooltip.load_current_runes"),
+            ))
+        rune_actions += [
             _action(
                 tr("build.load"),
                 tr("tooltip.load_preferred_runes") if has_rune_pref else tr("tooltip.load_preferred_runes_missing"),
                 lambda: self.load_pref_runes_requested.emit(uid),
+                self.load_pref_runes_all_requested.emit, tr("tooltip.load_preferred_runes_all"),
             ),
             _action(tr("build.community"), tr("tooltip.load_community_trends"),
-                    lambda: self.load_community_trends_requested.emit(uid)),
+                    lambda: self.load_community_trends_requested.emit(uid),
+                    self.load_community_trends_all_requested.emit, tr("tooltip.load_community_trends_all")),
             _action(tr("build.save"), tr("tooltip.save_preferred_runes"),
                     lambda: self.save_pref_runes_requested.emit(uid)),
-        )
+        ]
+        runes_card, runes_lay = _card(tr("group.build_runes"), *rune_actions)
         runes_grid = QGridLayout()
         runes_grid.setHorizontalSpacing(dp(10))
         runes_grid.setVerticalSpacing(dp(8))
@@ -673,6 +711,7 @@ class UnitBuildEditorWidget(QScrollArea):
                 tr("tooltip.load_preferred_artifacts") if has_artifact_pref
                 else tr("tooltip.load_preferred_artifacts_missing"),
                 lambda: self.load_pref_artifacts_requested.emit(uid),
+                self.load_pref_artifacts_all_requested.emit, tr("tooltip.load_preferred_artifacts_all"),
             ),
             _action(tr("build.save"), tr("tooltip.save_preferred_artifacts"),
                     lambda: self.save_pref_artifacts_requested.emit(uid)),
@@ -719,6 +758,13 @@ class UnitBuildEditorWidget(QScrollArea):
             QLabel#editorSubHead, QLabel#editorColHead {{ color: {c['text_dim']}; font-weight: 600; }}
             QLabel#editorDim {{ color: {c['text_dim']}; }}
             QFrame#editorCard QPushButton[chip="true"] {{ padding: {dp(3)}px {dp(9)}px; }}
+            QFrame#editorCard QPushButton[chip="true"][split="left"] {{
+                border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: {dp(7)}px;
+            }}
+            QFrame#editorCard QPushButton[chip="true"][split="right"] {{
+                border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none;
+                padding: {dp(3)}px {dp(7)}px {dp(3)}px {dp(5)}px;
+            }}
             QLabel#editorStatName {{ color: {c['text']}; font-weight: 600; }}
             QPushButton#setPickerField {{
                 text-align: left;

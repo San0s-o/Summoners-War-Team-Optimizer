@@ -78,12 +78,7 @@ STRINGS: dict[str, str] = {
     "btn.optimize_team": "Team optimieren",
     "btn.take_siege": "Aktuelle Siege-Defs übernehmen",
     "btn.take_rta": "Aktuelle RTA-Monster übernehmen",
-    "btn.load_current_runes": "Aktuelle Runen übernehmen",
     "btn.restore_saved_preset": "Gespeichertes Preset laden",
-    "btn.load_preferred_runes_all": "Bevorzugte Runen für alle laden",
-    "btn.load_preferred_artifacts_all": "Bevorzugte Artefakte für alle laden",
-    "btn.load_community_trends_all": "Community-Trends für alle laden",
-    "btn.actions": "Aktionen",
 
     # -- Labels --------------------------------------------------
     "label.passes": "Durchläufe",
@@ -124,6 +119,7 @@ STRINGS: dict[str, str] = {
 
     # -- Tooltips ------------------------------------------------
     "tooltip.load_current_runes": "Übernimmt die aktuell angelegten Runen-Sets und Mainstats für alle Monster.",
+    "tooltip.load_current_runes_unit": "Übernimmt die aktuell angelegten Runen-Sets und Mainstats für dieses Monster.",
     "tooltip.restore_saved_preset": "Stellt die beim Öffnen gespeicherten Build-Einstellungen wieder her.",
     "tooltip.load_preferred_runes": "Lädt bevorzugte Runen-Kombis und Mainstats aus monster_rune_set_preferences.json für dieses Monster.",
     "tooltip.load_preferred_runes_all": "Lädt bevorzugte Runen-Kombis und Mainstats aus monster_rune_set_preferences.json für alle Monster.",
@@ -174,6 +170,8 @@ STRINGS: dict[str, str] = {
     "build.load": "Laden",
     "build.save": "Speichern",
     "build.community": "Community-Trend",
+    "build.current": "Aktuelle",
+    "build.for_all": "Für alle Monster",
     "build.col_base": "Basis",
     "build.col_current": "Aktuell",
     "build.col_min": "Min",
