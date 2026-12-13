@@ -101,11 +101,10 @@ def _make_settings_frame(*widgets_with_labels) -> QFrame:
     layout.setSpacing(dp(5))
     for item in widgets_with_labels:
         if isinstance(item, str):
-            lbl = QLabel(item)
-            lbl.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: 11pt; background: transparent; border: none;")
-            layout.addWidget(lbl)
-        else:
-            layout.addWidget(item)
+            item = QLabel(item)
+        if isinstance(item, QLabel):
+            item.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: 11pt; background: transparent; border: none;")
+        layout.addWidget(item)
     return frame
 
 
@@ -519,12 +518,14 @@ def init_off_optimizer_builder_ui(window) -> None:
         for s in range(4):
             cmb = new_unit_search_combo(window)
             _add_clear_action(cmb)
-            card = UnitSlotCard(cmb, title=f"Monster {s + 1}", vertical=True, portrait=112)
-            card.setMaximumWidth(dp(420))
+            card = UnitSlotCard(cmb)
+            card.setFixedHeight(dp(68))
+            card.setMaximumWidth(dp(380))
             select_layout.addWidget(card, 1)
             window.off_optimizer_combos.append(cmb)
     finally:
         window._unit_combo_registration_tab = ""
+    select_layout.addStretch(0)
     btn_row = QHBoxLayout()
     btn_row.setSpacing(dp(8))
     v.addLayout(btn_row)
@@ -556,6 +557,7 @@ def init_off_optimizer_builder_ui(window) -> None:
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_boosted"), "boosted_damage")
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_second_turn"), "second_turn")
     window.combo_workers_off_optimizer = QComboBox()
+    window.lbl_off_optimizer_workers = QLabel(tr("label.workers"))  # hidden with its combo outside "Maximum"
     window._populate_worker_combo(window.combo_workers_off_optimizer)
     window.combo_quality_profile_off_optimizer = QComboBox()
     window.combo_quality_profile_off_optimizer.addItem(tr("profile.smart"), "gpu_combo")
@@ -566,9 +568,11 @@ def init_off_optimizer_builder_ui(window) -> None:
     v.insertWidget(0, _make_settings_frame(
         tr("off.label_pool"), window.combo_off_optimizer_pool,
         tr("off.label_strategy"), window.combo_off_optimizer_strategy,
-        tr("label.workers"), window.combo_workers_off_optimizer,
         tr("label.mode"), window.combo_quality_profile_off_optimizer,
+        window.lbl_off_optimizer_workers, window.combo_workers_off_optimizer,
     ), 0, Qt.AlignLeft)
+    from desktop_app.ui.main_window_sections.off_optimizer_actions import init_deck_picker
+    v.insertWidget(1, init_deck_picker(window))
     window._sync_worker_controls()
 
     btn_row.addStretch(1)

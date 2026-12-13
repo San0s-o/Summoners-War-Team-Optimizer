@@ -694,6 +694,24 @@ def _normalize_account_data(data: Dict[str, Any]) -> AccountData:
         if art_id and uid:
             acc.rta_artifact_equip.setdefault(uid, []).append(art_id)
 
+    # RTA monster picks: favorite_unit_list type 1 holds them in up to two id lists.
+    for entry in (data.get("favorite_unit_list") or []):
+        if isinstance(entry, dict) and _safe_int(entry.get("type")) == 1:
+            for id_list in (entry.get("unit_id_list") or []):
+                for uid in (id_list if isinstance(id_list, list) else []):
+                    uid = _safe_int(uid)
+                    if uid and uid not in acc.rta_favorite_unit_ids:
+                        acc.rta_favorite_unit_ids.append(uid)
+
+    for entry in (data.get("deck_list") or []):
+        if not isinstance(entry, dict):
+            continue
+        ids = [uid for uid in (_safe_int(u) for u in (entry.get("unit_id_list") or [])) if uid]
+        if ids:
+            acc.attack_decks.setdefault(_safe_int(entry.get("deck_type")), []).append((_safe_int(entry.get("deck_seq")), ids))
+    for decks in acc.attack_decks.values():
+        decks.sort()
+
     # Keep account artifact table in sync with IDs seen in mode-specific equip lists.
     acc.artifacts = list(full_arts_by_id.values())
 

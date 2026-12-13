@@ -145,6 +145,10 @@ class AccountData:
     guild_rune_equip: Dict[int, List[int]] = field(default_factory=dict)
     arena_rune_equip: Dict[int, List[int]] = field(default_factory=dict)
     rta_rune_equip: Dict[int, List[int]] = field(default_factory=dict)
+    # Monsters picked for RTA in game ("Monster n/120"): favorite_unit_list type 1.
+    rta_favorite_unit_ids: List[int] = field(default_factory=list)
+    # Saved in-game attack decks: deck_type (1 Arena, 22 Siege, 2 WGB, ...) -> [(deck number, unit ids)]
+    attack_decks: Dict[int, List[Tuple[int, List[int]]]] = field(default_factory=dict)
     # Siege/Guild artifact equipment: unit_id -> [artifact_id, ...]
     guild_artifact_equip: Dict[int, List[int]] = field(default_factory=dict)
     # Classic Arena artifact equipment: unit_id -> [artifact_id, ...]
@@ -175,7 +179,9 @@ class AccountData:
         return out
 
     def rta_active_unit_ids(self) -> List[int]:
-        """Unit-IDs that are fully equipped for RTA (6 runes + 2 artifacts)."""
+        """The monsters picked for RTA in game; exports without that list: all fully RTA-equipped units."""
+        if self.rta_favorite_unit_ids:
+            return [uid for uid in self.rta_favorite_unit_ids if uid in self.units_by_id]
         result = []
         for uid in self.rta_rune_equip:
             if len(self.rta_rune_equip[uid]) >= 6:

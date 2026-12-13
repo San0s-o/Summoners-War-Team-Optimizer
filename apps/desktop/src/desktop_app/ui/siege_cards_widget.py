@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import math
 import weakref
 from functools import lru_cache
 from pathlib import Path
 from typing import ClassVar, List, Dict, Optional, Tuple, Any
 
-from PySide6.QtCore import Qt, QSize, QEvent
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtCore import QEvent, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame,
     QScrollArea, QPushButton, QGridLayout, QSizePolicy,
@@ -26,6 +27,7 @@ from desktop_app.engine.efficiency import rune_efficiency
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui.relic_overview_widget import _main_property_text, _unique_property_text, relic_icon
+from desktop_app.ui.widgets.unit_slot_card import _Portrait
 
 from desktop_app.ui import theme as _theme
 
@@ -81,43 +83,62 @@ def _card_stat_label(key: str) -> str:
 _PCT_KEYS = {"HP%", "ATK%", "DEF%", "CR", "CD", "RES", "ACC"}
 
 
-def _rune_stat_fmt(eff_id: int, value: int) -> str:
-    key = EFFECT_ID_TO_MAINSTAT_KEY.get(int(eff_id or 0), f"Eff {eff_id}")
-    base = key.rstrip("%")
-    translated = tr("card_stat." + base)
-    name = translated if not translated.startswith("card_stat.") else base
-    suffix = "%" if key in _PCT_KEYS else ""
-    return f"{name} +{value}{suffix}"
-
-
 # ── rich HTML tooltip for a rune ─────────────────────────────
-def _rune_rich_tooltip(rune: Rune) -> str:
-    set_name = SET_NAMES.get(int(rune.set_id or 0), "?")
-    lines = [
-        f"<b>{set_name}</b> &nbsp; {tr('ui.slot')} {rune.slot_no} &nbsp; +{rune.upgrade_curr}",
-        f"{tr('ui.main')}: <b>{_rune_stat_fmt(int(rune.pri_eff[0] or 0), int(rune.pri_eff[1] or 0))}</b>",
+_ASSETS = Path(__file__).resolve().parents[1] / "assets"
+
+
+def _rune_stat_parts(eff_id: int, value: int) -> Tuple[str, str]:
+    key = EFFECT_ID_TO_MAINSTAT_KEY.get(int(eff_id or 0), f"Eff {eff_id}")
+    name = tr("card_stat." + key.rstrip("%"))
+    return (name if not name.startswith("card_stat.") else key.rstrip("%")), f"+{value}{'%' if key in _PCT_KEYS else ''}"
+
+
+def _rune_rich_tooltip(rune: Rune, footer: str = "") -> str:
+    """Rune as a small card like in game: set icon + quality header, big main stat, subs table."""
+    c = _theme.C
+    dim = c["text_dim"]
+    set_id = int(rune.set_id or 0)
+    set_name = SET_NAMES.get(set_id, "?")
+    cls = rune_quality_class(rune)
+    quality = _RUNE_QUALITY_BORDER.get(cls, dim)
+    tier = {2: "magic", 3: "rare", 4: "hero", 5: "legend", 6: "legend"}.get(cls % 10, "normal")
+    tier_text = tr(f"overview.quality_{tier}") + (" · " + tr("tooltip.ancient") if cls > 10 else "")
+    icon = _ASSETS / "runes" / "sets" / f"{set_id}_{set_name.lower().replace(' ', '_')}.png"
+    img = f"<img src='{icon.as_posix()}' width='34' height='34'>" if icon.exists() else ""
+    main_name, main_val = _rune_stat_parts(int(rune.pri_eff[0] or 0), int(rune.pri_eff[1] or 0))
+    html = [
+        "<table cellspacing='0' cellpadding='0'><tr>"
+        f"<td valign='middle' style='padding-right:8px'>{img}</td>"
+        f"<td valign='middle'><span style='font-size:12pt; font-weight:700'>{set_name}</span>"
+        f"<span style='color:{dim}'>&nbsp; {tr('ui.slot')} {int(rune.slot_no or 0)}</span><br>"
+        f"<span style='color:{quality}; font-weight:600'>{tier_text}</span></td>"
+        f"<td valign='top' align='right' style='padding-left:18px; color:{quality}; font-size:12pt; font-weight:700'>"
+        f"+{int(rune.upgrade_curr or 0)}</td></tr></table>",
+        f"<p style='margin-top:6px; margin-bottom:2px; font-size:13pt; font-weight:700'>{main_name} {main_val}</p>",
     ]
     if rune.prefix_eff and int(rune.prefix_eff[0] or 0) != 0:
-        lines.append(f"{tr('ui.prefix')}: {_rune_stat_fmt(int(rune.prefix_eff[0] or 0), int(rune.prefix_eff[1] or 0))}")
-    if rune.sec_eff:
-        lines.append(f"<b>{tr('ui.subs')}:</b>")
-        for sec in rune.sec_eff:
-            if not sec:
-                continue
-            eff_id = int(sec[0] or 0)
-            val = int(sec[1] or 0)
-            gem_flag = int(sec[2] or 0) if len(sec) >= 3 else 0
-            grind = int(sec[3] or 0) if len(sec) >= 4 else 0
-            total = val + grind
-            txt = f"&nbsp;&bull;&nbsp;{_rune_stat_fmt(eff_id, total)}"
-            if grind:
-                key = EFFECT_ID_TO_MAINSTAT_KEY.get(eff_id, "")
-                pct = "%" if key in _PCT_KEYS else ""
-                txt += f" <span style='color:#f39c12'>({val}+{grind}{pct})</span>"
-            if gem_flag:
-                txt = f"<span style='color:#1abc9c'>{txt} [Gem]</span>"
-            lines.append(txt)
-    return "<br>".join(lines)
+        name, val = _rune_stat_parts(int(rune.prefix_eff[0] or 0), int(rune.prefix_eff[1] or 0))
+        html.append(f"<p style='margin:0; color:{dim}'>{name} {val}</p>")
+    rows = []
+    for sec in rune.sec_eff or []:
+        if not sec:
+            continue
+        eff_id, val = int(sec[0] or 0), int(sec[1] or 0)
+        gem = len(sec) >= 3 and int(sec[2] or 0)
+        grind = int(sec[3] or 0) if len(sec) >= 4 else 0
+        name, total = _rune_stat_parts(eff_id, val + grind)
+        colour = "#1abc9c" if gem else c["text"]
+        extra = f" <span style='color:#f39c12'>({val}+{grind})</span>" if grind else ""
+        mark = " <span style='color:#1abc9c'>◆</span>" if gem else ""
+        rows.append(
+            f"<tr><td style='color:{colour}; padding-right:14px'>{name}{mark}</td>"
+            f"<td align='right' style='color:{colour}; font-weight:600'>{total}</td><td>{extra}</td></tr>"
+        )
+    if rows:
+        html.append(f"<table cellspacing='0' cellpadding='1' style='margin-top:6px'>{''.join(rows)}</table>")
+    if footer:
+        html.append(f"<p style='margin-top:6px'>{footer}</p>")
+    return "".join(html)
 
 
 def _artifact_kind_label(type_id: int) -> str:
@@ -179,58 +200,24 @@ def _artifact_type_icon(type_id: int, quality_tier: str = "legend", art: Artifac
     return _artifact_pixmap_icon(int(type_id or 0), tier, _artifact_center_slug(art))
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=64)
 def _artifact_pixmap_icon(t: int, tier: str, center_slug: str) -> QIcon:
-    # Preferred Swarfarm filenames:
-    # - element_{rare|hero|legend}.png (attribute artifact)
-    # - archetype_{rare|hero|legend}.png (type artifact)
-    # Backward-compatible fallbacks remain supported.
+    """In-game artifact icon (as on swcalc.cz): quality frame with the element/archetype symbol on its gem."""
     assets_ui = Path(__file__).resolve().parents[1] / "assets" / "ui"
-    # Preferred rendering: compose ingame-like icon from quality frame + center symbol.
-    # frame: bg_{rare|hero|legend}.png
-    # center: fire/water/wind/light/dark or attack/defense/hp/support
-    bg_path = assets_ui / f"bg_{tier}.png"
-    center_path = assets_ui / f"{center_slug}.png" if center_slug else Path()
-    if bg_path.exists() and center_slug and center_path.exists():
-        bg = QPixmap(str(bg_path))
-        center = QPixmap(str(center_path))
-        if not bg.isNull() and not center.isNull():
-            composed = QPixmap(bg.size())
-            composed.fill(Qt.transparent)
-            painter = QPainter(composed)
-            painter.setRenderHint(QPainter.SmoothPixmapTransform)
-            painter.drawPixmap(0, 0, bg)
-            icon_px = max(12, int(min(bg.width(), bg.height()) * 0.44))
-            center_scaled = center.scaled(icon_px, icon_px, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            x = int((bg.width() - center_scaled.width()) / 2)
-            y = int((bg.height() - center_scaled.height()) / 2)
-            painter.drawPixmap(x, y, center_scaled)
-            painter.end()
-            return QIcon(composed)
-
-    if t == 1:
-        names = [
-            f"element_{tier}.png",
-            f"artifact_type_attribute_{tier}.png",
-            "artifact_type_attribute.png",
-        ]
-    elif t == 2:
-        names = [
-            f"archetype_{tier}.png",
-            f"artifact_type_type_{tier}.png",
-            "artifact_type_type.png",
-        ]
-    else:
-        names = []
-    icon = QIcon()
-    for name in names:
-        if not name:
-            continue
-        p = assets_ui / name
-        if p.exists():
-            icon = QIcon(str(p))
-            break
-    return icon
+    kind = {1: "attribute", 2: "archetype"}.get(t, "")
+    frame = QPixmap(str(assets_ui / f"artifact_frame_{kind}_{tier}.png")) if kind else QPixmap()
+    if frame.isNull():
+        return QIcon()
+    side = 106  # swcalc lays both layers out on a 106 px square
+    canvas = QPixmap(side, side)
+    canvas.fill(Qt.transparent)
+    painter = QPainter(canvas)
+    painter.drawPixmap((side - frame.width()) // 2, (side - frame.height()) // 2, frame)
+    symbol = QPixmap(str(assets_ui / f"artifact_symbol_{center_slug}_{tier}.png")) if center_slug else QPixmap()
+    if not symbol.isNull():  # "any element/archetype" artifacts (98) keep the bare gem
+        painter.drawPixmap((side - symbol.width()) // 2, (side - symbol.height()) // 2, symbol)
+    painter.end()
+    return QIcon(canvas)
 
 
 def _artifact_focus(art: Artifact) -> str:
@@ -431,6 +418,54 @@ def _relic_tooltip(relic: Relic, stats: Dict[str, int]) -> str:
     )
 
 
+def _skill_tile(icon: QIcon, name: str, level: int, max_level: int) -> QLabel:
+    """Skill icon with its level in the corner, green once maxed (as in the game's deck view)."""
+    side = dp(26)
+    pix = QPixmap(side * 2, side * 2)
+    pix.setDevicePixelRatio(2.0)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0, 0, side, side), dp(6), dp(6))
+    p.fillPath(path, QColor(_theme.C["bg_input"]))
+    if not icon.isNull():
+        p.setClipPath(path)
+        icon.paint(p, QRect(0, 0, side, side))
+        p.setClipping(False)
+    maxed = max_level > 1 and level >= max_level
+    font = QFont()
+    font.setPixelSize(dp(9))
+    font.setBold(True)
+    p.setFont(font)
+    text = str(level)
+    w = p.fontMetrics().horizontalAdvance(text) + dp(5)
+    badge = QRectF(side - w, side - dp(11), w, dp(11))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(0, 0, 0, 200))
+    p.drawRoundedRect(badge, dp(3), dp(3))
+    p.setPen(QColor(_theme.C["green"] if maxed else "#ffffff"))
+    p.drawText(badge, Qt.AlignCenter, text)
+    p.end()
+    lbl = QLabel()
+    lbl.setPixmap(pix)
+    lbl.setToolTip(f"{name} · Lv {level}/{max_level}" if max_level > 1 else name)
+    return lbl
+
+
+def _skills_for(account: AccountData, monster_db: MonsterDB, assets_dir: Path, unit: Unit) -> List[Tuple[QIcon, str, int, int]]:
+    icons = {**monster_db.skill_icons, **account.skill_icons}
+    max_levels = {**monster_db.skill_max_levels, **account.skill_max_levels}
+    out = []
+    for skill_id, level in unit.skills or ():
+        file = str(icons.get(skill_id, "") or "").strip().removesuffix(".png")
+        path = monster_db.asset_path(Path("skills") / f"{file}.png", assets_dir) if file else None
+        out.append((QIcon(str(path)) if path else QIcon(), str(monster_db.skill_names.get(skill_id, "") or ""),
+                    int(level), int(max_levels.get(skill_id, 0) or 0)))
+    return out
+
+
 class MonsterCard(QFrame):
     # 0 = Gesamt, 1 = Gesamt+LS, 2 = Detail (Base + Bonus)
     _view_mode: ClassVar[int] = 2
@@ -449,9 +484,13 @@ class MonsterCard(QFrame):
         equipped_artifacts: Optional[List[Artifact]] = None,
         relic: Optional[Relic] = None,
         parent: QWidget | None = None,
+        skills: Optional[List[Tuple[QIcon, str, int, int]]] = None,
+        leader: bool = False,
     ):
         super().__init__(parent)
         MonsterCard._all_instances.add(self)
+        self._skills = list(skills or [])
+        self._leader = bool(leader)
         self.setProperty("hoverCard", True)
         self._runes = equipped_runes
         self._artifacts = list(equipped_artifacts or [])
@@ -515,7 +554,7 @@ class MonsterCard(QFrame):
         self._refresh_stats()
 
         self._effects_box = self._build_effects()
-        self._items_box = self._build_items(rune_by_slot)
+        self._items_box = self._build_items(rune_by_slot, monster_icon, accent)
 
         self._body = QGridLayout()
         self._body.setContentsMargins(0, 0, 0, 0)
@@ -528,15 +567,18 @@ class MonsterCard(QFrame):
     def _build_header(self, name: str, monster_icon: QIcon, equipped_runes: List[Rune]) -> QHBoxLayout:
         top = QHBoxLayout()
         top.setSpacing(dp(8))
-        if not monster_icon.isNull():
-            icon_lbl = QLabel()
-            icon_lbl.setPixmap(monster_icon.pixmap(dp(44), dp(44)))
-            icon_lbl.setFixedSize(dp(46), dp(46))
-            top.addWidget(icon_lbl)
         name_lbl = QLabel(name)
         name_lbl.setTextFormat(Qt.PlainText)
         name_lbl.setStyleSheet("font-size: 13pt; font-weight: 700;")
         top.addWidget(name_lbl)
+        if self._leader:
+            lead = QLabel("LEADER")
+            lead.setToolTip(tr("card.leader"))
+            lead.setStyleSheet(
+                f"background: #e8b33a; color: #1a1408; border-radius: {dp(4)}px;"
+                f" padding: 0px {dp(5)}px; font-size: 8.5pt; font-weight: 800;"
+            )
+            top.addWidget(lead, 0, Qt.AlignVCenter)
 
         set_counts: Dict[int, int] = {}
         for r in equipped_runes:
@@ -557,6 +599,8 @@ class MonsterCard(QFrame):
             top.addWidget(chip)
             first = False
         top.addStretch(1)
+        for icon, skill_name, level, max_level in self._skills:
+            top.addWidget(_skill_tile(icon, skill_name, level, max_level), 0, Qt.AlignVCenter)
         return top
 
     def _sub_line_text(self, unit: Unit, rune_by_slot: Dict[int, Rune]) -> str:
@@ -610,35 +654,64 @@ class MonsterCard(QFrame):
         col.addStretch(1)
         return box
 
-    def _build_items(self, rune_by_slot: Dict[int, Rune]) -> QWidget:
+    def _build_items(self, rune_by_slot: Dict[int, Rune], monster_icon: QIcon, accent: str) -> QWidget:
         box = QWidget()
-        grid = QGridLayout(box)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(dp(5))
+        self._items_grid = QGridLayout(box)
+        self._items_grid.setContentsMargins(0, 0, 0, 0)
+        self._items_grid.setSpacing(dp(6))
         border = _theme.C["border"]
         art_by_type: Dict[int, Artifact] = {int(a.type_ or 0): a for a in self._artifacts}
-        for col, art_type in enumerate((1, 2)):
+        self._art_tiles = []
+        for art_type in (1, 2):
             art = art_by_type.get(art_type)
             icon = _artifact_type_icon(int(art_type), _artifact_quality_tier(art), art=art) if art else QIcon()
-            tip = _artifact_rich_tooltip(art) if art else tr("artifact.no_artifact")
-            grid.addWidget(_tile(icon, tip, border, icon_px=42), 0, col)
+            self._art_tiles.append(_tile(icon, _artifact_rich_tooltip(art) if art else tr("artifact.no_artifact"), border, icon_px=42))
         if self._relic is not None:
-            stats = self._battle_stats()
-            grid.addWidget(_tile(relic_icon(self._relic), _relic_tooltip(self._relic, stats), border, icon_px=40), 0, 2)
+            self._relic_tile = _tile(relic_icon(self._relic), _relic_tooltip(self._relic, self._battle_stats()), border, icon_px=40)
         else:
-            grid.addWidget(_tile(QIcon(), tr("card.no_relic"), border), 0, 2)
+            self._relic_tile = _tile(QIcon(), tr("card.no_relic"), border)
+        self._hex = self._rune_hex(rune_by_slot, monster_icon, accent)
+        return box
+
+    def _rune_hex(self, rune_by_slot: Dict[int, Rune], monster_icon: QIcon, accent: str) -> QWidget:
+        """Runes around the portrait like in game: slot 1 on top, then clockwise."""
+        t = dp(_TILE)
+        r = (t + dp(5)) / math.cos(math.radians(30))  # neighbours sit r*cos30 apart sideways: keep a 5px gap
+        box = QWidget()
+        box.setFixedSize(int(r * math.sqrt(3) + t) + 2, int(2 * r + t) + 2)
+        cx, cy = box.width() / 2, box.height() / 2
+        border = _theme.C["border"]
         for slot in range(1, 7):
             rune = rune_by_slot.get(slot)
-            row, col = 1 + (slot - 1) // 3, (slot - 1) % 3
             if rune is None:
-                grid.addWidget(_tile(QIcon(), tr("artifact.no_rune"), border), row, col)
-                continue
-            quality = _RUNE_QUALITY_BORDER.get(rune_quality_class(rune), "#4a4a4a")
-            grid.addWidget(
-                _tile(self._rune_set_icon(int(rune.set_id or 0)), _rune_rich_tooltip(rune), quality, _alpha(quality, 0.18), icon_px=30),
-                row, col,
-            )
+                tile = _tile(QIcon(), tr("artifact.no_rune"), border)
+            else:
+                quality = _RUNE_QUALITY_BORDER.get(rune_quality_class(rune), "#4a4a4a")
+                tile = _tile(self._rune_set_icon(int(rune.set_id or 0)), _rune_rich_tooltip(rune), quality,
+                             _alpha(quality, 0.18), icon_px=30)
+            angle = math.radians(-90 + 60 * (slot - 1))
+            tile.setParent(box)
+            tile.move(int(cx + r * math.cos(angle) - t / 2), int(cy + r * math.sin(angle) - t / 2))
+        portrait = _Portrait(box)
+        portrait.setCursor(Qt.ArrowCursor)
+        side = dp(50)
+        portrait.setGeometry(int(cx - side / 2), int(cy - side / 2), side, side)
+        portrait.set_unit(monster_icon, QColor(accent))
         return box
+
+    def _place_items(self, wide: bool) -> None:
+        g = self._items_grid
+        for w in (*self._art_tiles, self._relic_tile, self._hex):
+            g.removeWidget(w)
+        if wide:  # as in game: artifacts left, relic right of the rune hexagon
+            g.addWidget(self._art_tiles[0], 0, 0, Qt.AlignBottom)
+            g.addWidget(self._art_tiles[1], 1, 0, Qt.AlignTop)
+            g.addWidget(self._hex, 0, 1, 2, 1)
+            g.addWidget(self._relic_tile, 0, 2, 2, 1, Qt.AlignVCenter)
+        else:  # narrow cards: the item row moves under the hexagon
+            g.addWidget(self._hex, 0, 0, 1, 3, Qt.AlignHCenter)
+            for col, w in enumerate((*self._art_tiles, self._relic_tile)):
+                g.addWidget(w, 1, col, Qt.AlignHCenter)
 
     def _battle_stats(self) -> Dict[str, int]:
         return {k: int(v.get("battle", v.get("total_leader", 0))) for k, v in self._computed_stats.items()}
@@ -663,6 +736,7 @@ class MonsterCard(QFrame):
             self._body.setColumnStretch(col, stretch)
         for chip in self._set_chips:
             chip.text_label.setVisible(wide)
+        self._place_items(wide)
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
@@ -748,6 +822,8 @@ class TeamCard(QFrame):
         assets_dir: Path,
         parent: QWidget | None = None,
         title: str | None = None,
+        leader_uid: int = 0,
+        skills_by_uid: Optional[Dict[int, List[Tuple[QIcon, str, int, int]]]] = None,
     ):
         super().__init__(parent)
         column = QVBoxLayout(self)
@@ -771,6 +847,8 @@ class TeamCard(QFrame):
                 assets_dir,
                 equipped_artifacts=artifacts,
                 relic=relic,
+                skills=(skills_by_uid or {}).get(int(unit.unit_id)),
+                leader=bool(leader_uid) and int(unit.unit_id) == int(leader_uid),
             )
             row.addWidget(card, 1)
 
@@ -945,7 +1023,7 @@ class SiegeDefCardsWidget(QWidget):
                     ls = monster_db.leader_skill_for(lead_unit.unit_master_id)
                     if ls:
                         area = str(getattr(ls, "area", "") or "")
-                        if rune_mode == "rta":
+                        if rune_mode in ("rta", "arena"):
                             if area in ("General", "Arena"):
                                 team_leader = ls
                         else:
@@ -994,7 +1072,9 @@ class SiegeDefCardsWidget(QWidget):
                 else:
                     prefix = team_label_prefix or tr("card.defense", n="").strip()
                     title = f"{prefix} {ti}"
-                self._layout.addWidget(TeamCard(ti, unit_data, assets_dir, title=title))
+                skills = {int(u.unit_id): _skills_for(account, monster_db, assets_dir, u) for u, *_rest in unit_data}
+                self._layout.addWidget(TeamCard(ti, unit_data, assets_dir, title=title,
+                                                leader_uid=int(team[0]) if team_leader else 0, skills_by_uid=skills))
 
     def _render_flat_grid(self, teams: List[List[int]], account: AccountData,
                           monster_db: MonsterDB, assets_dir: Path, rune_mode: str,
@@ -1081,6 +1161,7 @@ class SiegeDefCardsWidget(QWidget):
             card = MonsterCard(
                 unit, name, element, icon, runes, stats, assets_dir,
                 equipped_artifacts=artifacts, relic=relic,
+                skills=_skills_for(account, monster_db, assets_dir, unit),
             )
             card.setMaximumWidth(dp(420))
             grid.addWidget(card, row, col)

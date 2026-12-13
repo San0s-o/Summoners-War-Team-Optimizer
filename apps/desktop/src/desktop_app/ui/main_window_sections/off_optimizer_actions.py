@@ -5,7 +5,9 @@ from html import escape
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-from PySide6.QtWidgets import QDialog, QMessageBox
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from desktop_app.domain.optimization_store import SavedOptimization, SavedUnitResult
 from desktop_app.engine.off_optimizer import (
@@ -23,7 +25,10 @@ from desktop_app.engine.off_optimizer import (
 from desktop_app.i18n import tr
 from desktop_app.ui import theme
 from desktop_app.ui.dialogs.build_dialog import BuildDialog
+from desktop_app.ui.dpi import dp
 from desktop_app.ui.toast import show_toast
+from desktop_app.ui.widgets import chips
+from desktop_app.ui.widgets.unit_slot_card import element_colour
 from desktop_app.ui.main_window_sections import optimizer_context as ctx
 
 
@@ -199,13 +204,7 @@ def restore_state(window) -> None:
         if not path.exists():
             return
         raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-        ids = [int(uid) for uid in list(raw.get("unit_ids") or [])[:4] if int(uid or 0) > 0]
-        for idx, cmb in enumerate(list(getattr(window, "off_optimizer_combos", []) or [])[:4]):
-            uid = int(ids[idx]) if idx < len(ids) else 0
-            pos = cmb.findData(uid)
-            cmb.setCurrentIndex(pos if pos >= 0 else 0)
-            if hasattr(cmb, "_sync_line_edit_to_current"):
-                cmb._sync_line_edit_to_current()
+        _set_units(window, [int(uid) for uid in list(raw.get("unit_ids") or [])[:4] if int(uid or 0) > 0])
         pool = str(raw.get("pool_mode") or "siege")
         pidx = window.combo_off_optimizer_pool.findData(pool)
         if pidx >= 0:
@@ -224,6 +223,121 @@ def restore_state(window) -> None:
         window.off_optimizer_turn_effects = effects
     except Exception:
         return
+
+
+def _set_units(window, ids: List[int]) -> None:
+    for idx, cmb in enumerate(list(getattr(window, "off_optimizer_combos", []) or [])[:4]):
+        uid = int(ids[idx]) if idx < len(ids) else 0
+        pos = cmb.findData(uid)
+        cmb.setCurrentIndex(pos if pos >= 0 else 0)
+        if hasattr(cmb, "_sync_line_edit_to_current"):
+            cmb._sync_line_edit_to_current()
+
+
+# In-game attack deck tabs offered here: (deck_type in the export, pool mode, i18n key).
+# 1 and 22 were matched against the game's Arena / Siege deck lists; 2 is the other 3-unit guild list (WGB).
+_DECK_TABS = ((1, "arena", "off.deck_arena"), (22, "siege", "off.deck_siege"), (2, "wgb", "off.deck_wgb"))
+
+
+def init_deck_picker(window) -> QWidget:
+    """Category chips plus the saved in-game decks as portrait tiles; a click loads the deck into the slots."""
+    c = theme.C
+    box = QWidget()
+    box.setStyleSheet(
+        f"QPushButton#offDeckTile {{ background: transparent; border: 1px solid transparent;"
+        f" border-radius: {dp(18)}px; padding: {dp(2)}px {dp(8)}px {dp(2)}px {dp(6)}px;"
+        f" font-size: 10pt; font-weight: 700; color: {c['text_dim']}; min-height: 0px; }}"
+        f"QPushButton#offDeckTile:hover {{ background: {c['bg_mid']}; border-color: {c['border']}; color: {c['text']}; }}"
+    )
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(dp(6))
+    row = QHBoxLayout()
+    row.setSpacing(dp(6))
+    lbl = QLabel(tr("off.decks"))
+    lbl.setStyleSheet(f"color: {c['text_dim']};")
+    row.addWidget(lbl)
+    window.off_deck_tabs = {t: chips.chip(row, tr(key), lambda on, t=t: _on_deck_tab(window, t, on))
+                            for t, _pool, key in _DECK_TABS}
+    row.addStretch(1)
+    lay.addLayout(row)
+    window.off_deck_flow = chips.FlowLayout(spacing=dp(2))
+    lay.addLayout(window.off_deck_flow)
+    return box
+
+
+def _on_deck_tab(window, deck_type: int, on: bool) -> None:
+    if on:  # one deck list at a time; clicking the open tab again closes it
+        chips.uncheck_all(b for t, b in window.off_deck_tabs.items() if t != deck_type)
+    refresh_decks(window)
+
+
+def refresh_decks(window) -> None:
+    flow = getattr(window, "off_deck_flow", None)
+    if flow is None:
+        return
+    while flow.count():
+        item = flow.takeAt(0)
+        if item.widget():
+            item.widget().deleteLater()
+    active = next((t for t, b in window.off_deck_tabs.items() if b.isChecked()), 0)
+    if not active:
+        return
+    acc = window.account
+    decks = [(seq, [u for u in ids if u in acc.units_by_id]) for seq, ids in acc.attack_decks.get(active, [])] if acc else []
+    decks = [(seq, ids) for seq, ids in decks if ids]
+    if not decks:
+        flow.addWidget(QLabel(tr("off.decks_empty")))
+        return
+    pool = next(p for t, p, _key in _DECK_TABS if t == active)
+    for seq, ids in decks:
+        btn = QPushButton(str(seq))
+        btn.setObjectName("offDeckTile")
+        btn.setLayoutDirection(Qt.RightToLeft)  # deck number left of the portraits, as in game
+        icon, size = _deck_icon(window, ids)
+        btn.setIcon(icon)
+        btn.setIconSize(size)
+        btn.setToolTip(", ".join(_short_name(window, u) for u in ids))
+        btn.clicked.connect(lambda _c=False, s=seq, i=ids: _load_deck(window, s, i, pool))
+        flow.addWidget(btn)
+
+
+def _deck_icon(window, ids: List[int]) -> Tuple[QIcon, QSize]:
+    """Overlapping round portraits (avatar stack); the background-coloured ring separates them."""
+    px, step = dp(30), dp(23)
+    width = px + (len(ids) - 1) * step
+    pix = QPixmap(width * 2, px * 2)
+    pix.setDevicePixelRatio(2.0)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    for i, uid in enumerate(ids):
+        rect = QRectF(i * step + 1.5, 1.5, px - 3, px - 3)
+        path = QPainterPath()
+        path.addEllipse(rect)
+        p.setPen(QPen(QColor(theme.C["bg"]), 3))
+        p.drawPath(path)
+        p.save()
+        p.setClipPath(path)
+        window._unit_icon_for_unit_id(uid).paint(p, rect.toRect())
+        p.restore()
+        unit = window.account.units_by_id[uid]
+        p.setPen(QPen(element_colour(window.monster_db.element_for(unit.unit_master_id)), 1.6))
+        p.drawPath(path)
+    p.end()
+    return QIcon(pix), QSize(width, px)
+
+
+def _load_deck(window, seq: int, ids: List[int], pool: str) -> None:
+    _set_units(window, ids)
+    pidx = window.combo_off_optimizer_pool.findData(pool)
+    if pidx >= 0:
+        window.combo_off_optimizer_pool.setCurrentIndex(pidx)
+    window.lbl_off_optimizer_validate.setText(
+        tr("off.deck_loaded", n=seq, names=", ".join(_short_name(window, u) for u in ids)))
+    chips.uncheck_all(window.off_deck_tabs.values())  # fold the list away so the results get the room
+    refresh_decks(window)
 
 
 def on_validate(window) -> None:

@@ -316,7 +316,6 @@ def find_unbuildable_units(
         unit_ids_in_order=[int(uid) for uid in unit_ids],
         enforce_turn_order=False,
         unit_spd_leader_bonus_flat=dict(unit_spd_leader_bonus_flat or {}),
-        cloud_build_prior_by_uid={},
         is_cancelled=is_cancelled,
     )
     out: Dict[int, str] = {}

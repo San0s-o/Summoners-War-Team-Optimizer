@@ -1,19 +1,17 @@
 """Account overview dashboard with summary cards and charts."""
 from __future__ import annotations
 
-import time
-from collections import Counter
 from typing import Callable, List, Optional, Tuple, Any
 
-from PySide6.QtCore import Qt, QMargins, QPointF, QEasingCurve, QVariantAnimation, QEvent
-from PySide6.QtGui import QColor, QFont, QPainter, QFontMetrics, QCursor, QPen
+from PySide6.QtCore import Qt, QMargins, QPointF, QRect, QRectF, QEasingCurve, QVariantAnimation
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QFontMetrics, QPen
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QScrollArea, QApplication,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QScrollArea, QPushButton,
     QGridLayout, QComboBox, QStackedLayout,
 )
 from PySide6.QtCharts import (
     QChart, QChartView, QBarCategoryAxis,
-    QValueAxis, QPieSeries, QLineSeries, QPieSlice,
+    QValueAxis, QLineSeries,
 )
 
 from desktop_app.domain.models import AccountData, Rune, Artifact
@@ -24,10 +22,7 @@ from desktop_app.domain.artifact_effects import (
     ARTIFACT_MAIN_FOCUS_BY_EFFECT_ID,
 )
 from desktop_app.domain.rune_quality import (
-    artifact_quality_tier_key,
     relevant_runes,
-    rune_quality_class,
-    rune_quality_tier_key,
 )
 from desktop_app.engine.efficiency import rune_efficiency_max
 from desktop_app.services.overview_analytics import (
@@ -38,6 +33,7 @@ from desktop_app.services.overview_analytics import (
 )
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
+from desktop_app.ui.siege_cards_widget import _ASSETS, _rune_rich_tooltip, _rune_set_icon_cached
 
 # -- colours (from active theme) -----------------------------
 from desktop_app.ui import theme as _theme
@@ -75,20 +71,6 @@ def _refresh_overview_colors() -> None:
     _CHART_BG = QColor(_theme.C["chart_bg"])
     _CHART_TEXT = QColor(_theme.C["chart_text"])
     _CHART_GRID = QColor(_theme.C["chart_grid"])
-
-_RUNE_CLASS_NAMES = {
-    1: "Normal", 2: "Magic", 3: "Rare", 4: "Hero", 5: "Legend",
-    11: "Anc. Normal", 12: "Anc. Magic", 13: "Anc. Rare",
-    14: "Anc. Hero", 15: "Anc. Legend",
-    # com2us uses 6/16 for legend/ancient-legend in some exports
-    6: "Legend", 16: "Anc. Legend",
-}
-
-_RUNE_CLASS_COLORS = {
-    1: "#888", 2: "#2ecc71", 3: "#3498db", 4: "#9b59b6", 5: "#e67e22",
-    6: "#e67e22", 11: "#888", 12: "#2ecc71", 13: "#3498db",
-    14: "#9b59b6", 15: "#e67e22", 16: "#e67e22",
-}
 
 _EFF_BUCKET_COLORS = [
     "#e74c3c",  # <60
@@ -347,42 +329,6 @@ def _artifact_mainstat_label(eff_id: int, value: Any) -> str:
 _GEM_COLOR = "#1abc9c"  # teal for gem-swapped subs
 
 
-def _rune_detail_text(rune: Rune, idx: int, eff: float) -> str:
-    set_name = SET_NAMES.get(int(rune.set_id or 0), f"Set {int(rune.set_id or 0)}")
-    cls_id = rune_quality_class(rune)
-    cls = _RUNE_CLASS_NAMES.get(cls_id, f"{tr('ui.class_short')} {cls_id}")
-    lines = [
-        f"{tr('overview.rank', idx=idx + 1)} | {tr('overview.efficiency')} {eff:.2f}%",
-        f"{tr('ui.rune_id')}: {int(rune.rune_id or 0)}",
-        f"{set_name} | {tr('ui.slot')} {int(rune.slot_no or 0)} | +{int(rune.upgrade_curr or 0)} | {cls}",
-        f"{tr('ui.main')}: {_stat_label(int(rune.pri_eff[0] or 0), rune.pri_eff[1] if len(rune.pri_eff) > 1 else 0)}",
-    ]
-    if rune.prefix_eff and int(rune.prefix_eff[0] or 0) != 0:
-        lines.append(
-            f"{tr('ui.prefix')}: {_stat_label(int(rune.prefix_eff[0] or 0), rune.prefix_eff[1] if len(rune.prefix_eff) > 1 else 0)}"
-        )
-    if rune.sec_eff:
-        lines.append(f"<b>{tr('ui.subs')}:</b>")
-        for sec in rune.sec_eff:
-            if not sec:
-                continue
-            eff_id = int(sec[0] or 0)
-            val = sec[1] if len(sec) > 1 else 0
-            gem_flag = int(sec[2] or 0) if len(sec) > 2 else 0
-            grind = int(sec[3] or 0) if len(sec) > 3 else 0
-            total = int(val) + grind
-            label = _stat_label(eff_id, total)
-            extras = ""
-            if grind:
-                extras += f" <span style=\"color:#f39c12\">({int(val)}+{grind})</span>"
-            if gem_flag:
-                extras += " [Gem]"
-                lines.append(f'<span style="color:{_GEM_COLOR}">&nbsp;&bull;&nbsp;{label}{extras}</span>')
-            else:
-                lines.append(f"&nbsp;&bull;&nbsp;{label}{extras}")
-    return "<br>".join(lines)
-
-
 def _artifact_detail_text(art: Artifact, idx: int, eff: float) -> str:
     slot_name = tr("overview.slot_left") if int(art.slot or 0) == 1 else tr("overview.slot_right") if int(art.slot or 0) == 2 else f"Slot {int(art.slot or 0)}"
     type_name = (
@@ -425,13 +371,25 @@ def _artifact_detail_text(art: Artifact, idx: int, eff: float) -> str:
 
 
 def _rune_curve_tooltip(item: Tuple[float, Any], idx: int, series_name: str) -> str:
-    eff, payload = item
+    _eff, payload = item
     rune, eff_curr, eff_hero, eff_legend = payload
-    lines = [f"<b>{series_name}</b>", _rune_detail_text(rune, idx, eff)]
-    lines.append(tr("overview.current_eff", eff=f"{eff_curr:.2f}"))
-    lines.append(tr("overview.hero_max", eff=f"{eff_hero:.2f}"))
-    lines.append(tr("overview.legend_max", eff=f"{eff_legend:.2f}"))
-    return "<br>".join(lines)
+    dim = _theme.C["text_dim"]
+    cells = []
+    for name, colour, eff in (
+        (tr("overview.series_current"), "#f39c12", eff_curr),
+        (tr("overview.series_hero_max"), "#4aa3ff", eff_hero),
+        (tr("overview.series_legend_max"), "#2ecc71", eff_legend),
+    ):
+        weight = "700" if name == series_name else "400"  # the hovered curve stands out
+        cells.append(
+            f"<td style='padding-right:14px'><span style='color:{dim}; font-size:9pt'>{name}</span><br>"
+            f"<span style='color:{colour}; font-size:12pt; font-weight:{weight}'>{eff:.1f}%</span></td>"
+        )
+    footer = (
+        f"<span style='color:{dim}; font-size:9pt'>{tr('overview.rank', idx=idx + 1)} · {tr('overview.efficiency')}</span>"
+        f"<table cellspacing='0' cellpadding='0'><tr>{''.join(cells)}</tr></table>"
+    )
+    return _rune_rich_tooltip(rune, footer)
 
 
 def _artifact_curve_tooltip(item: Tuple[float, Any], idx: int, series_name: str) -> str:
@@ -669,429 +627,169 @@ class _IndexedLineChartView(QChartView):
         event.accept()
 
 
-class _RuneSetDrilldownChartView(QChartView):
-    """Interactive rune pie chart: sets -> slots -> main stats."""
+class _BarRows(QWidget):
+    """Painted ranked bars: icon, name, bar, count and share per row."""
 
-    _LEVEL_SETS = "sets"
-    _LEVEL_SLOTS = "slots"
-    _LEVEL_MAIN = "main"
+    ROW_H = 24
 
-    def __init__(self, runes: List[Rune], parent=None):
-        chart = _make_chart(tr("overview.set_dist_chart"))
-        super().__init__(chart, parent)
-        self._all_runes = list(runes or [])
-        self._level = self._LEVEL_SETS
-        self._context_label = ""
-        self._active_runes: List[Rune] = list(self._all_runes)
-        self._active_slot = 0
-        self._series: Optional[QPieSeries] = None
-        self._slice_meta: dict[int, dict[str, Any]] = {}
-        self._hovered_slice: Optional[QPieSlice] = None
-        self._current_pie_size = 0.64
-        self._current_hole_size = 0.30
-        self._last_slice_click_ts = 0.0
-        self._palette = [
-            "#3fa9f5", "#f46049", "#31c273", "#f5a623", "#8e6fd1",
-            "#17bebb", "#ff8a3d", "#4e79a7", "#d45087", "#7f8c8d",
-        ]
-
-        self.setRenderHint(QPainter.Antialiasing)
-        self.setMinimumHeight(dp(350))
-        self.setStyleSheet(
-            f"background: {_theme.C['bg']}; border: 1px solid {_theme.C['card_border']}; border-radius: 8px;"
-        )
+    def __init__(self, on_click: Callable[[int], None]):
+        super().__init__()
+        self.rows: List[Tuple[QIcon, str, int]] = []
+        self.clickable = True
+        self._on_click = on_click
+        self._hover = -1
         self.setMouseTracking(True)
-        self._init_overlay_ui()
-        self._watching_outside_clicks = False
 
-        self._rebuild_sets_level()
+    def set_rows(self, rows: List[Tuple[QIcon, str, int]], clickable: bool) -> None:
+        self.rows, self.clickable, self._hover = rows, clickable, -1
+        self.setFixedHeight(len(rows) * dp(self.ROW_H))
+        self.update()
 
-    def _init_overlay_ui(self) -> None:
-        self._crumb_label = QLabel(self)
-        self._crumb_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self._crumb_label.setStyleSheet(
-            f"color: {_theme.C['text_dim']}; font-size: 11pt;"
-            "background: transparent; border: none; padding: 2px 6px;"
-        )
+    def _row_at(self, y: float) -> int:
+        idx = int(y // dp(self.ROW_H))
+        return idx if 0 <= idx < len(self.rows) else -1
 
-        self._hint_label = QLabel(self)
-        self._hint_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self._hint_label.setStyleSheet(
-            f"color: {_theme.C['text_dim']}; font-size: 11pt;"
-            "background: transparent; border: none; padding: 2px 6px;"
-        )
-        self._hint_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        idx = self._row_at(event.position().y())
+        self.setCursor(Qt.PointingHandCursor if idx >= 0 and self.clickable else Qt.ArrowCursor)
+        if idx != self._hover:
+            self._hover = idx
+            self.update()
 
-        self._center_card = QFrame(self)
-        self._center_card.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self._center_card.setStyleSheet(
-            "background: transparent; border: none;"
-        )
-        self._center_hpad = dp(8)
-        self._center_vpad = dp(6)
-        center_layout = QVBoxLayout(self._center_card)
-        center_layout.setContentsMargins(self._center_hpad, self._center_vpad, self._center_hpad, self._center_vpad)
-        center_layout.setSpacing(dp(1))
-
-        self._center_title = QLabel("")
-        self._center_title.setAlignment(Qt.AlignCenter)
-        self._center_title.setStyleSheet(
-            f"color: {_theme.C['text_dim']}; font-weight: 600; background: transparent; border: none;"
-        )
-        center_layout.addWidget(self._center_title)
-
-        self._center_value = QLabel("")
-        self._center_value.setAlignment(Qt.AlignCenter)
-        self._center_value.setStyleSheet(
-            f"color: {_theme.C['text']}; font-weight: 700; background: transparent; border: none;"
-        )
-        center_layout.addWidget(self._center_value)
-
-        self._fade_anim = None
-
-    def _animate_transition(self) -> None:
-        return
-
-    def _update_center_text(self, title: str, value: str) -> None:
-        self._center_title.setText(str(title))
-        self._center_value.setText(str(value))
-        # Refit fonts/geometry after text change to avoid clipping in the donut hole.
-        self._layout_overlay_ui()
-
-    def _base_center_text(self) -> tuple[str, str]:
-        rune_count = len(self._active_runes)
-        if self._level == self._LEVEL_SETS:
-            return tr("overview.drill_center_sets"), tr("overview.drill_center_count", count=rune_count)
-        if self._level == self._LEVEL_SLOTS:
-            return self._context_label, tr("overview.drill_center_count", count=rune_count)
-        return f"{tr('ui.slot')} {int(self._active_slot)}", tr("overview.drill_center_count", count=rune_count)
-
-    def _refresh_overlay_texts(self) -> None:
-        root = tr("overview.drill_breadcrumb_root")
-        if self._level == self._LEVEL_SETS:
-            crumb = root
-            hint = tr("overview.drill_hint_sets")
-        elif self._level == self._LEVEL_SLOTS:
-            crumb = f"{root} / {self._context_label}"
-            hint = tr("overview.drill_hint_slots")
-        else:
-            crumb = f"{root} / {self._context_label} / {tr('ui.slot')} {int(self._active_slot)}"
-            hint = tr("overview.drill_hint_main")
-        self._crumb_label.setText(crumb)
-        self._hint_label.setText(hint)
-        self._crumb_label.setVisible(self._level != self._LEVEL_SETS)
-        self._hint_label.setVisible(self._level != self._LEVEL_SETS)
-        title, value = self._base_center_text()
-        self._update_center_text(title, value)
-        self._layout_overlay_ui()
-
-    def _layout_overlay_ui(self) -> None:
-        pad = dp(10)
-        max_w = max(dp(60), self.width() - 2 * pad)
-
-        self._crumb_label.setMaximumWidth(max_w)
-        self._crumb_label.adjustSize()
-        self._crumb_label.move(pad, pad)
-
-        self._hint_label.setMaximumWidth(max_w)
-        self._hint_label.adjustSize()
-        self._hint_label.move(self.width() - pad - self._hint_label.width(), pad)
-
-        plot = self.chart().plotArea()
-        if plot.isValid():
-            hole_diameter = min(plot.width(), plot.height()) * float(self._current_pie_size) * float(self._current_hole_size)
-            size = int(max(dp(72), min(hole_diameter * 0.96, dp(124))))
-        else:
-            size = dp(74)
-        if plot.isValid():
-            cx = int(plot.center().x())
-            cy = int(plot.center().y())
-        else:
-            cx = self.width() // 2
-            cy = self.height() // 2
-        self._center_card.setGeometry(cx - size // 2, cy - size // 2, size, size)
-        title_pt = max(7, min(10, int(size * 0.12)))
-        value_pt = max(9, min(12, int(size * 0.15)))
-
-        title_font = QFont(self._center_title.font())
-        value_font = QFont(self._center_value.font())
-        title_font.setPointSize(title_pt)
-        value_font.setPointSize(value_pt)
-        self._center_title.setFont(title_font)
-        self._center_value.setFont(value_font)
-
-        # Shrink text slightly if it would clip inside the center hole.
-        available_w = max(dp(36), size - (2 * int(self._center_hpad)) - dp(4))
-        for _ in range(8):
-            t_w = QFontMetrics(self._center_title.font()).horizontalAdvance(self._center_title.text())
-            v_w = QFontMetrics(self._center_value.font()).horizontalAdvance(self._center_value.text())
-            if t_w <= available_w and v_w <= available_w:
-                break
-            if value_pt > 7:
-                value_pt -= 1
-                value_font.setPointSize(value_pt)
-                self._center_value.setFont(value_font)
-                continue
-            if title_pt > 6:
-                title_pt -= 1
-                title_font.setPointSize(title_pt)
-                self._center_title.setFont(title_font)
-                continue
-            break
-        self._center_card.setStyleSheet("QFrame { background: transparent; border: none; }")
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._layout_overlay_ui()
-
-    def closeEvent(self, event) -> None:  # noqa: N802
-        self._watch_outside_clicks(False)
-        super().closeEvent(event)
-
-    def eventFilter(self, watched, event) -> bool:  # noqa: ANN001
-        if self._level == self._LEVEL_SETS:
-            return super().eventFilter(watched, event)
-        if event is None or event.type() not in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease):
-            return super().eventFilter(watched, event)
-
-        gpos = self._event_global_pos(event)
-        if gpos is None:
-            return super().eventFilter(watched, event)
-
-        local = self.mapFromGlobal(gpos)
-        if not self.rect().contains(local):
-            self._rebuild_sets_level()
-        return super().eventFilter(watched, event)
-
-    def mousePressEvent(self, event) -> None:  # noqa: N802
-        super().mousePressEvent(event)
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover = -1
+        self.update()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        super().mouseReleaseEvent(event)
-        if event.button() != Qt.LeftButton:
-            return
-        if self._level == self._LEVEL_SETS:
-            return
-        # Ignore release right after a successful slice click.
-        if (time.monotonic() - float(self._last_slice_click_ts)) < 0.18:
-            return
-        if self._point_hits_donut_ring(event.position()):
-            return
-        self._rebuild_sets_level()
+        idx = self._row_at(event.position().y())
+        if event.button() == Qt.LeftButton and idx >= 0 and self.clickable:
+            self._on_click(idx)
 
-    def _event_global_pos(self, event) -> Any | None:  # noqa: ANN401
-        if hasattr(event, "globalPosition"):
-            return event.globalPosition().toPoint()
-        if hasattr(event, "globalPos"):
-            return event.globalPos()
-        try:
-            return QCursor.pos()
-        except Exception:
-            return None
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if not self.rows:
+            return
+        c = _theme.C
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        row_h = dp(self.ROW_H)
+        total = sum(n for _i, _l, n in self.rows) or 1
+        peak = max(n for _i, _l, n in self.rows) or 1
+        icon_w = dp(26) if any(not icon.isNull() for icon, _l, _n in self.rows) else 0
+        label_x, label_w, num_w = dp(4) + icon_w, dp(100), dp(92)
+        bar_x = label_x + label_w
+        bar_w = max(dp(20), self.width() - bar_x - num_w)
+        fm = QFontMetrics(self.font())
+        for i, (icon, label, n) in enumerate(self.rows):
+            y = i * row_h
+            if i == self._hover and self.clickable:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(c["bg_mid"]))
+                p.drawRoundedRect(QRectF(0, y + 1, self.width(), row_h - 2), dp(6), dp(6))
+            if not icon.isNull():
+                icon.paint(p, QRect(dp(4), y + (row_h - dp(18)) // 2, dp(18), dp(18)))
+            p.setPen(QColor(c["text"]))
+            p.drawText(QRect(label_x, y, label_w - dp(6), row_h), Qt.AlignVCenter | Qt.AlignLeft,
+                       fm.elidedText(label, Qt.ElideRight, label_w - dp(6)))
+            track = QRectF(bar_x, y + row_h / 2 - dp(4), bar_w, dp(8))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(c["bg_input"]))
+            p.drawRoundedRect(track, dp(4), dp(4))
+            fill = QColor(c["accent"])
+            p.setBrush(fill.lighter(120) if i == self._hover else fill)
+            p.drawRoundedRect(QRectF(bar_x, track.y(), max(dp(4), bar_w * n / peak), dp(8)), dp(4), dp(4))
+            p.setPen(QColor(c["text"]))
+            p.drawText(QRect(bar_x + bar_w, y, dp(42), row_h), Qt.AlignVCenter | Qt.AlignRight, str(n))
+            p.setPen(QColor(c["text_dim"]))
+            p.drawText(QRect(bar_x + bar_w + dp(46), y, dp(38), row_h), Qt.AlignVCenter | Qt.AlignRight,
+                       f"{100 * n / total:.0f}%")
+        p.end()
 
-    def _point_hits_donut_ring(self, pos: QPointF) -> bool:
-        plot = self.chart().plotArea()
-        if not plot.isValid():
-            return False
-        cx = float(plot.center().x())
-        cy = float(plot.center().y())
-        dx = float(pos.x()) - cx
-        dy = float(pos.y()) - cy
-        dist = (dx * dx + dy * dy) ** 0.5
-        outer_r = (min(float(plot.width()), float(plot.height())) * float(self._current_pie_size)) / 2.0
-        inner_r = outer_r * float(self._current_hole_size)
-        return inner_r <= dist <= outer_r
 
-    def _prepare_series(self, title: str) -> None:
-        chart = self.chart()
-        chart.removeAllSeries()
-        chart.setTitle(title)
-        chart.legend().setVisible(False)
-        chart.setMargins(QMargins(dp(34), dp(10), dp(34), dp(10)))
+class _RuneSetBars(QFrame):
+    """Rune sets as ranked bars, largest first; a click drills down: set -> slots -> main stats."""
 
-        series = QPieSeries()
-        self._current_hole_size = 0.30
-        series.setHoleSize(self._current_hole_size)
-        if self._level == self._LEVEL_SETS:
-            pie_size = 0.64
-        elif self._level == self._LEVEL_SLOTS:
-            pie_size = 0.68
+    def __init__(self, runes: List[Rune], parent=None):
+        super().__init__(parent)
+        c = _theme.C
+        self.setObjectName("runeSetBars")
+        self.setStyleSheet(
+            f"QFrame#runeSetBars {{ background: {c['card_bg']}; border: 1px solid {c['card_border']}; border-radius: {dp(8)}px; }}"
+            "QLabel, QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }"
+        )
+        self._all = list(runes or [])
+        self._stack: List[Tuple[str, List[Rune]]] = []  # drill path: (label, runes)
+        self._groups: List[List[Rune]] = []
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(dp(14), dp(10), dp(10), dp(8))
+        lay.setSpacing(dp(4))
+        head = QHBoxLayout()
+        self._title = QLabel()
+        self._title.setStyleSheet(f"color: {c['text']}; font-size: 12pt; font-weight: 700;")
+        head.addWidget(self._title, 1)
+        self._total = QLabel()
+        self._total.setStyleSheet(f"color: {c['text_dim']};")
+        head.addWidget(self._total)
+        lay.addLayout(head)
+        sub = QHBoxLayout()
+        self._back = QPushButton()
+        self._back.setStyleSheet(
+            f"QPushButton {{ background: transparent; border: none; color: {c['accent']}; padding: 0px {dp(2)}px;"
+            f" min-height: 0px; font-size: 10pt; font-weight: 600; }} QPushButton:hover {{ color: {c['text']}; }}"
+        )
+        self._back.setCursor(Qt.PointingHandCursor)
+        self._back.clicked.connect(self._go_back)
+        sub.addWidget(self._back)
+        self._hint = QLabel()
+        self._hint.setStyleSheet(f"color: {c['text_dim']}; font-size: 10pt;")
+        sub.addWidget(self._hint, 1)
+        lay.addLayout(sub)
+        self._bars = _BarRows(self._drill)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(self._bars)
+        lay.addWidget(scroll, 1)
+        self._rebuild()
+
+    def _rebuild(self) -> None:
+        runes = self._stack[-1][1] if self._stack else self._all
+        level = len(self._stack)
+        groups: dict[Any, List[Rune]] = {}
+        if level == 0:
+            for r in runes:
+                groups.setdefault(int(r.set_id or 0), []).append(r)
+            ranked = sorted(groups.items(), key=lambda kv: -len(kv[1]))
+            rows = [(_rune_set_icon_cached(str(_ASSETS), sid), SET_NAMES.get(sid, f"Set {sid}"), lst) for sid, lst in ranked]
+            title = tr("overview.set_dist_chart")
+        elif level == 1:
+            for r in runes:
+                groups.setdefault(int(r.slot_no or 0), []).append(r)
+            rows = [(QIcon(), f"{tr('ui.slot')} {slot}", groups[slot]) for slot in range(1, 7) if slot in groups]
+            title = tr("overview.set_slot_dist_chart", name=self._stack[0][0])
         else:
-            pie_size = 0.72
-        self._current_pie_size = float(pie_size)
-        series.setPieSize(pie_size)
-        series.setLabelsVisible(True)
-        series.hovered.connect(self._on_slice_hovered)
-        series.clicked.connect(self._on_slice_clicked)
+            for r in runes:
+                groups.setdefault(_mainstat_key(int(r.pri_eff[0] if r.pri_eff else 0)), []).append(r)
+            rows = [(QIcon(), key, lst) for key, lst in sorted(groups.items(), key=lambda kv: -len(kv[1]))]
+            title = tr("overview.slot_mainstat_dist_chart", name=self._stack[0][0], slot=self._stack[1][0])
+        self._groups = [lst for _icon, _label, lst in rows]
+        self._bars.set_rows([(icon, label, len(lst)) for icon, label, lst in rows], clickable=level < 2)
+        self._title.setText(title)
+        self._total.setText(tr("overview.drill_center_count", count=len(runes)))
+        self._back.setVisible(level > 0)
+        self._back.setText("‹ " + (self._stack[-2][0] if level > 1 else tr("overview.drill_center_sets")))
+        self._hint.setText(tr("overview.drill_hint_sets") if level == 0 else tr("overview.drill_hint_slots") if level == 1 else "")
 
-        chart.addSeries(series)
-        self._series = series
-        self._slice_meta.clear()
-        self._hovered_slice = None
-        self._refresh_overlay_texts()
-        self._animate_transition()
+    def _drill(self, idx: int) -> None:
+        label = self._bars.rows[idx][1]
+        # slot rows read "Slot 2": keep just the number for the main-stat title
+        self._stack.append((label.split()[-1] if self._stack else label, self._groups[idx]))
+        self._rebuild()
 
-    def _append_slice(self, label: str, count: int, color_hex: str, payload: dict[str, Any]) -> None:
-        if self._series is None:
-            return
-        if int(count) <= 0:
-            return
-        slc = self._series.append(label, float(count))
-        base = QColor(color_hex)
-        slc.setColor(base)
-        slc.setLabelPosition(QPieSlice.LabelOutside)
-        slc.setLabelArmLengthFactor(0.12)
-        slc.setLabelColor(QColor(_theme.C["chart_text"]))
-        slc.setBorderColor(QColor(255, 255, 255, 45))
-        slc.setBorderWidth(1.2)
-        slc.setLabelVisible(True)
-        self._slice_meta[id(slc)] = {"payload": payload, "base_color": base}
+    def _go_back(self) -> None:
+        self._stack.pop()
+        self._rebuild()
 
-    def _watch_outside_clicks(self, enabled: bool) -> None:
-        # An app-wide filter sees every event of the whole UI, so it is only installed
-        # while drilled down (a click outside the donut then returns to the set level).
-        app = QApplication.instance()
-        if app is None or bool(enabled) == self._watching_outside_clicks:
-            return
-        if enabled:
-            app.installEventFilter(self)
-        else:
-            app.removeEventFilter(self)
-        self._watching_outside_clicks = bool(enabled)
-
-    def _rebuild_sets_level(self) -> None:
-        self._level = self._LEVEL_SETS
-        self._watch_outside_clicks(False)
-        self._context_label = ""
-        self._active_slot = 0
-        self._active_runes = list(self._all_runes)
-        self._prepare_series(tr("overview.set_dist_chart"))
-
-        by_set: dict[int, List[Rune]] = {}
-        for rune in self._all_runes:
-            sid = int(rune.set_id or 0)
-            by_set.setdefault(sid, []).append(rune)
-
-        ranked = sorted(by_set.items(), key=lambda kv: len(kv[1]), reverse=True)
-        top = ranked[:10]
-        top_ids = {sid for sid, _ in top}
-        other_runes: List[Rune] = []
-        for sid, lst in ranked:
-            if sid not in top_ids:
-                other_runes.extend(lst)
-
-        for idx, (sid, lst) in enumerate(top):
-            set_name = SET_NAMES.get(int(sid), f"Set {int(sid)}")
-            self._append_slice(
-                f"{set_name} ({len(lst)})",
-                len(lst),
-                self._palette[idx % len(self._palette)],
-                {"next": self._LEVEL_SLOTS, "runes": list(lst), "context": set_name},
-            )
-
-        if other_runes:
-            self._append_slice(
-                tr("overview.other", count=len(other_runes)),
-                len(other_runes),
-                "#7f8c8d",
-                {"next": self._LEVEL_SLOTS, "runes": list(other_runes), "context": tr("overview.other_sets")},
-            )
-
-    def _rebuild_slots_level(self, runes: List[Rune], context_label: str) -> None:
-        self._level = self._LEVEL_SLOTS
-        self._watch_outside_clicks(True)
-        self._context_label = str(context_label)
-        self._active_slot = 0
-        self._active_runes = list(runes)
-        self._prepare_series(tr("overview.set_slot_dist_chart", name=self._context_label))
-
-        counts: Counter = Counter(int(r.slot_no or 0) for r in runes if int(r.slot_no or 0) > 0)
-        for slot in range(1, 7):
-            count = int(counts.get(slot, 0))
-            if count <= 0:
-                continue
-            self._append_slice(
-                f"{tr('ui.slot')} {slot} ({count})",
-                count,
-                self._palette[(slot - 1) % len(self._palette)],
-                {
-                    "next": self._LEVEL_MAIN,
-                    "runes": [r for r in runes if int(r.slot_no or 0) == slot],
-                    "slot": int(slot),
-                    "context": self._context_label,
-                },
-            )
-
-    def _rebuild_mainstat_level(self, runes: List[Rune], context_label: str, slot: int) -> None:
-        self._level = self._LEVEL_MAIN
-        self._watch_outside_clicks(True)
-        self._context_label = str(context_label)
-        self._active_slot = int(slot)
-        self._active_runes = list(runes)
-        self._prepare_series(tr("overview.slot_mainstat_dist_chart", name=self._context_label, slot=int(slot)))
-
-        counts: Counter = Counter()
-        for rune in runes:
-            stat_id = int(rune.pri_eff[0] if rune.pri_eff else 0)
-            if stat_id <= 0:
-                continue
-            counts[stat_id] += 1
-        ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
-
-        for idx, (stat_id, count) in enumerate(ranked):
-            label = f"{_mainstat_key(stat_id)} ({int(count)})"
-            self._append_slice(
-                label,
-                int(count),
-                self._palette[idx % len(self._palette)],
-                {"next": "", "runes": [], "slot": int(slot), "context": self._context_label},
-            )
-
-    def _apply_hover_style(self, slc: QPieSlice, active: bool) -> None:
-        meta = self._slice_meta.get(id(slc))
-        if not meta:
-            return
-        base_color = meta["base_color"]
-        if active:
-            slc.setColor(base_color.lighter(125))
-            slc.setExploded(True)
-            slc.setExplodeDistanceFactor(0.08)
-        else:
-            slc.setColor(base_color)
-            slc.setExploded(False)
-            slc.setExplodeDistanceFactor(0.0)
-
-    def _on_slice_hovered(self, slc: QPieSlice, state: bool) -> None:
-        if state:
-            if self._hovered_slice is not None and self._hovered_slice is not slc:
-                self._apply_hover_style(self._hovered_slice, False)
-            self._hovered_slice = slc
-            self._apply_hover_style(slc, True)
-            label = str(slc.label() or "").split(" (", 1)[0].strip()
-            pct = float(slc.percentage() or 0.0) * 100.0
-            self._update_center_text(label, f"{pct:.1f}%")
-        else:
-            self._apply_hover_style(slc, False)
-            if self._hovered_slice is slc:
-                self._hovered_slice = None
-            title, value = self._base_center_text()
-            self._update_center_text(title, value)
-
-    def _on_slice_clicked(self, slc: QPieSlice) -> None:
-        self._last_slice_click_ts = time.monotonic()
-        meta = self._slice_meta.get(id(slc))
-        if not meta:
-            return
-        payload = meta.get("payload") or {}
-        nxt = str(payload.get("next") or "")
-        runes = list(payload.get("runes") or [])
-        context_label = str(payload.get("context") or "")
-        if nxt == self._LEVEL_SLOTS:
-            self._rebuild_slots_level(runes, context_label)
-            return
-        if nxt == self._LEVEL_MAIN:
-            self._rebuild_mainstat_level(runes, context_label, int(payload.get("slot") or 0))
-            return
 
 # ------------------------------------------------------------
 # Overview widget
@@ -1208,7 +906,7 @@ class OverviewWidget(QWidget):
 
         # placeholders for charts
         self._rune_eff_view: QChartView | None = None
-        self._rune_set_view: QChartView | None = None
+        self._rune_set_view: QWidget | None = None
         self._art_eff_view: QChartView | None = None
 
     # -- public API ------------------------------------
@@ -1302,7 +1000,6 @@ class OverviewWidget(QWidget):
         self._rune_eff_view = self._build_rune_eff_chart(rune_items)
         self._rune_set_view = self._build_rune_set_chart(filtered_runes)
         self._art_eff_view = self._build_art_eff_chart(art_items)
-        self._rune_set_view.setMinimumHeight(dp(300))
         self._rune_set_host_layout.addWidget(self._rune_set_view, 1)
 
         self._grid.addWidget(self._rune_eff_view, 0, 0, 1, 2)
@@ -1441,8 +1138,8 @@ class OverviewWidget(QWidget):
             zoom_callback=self._change_top_n,
         )
 
-    def _build_rune_set_chart(self, runes: List[Rune]) -> QChartView:
-        return _RuneSetDrilldownChartView(runes)
+    def _build_rune_set_chart(self, runes: List[Rune]) -> QWidget:
+        return _RuneSetBars(runes)
 
     def _build_art_eff_chart(self, items: List[Tuple[float, Artifact]]) -> QChartView:
         top_n = int(self._top_n_combo.currentData() or 400)
@@ -1503,52 +1200,3 @@ class OverviewWidget(QWidget):
             s.attachAxis(ax_y)
 
         return _IndexedLineChartView(chart, entries, zoom_callback=self._change_top_n)
-
-    def _build_pool_pie_chart(self, title: str, rows: List[Tuple[str, int, str]]) -> QChartView:
-        chart = _make_chart(title)
-        chart.legend().setVisible(True)
-        series = QPieSeries()
-        non_zero = [(label, int(count), color) for label, count, color in rows if int(count) > 0]
-        if not non_zero:
-            slc = series.append(tr("collection.none"), 1.0)
-            slc.setColor(QColor("#7f8c8d"))
-            slc.setLabelVisible(True)
-            chart.addSeries(series)
-            return _make_chart_view(chart)
-
-        total = float(sum(int(count) for _, count, _ in non_zero))
-        for label, count, color in non_zero:
-            text = f"{label} ({int(count)})"
-            slc = series.append(text, float(count))
-            slc.setColor(QColor(color))
-            # Keep labels readable and compact.
-            slc.setLabelVisible(total <= 1200.0)
-        chart.addSeries(series)
-        return _make_chart_view(chart)
-
-    def _build_rune_pool_chart(self, runes: List[Rune]) -> QChartView:
-        by_tier = Counter(rune_quality_tier_key(r) for r in (runes or []))
-        rows = [
-            (tr("overview.quality_legend"), int(by_tier.get("legend", 0)), "#e67e22"),
-            (tr("overview.quality_hero"), int(by_tier.get("hero", 0)), "#9b59b6"),
-            (tr("overview.quality_rare"), int(by_tier.get("rare", 0)), "#3498db"),
-            (tr("overview.quality_magic"), int(by_tier.get("magic", 0)), "#2ecc71"),
-            (tr("overview.quality_normal"), int(by_tier.get("normal", 0)), "#95a5a6"),
-            (tr("overview.quality_other"), int(by_tier.get("other", 0)), "#e74c3c"),
-        ]
-        return self._build_pool_pie_chart(tr("overview.rune_pool_dist_chart"), rows)
-
-    def _build_artifact_pool_chart(self, arts: List[Artifact]) -> QChartView:
-        by_tier = Counter(artifact_quality_tier_key(a) for a in (arts or []))
-        rows = [
-            (tr("overview.quality_legend"), int(by_tier.get("legend", 0)), "#1abc9c"),
-            (tr("overview.quality_hero"), int(by_tier.get("hero", 0)), "#4aa3ff"),
-            (tr("overview.quality_rare"), int(by_tier.get("rare", 0)), "#f39c12"),
-            (tr("overview.quality_magic"), int(by_tier.get("magic", 0)), "#2ecc71"),
-            (tr("overview.quality_normal"), int(by_tier.get("normal", 0)), "#95a5a6"),
-            (tr("overview.quality_other"), int(by_tier.get("other", 0)), "#e74c3c"),
-        ]
-        return self._build_pool_pie_chart(tr("overview.artifact_pool_dist_chart"), rows)
-
-
-

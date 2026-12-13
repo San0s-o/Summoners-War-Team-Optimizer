@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QStandardItem, QStandardItemModel
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QComboBox,
     QLabel,
@@ -37,7 +36,6 @@ from desktop_app.ui.widgets.card_grid import (
     CardDelegate,
     CardGridView,
     CardListModel,
-    draw_badge,
     draw_card_frame,
     draw_eff_bar,
     draw_portrait,
@@ -46,19 +44,10 @@ from desktop_app.ui.widgets.card_grid import (
     filter_bar,
     font,
 )
-from desktop_app.ui.widgets.selection_combos import _UnitSearchComboBox
+from desktop_app.ui.widgets import chips
 
 
 _ASSETS_UI = Path(__file__).resolve().parents[1] / "assets" / "ui"
-
-
-@lru_cache(maxsize=None)
-def _symbol_icon(type_id: int, tier: str, slug: str) -> QIcon:
-    """Element/archetype symbol in the quality's colour (flame, swirl, sword, ...)."""
-    path = _ASSETS_UI / f"conversion_{slug}_{tier}.png"
-    if slug and path.exists():
-        return QIcon(str(path))
-    return _artifact_type_icon(type_id, tier)
 
 
 def _type_text(art: Artifact) -> str:
@@ -132,7 +121,7 @@ def _build_row(art: Artifact, monster_name: str) -> _ArtRow:
         title=" · ".join(x for x in (_type_text(art), center) if x),
         quality=artifact_rank_label(rank),
         quality_colour=QColor(_RUNE_QUALITY_BORDER.get(rank, "#555555")),
-        icon=_symbol_icon(int(art.type_ or 0), _artifact_quality_tier(art), slug),
+        icon=_artifact_type_icon(int(art.type_ or 0), _artifact_quality_tier(art), art),
         main=_mainstat_text(art),
         subs=subs,
         monster_uid=int(art.occupied_id or 0),
@@ -153,12 +142,12 @@ class _ArtifactCardDelegate(CardDelegate):
 
     def paint_card(self, p: QPainter, rect, row: _ArtRow, hovered: bool, base: QFont) -> None:
         c = _theme.C
-        text, dim = QColor(c["text"]), QColor(c["text_dim"])
+        text = QColor(c["text"])
         r = draw_card_frame(p, rect, row.quality_colour, hovered)
         x, y, w = r.left(), r.top(), r.width()
 
         badge = dp(52)
-        draw_badge(p, QRectF(x, y, badge, badge), row.icon, row.quality_colour, icon_scale=0.85)
+        row.icon.paint(p, QRectF(x - dp(4), y - dp(4), badge + dp(8), badge + dp(8)).toRect())
         tx = x + badge + dp(10)
         right_w = dp(48)
         draw_text(p, QRectF(tx, y, w - badge - dp(10) - right_w, badge / 2), row.title, font(base, 1.5, True), text)
@@ -201,6 +190,15 @@ class _ArtifactCardDelegate(CardDelegate):
         draw_eff_bar(p, QRectF(x, r.bottom() - bar_h, w, bar_h), row.eff)
 
 
+_ELEMENTS = ("fire", "water", "wind", "light", "dark")
+_ARCHETYPES = ("attack", "defense", "hp", "support")
+_QUALITIES = (5, 4, 3)
+
+
+def _main_focus(art: Artifact) -> str:
+    return ARTIFACT_MAIN_FOCUS_BY_EFFECT_ID.get(int(art.pri_effect[0] or 0), "") if art.pri_effect else ""
+
+
 class ArtifactOptimizationWidget(QWidget):
     def __init__(
         self,
@@ -211,7 +209,6 @@ class ArtifactOptimizationWidget(QWidget):
         super().__init__(parent)
         self._account: Optional[AccountData] = None
         self._monster_name_fn = monster_name_fn
-        self._updating_filters = False
         self._search_text: str = ""
         self._rows: List[_ArtRow] = []
 
@@ -223,38 +220,35 @@ class ArtifactOptimizationWidget(QWidget):
         self._search_box.textChanged.connect(self._on_search_changed)
         filter_frame, search_row, fb = filter_bar(self._search_box)
 
-        def _dim_label() -> QLabel:
-            lbl = QLabel("")
-            fb.addWidget(lbl)
-            return lbl
-
-        self.lbl_filter_type = _dim_label()
-        self.combo_filter_type = QComboBox()
-        self.combo_filter_type.setMinimumWidth(dp(120))
-        self.combo_filter_type.currentIndexChanged.connect(self._on_filters_changed)
-        fb.addWidget(self.combo_filter_type)
-
-        self.lbl_filter_monster = _dim_label()
-        self.combo_filter_monster = _UnitSearchComboBox()
-        self.combo_filter_monster.setMinimumWidth(dp(200))
-        self.combo_filter_monster.currentIndexChanged.connect(self._on_filters_changed)
-        fb.addWidget(self.combo_filter_monster)
-
-        self.lbl_sort = _dim_label()
+        self.lbl_sort = QLabel("")
+        search_row.addWidget(self.lbl_sort)
         self.combo_sort = QComboBox()
         self.combo_sort.setMinimumWidth(dp(140))
-        self.combo_sort.currentIndexChanged.connect(self._on_filters_changed)
-        fb.addWidget(self.combo_sort)
-
-        self.btn_reset_filters = QPushButton("")
-        self.btn_reset_filters.setProperty("ghost", True)
-        self.btn_reset_filters.clicked.connect(self._on_reset_filters)
-        search_row.addWidget(self.btn_reset_filters)
-
-        fb.addStretch(1)
+        self.combo_sort.currentIndexChanged.connect(self.refresh)
+        search_row.addWidget(self.combo_sort)
         search_row.addStretch(1)
         self.lbl_info = QLabel("")
         search_row.addWidget(self.lbl_info)
+        self.btn_reset_filters = chips.chip(search_row, on_toggle=self._on_reset_filters, checkable=False)
+        policy = self.btn_reset_filters.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.btn_reset_filters.setSizePolicy(policy)
+
+        flow = chips.FlowLayout(spacing=dp(6))
+        fb.addLayout(flow, 1)
+        self._type_chips = {t: chips.chip(flow, "", self.refresh) for t in (1, 2)}
+        chips.divider(flow)
+        self._center_chips = {}
+        for slug in _ELEMENTS + _ARCHETYPES:
+            if slug == "attack":
+                chips.divider(flow)
+            self._center_chips[slug] = chips.chip(flow, "", self.refresh, icon=_center_icon(slug))
+        chips.divider(flow)
+        self._main_chips = {k: chips.chip(flow, k, self.refresh) for k in ("HP", "ATK", "DEF")}
+        chips.divider(flow)
+        self._quality_chips = {q: chips.chip(flow, artifact_rank_label(q), self.refresh) for q in _QUALITIES}
+        chips.divider(flow)
+        self._inventory_chip = chips.chip(flow, "", self.refresh)
         layout.addWidget(filter_frame)
 
         self.view = CardGridView(min_card_width=dp(380), card_height=dp(248))
@@ -266,10 +260,13 @@ class ArtifactOptimizationWidget(QWidget):
         self.retranslate()
 
     def retranslate(self) -> None:
-        self.lbl_filter_type.setText(tr("art_opt.filter_type"))
-        self.lbl_filter_monster.setText(tr("art_opt.filter_monster"))
         self.lbl_sort.setText(tr("rune_opt.sort_label"))
         self.btn_reset_filters.setText(tr("art_opt.filter_reset"))
+        self._type_chips[1].setText(tr("art_opt.type_attribute"))
+        self._type_chips[2].setText(tr("art_opt.type_type"))
+        for slug, btn in self._center_chips.items():
+            btn.setText(tr(f"art_opt.center.{slug}"))
+        self._inventory_chip.setText(tr("rune_opt.filter_inventory"))
         self._search_box.setPlaceholderText(tr("art_opt.search_placeholder"))
         current_sort = max(0, self.combo_sort.currentIndex())
         self.combo_sort.blockSignals(True)
@@ -287,66 +284,29 @@ class ArtifactOptimizationWidget(QWidget):
             _build_row(a, name_fn(int(a.occupied_id or 0)) if int(a.occupied_id or 0) > 0 else "")
             for a in (account.artifacts if account else [])
         ]
-        self._populate_filters()
+        # hide chips nobody could match
+        centers = {_artifact_center_slug(r.art) for r in self._rows}
+        for slug, btn in self._center_chips.items():
+            btn.setHidden(bool(self._rows) and slug not in centers)
+        qualities = {_rank(r.art) for r in self._rows}
+        for q, btn in self._quality_chips.items():
+            btn.setHidden(bool(self._rows) and q not in qualities)
         self.refresh()
 
-    def _on_filters_changed(self, _index: int) -> None:
-        if self._updating_filters:
-            return
-        self.refresh()
+    def _all_chips(self) -> List[QPushButton]:
+        return [*self._type_chips.values(), *self._center_chips.values(), *self._main_chips.values(),
+                *self._quality_chips.values(), self._inventory_chip]
 
     def _on_reset_filters(self) -> None:
-        self._updating_filters = True
-        self.combo_filter_type.blockSignals(True)
-        self.combo_filter_monster.blockSignals(True)
-        try:
-            self.combo_filter_type.setCurrentIndex(0)
-            self.combo_filter_monster.set_filter_suspended(True)
-            self.combo_filter_monster.setCurrentIndex(0)
-            self.combo_filter_monster.set_filter_suspended(False)
-            self.combo_filter_monster._reset_search_field()
-        finally:
-            self.combo_filter_type.blockSignals(False)
-            self.combo_filter_monster.blockSignals(False)
-            self._updating_filters = False
+        chips.uncheck_all(self._all_chips())
+        self._search_box.blockSignals(True)
+        self._search_box.clear()
+        self._search_box.blockSignals(False)
+        self._search_text = ""
         self.refresh()
 
-    def _populate_filters(self) -> None:
-        current_type = int(self.combo_filter_type.currentData() or 0)
-        current_monster_uid = int(self.combo_filter_monster.currentData(Qt.UserRole) or 0)
-
-        monster_model = QStandardItemModel()
-        all_item = QStandardItem(tr("art_opt.filter_all"))
-        all_item.setData(0, Qt.UserRole)
-        monster_model.appendRow(all_item)
-        for uid, name in sorted({(r.monster_uid, r.monster) for r in self._rows if r.monster_uid}, key=lambda x: x[1]):
-            item = QStandardItem(name)
-            item.setData(uid, Qt.UserRole)
-            monster_model.appendRow(item)
-
-        self._updating_filters = True
-        self.combo_filter_type.blockSignals(True)
-        self.combo_filter_monster.blockSignals(True)
-        try:
-            self.combo_filter_type.clear()
-            self.combo_filter_type.addItem(tr("art_opt.filter_all"), 0)
-            self.combo_filter_type.addItem(tr("art_opt.type_attribute"), 1)
-            self.combo_filter_type.addItem(tr("art_opt.type_type"), 2)
-            idx_type = self.combo_filter_type.findData(current_type)
-            self.combo_filter_type.setCurrentIndex(idx_type if idx_type >= 0 else 0)
-
-            self.combo_filter_monster.set_filter_suspended(True)
-            self.combo_filter_monster.set_source_model(monster_model)
-            idx_monster = self.combo_filter_monster.findData(current_monster_uid, role=Qt.UserRole)
-            self.combo_filter_monster.setCurrentIndex(idx_monster if idx_monster >= 0 else 0)
-            self.combo_filter_monster.set_filter_suspended(False)
-            self.combo_filter_monster._sync_line_edit_to_current()
-        finally:
-            self.combo_filter_type.blockSignals(False)
-            self.combo_filter_monster.blockSignals(False)
-            self._updating_filters = False
-
-    def refresh(self) -> None:
+    def refresh(self, *_args) -> None:
+        self.btn_reset_filters.setVisible(bool(self._search_text) or any(b.isChecked() for b in self._all_chips()))
         if not self._account:
             self.lbl_info.setText(tr("art_opt.hint_no_import"))
             self.model.set_rows([])
@@ -356,13 +316,19 @@ class ArtifactOptimizationWidget(QWidget):
             self.model.set_rows([])
             return
 
-        selected_type = int(self.combo_filter_type.currentData() or 0)
-        selected_uid = int(self.combo_filter_monster.currentData(Qt.UserRole) or 0)
+        types = chips.checked(self._type_chips)
+        centers = chips.checked(self._center_chips)
+        mains = chips.checked(self._main_chips)
+        qualities = chips.checked(self._quality_chips)
+        inventory = self._inventory_chip.isChecked()
         needle = self._search_text
         rows = [
             r for r in self._rows
-            if (selected_type <= 0 or int(r.art.type_ or 0) == selected_type)
-            and (selected_uid <= 0 or r.monster_uid == selected_uid)
+            if (not types or int(r.art.type_ or 0) in types)
+            and (not centers or _artifact_center_slug(r.art) in centers)
+            and (not mains or _main_focus(r.art) in mains)
+            and (not qualities or _rank(r.art) in qualities)
+            and (not inventory or not r.monster_uid)
             and (not needle or needle in r.search)
         ]
         _key, key_fn, descending = _SORTS[max(0, self.combo_sort.currentIndex())]
@@ -370,8 +336,6 @@ class ArtifactOptimizationWidget(QWidget):
 
         if not rows:
             self.lbl_info.setText(tr("art_opt.hint_no_filter_rows"))
-        elif len(rows) == len(self._rows):
-            self.lbl_info.setText(tr("art_opt.count", n=len(rows)))
         else:
             self.lbl_info.setText(tr("art_opt.count_filtered", shown=len(rows), total=len(self._rows)))
         self.model.set_rows(rows)
@@ -380,3 +344,9 @@ class ArtifactOptimizationWidget(QWidget):
     def _on_search_changed(self, text: str) -> None:
         self._search_text = text.strip().lower()
         self.refresh()
+
+
+def _center_icon(slug: str) -> QIcon:
+    """Small element/archetype symbol (legend colour) for the filter chips."""
+    path = _ASSETS_UI / f"artifact_symbol_{slug}_legend.png"
+    return QIcon(str(path)) if path.exists() else QIcon()

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
 
-from PySide6.QtCore import Qt, QSize, Signal
+from PySide6.QtCore import QModelIndex, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -157,6 +158,16 @@ class SingleTeamOrderEditor(QWidget):
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(dp(6))
 
+        # The list order IS the turn order; say so, the numbers and arrows make it editable at a glance.
+        list_col = QWidget()
+        list_lay = QVBoxLayout(list_col)
+        list_lay.setContentsMargins(0, 0, 0, 0)
+        list_lay.setSpacing(dp(4))
+        hint = QLabel(tr("order.turn_hint"))
+        hint.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: 10pt;")
+        list_lay.addWidget(hint)
+        list_lay.addWidget(self._team_list_stack, 1)
+
         has_advanced = self._show_speed_lead_controls or self._show_turn_effect_controls
         self._speed_lead_stack: QStackedWidget | None = None
         self._turn_effect_stack: QStackedWidget | None = None
@@ -165,7 +176,7 @@ class SingleTeamOrderEditor(QWidget):
             top_split = QHBoxLayout()
             top_split.setContentsMargins(0, 0, 0, 0)
             top_split.setSpacing(dp(8))
-            top_split.addWidget(self._team_list_stack, 1)
+            top_split.addWidget(list_col, 1)
 
             advanced_col_widget = QWidget()
             advanced_col_widget.setObjectName("teamAdvancedCard")
@@ -186,7 +197,7 @@ class SingleTeamOrderEditor(QWidget):
 
             right.addLayout(top_split, 1)
         else:
-            right.addWidget(self._team_list_stack, 1)
+            right.addWidget(list_col, 1)
 
         outer.addLayout(right, 1)
 
@@ -714,6 +725,22 @@ class SingleTeamOrderEditor(QWidget):
         row_layout.setContentsMargins(dp(8), dp(6), dp(6), dp(6))
         row_layout.setSpacing(dp(8))
 
+        handle = QLabel("⠿")
+        handle.setCursor(Qt.OpenHandCursor)
+        handle.setToolTip(tr("order.turn_hint"))
+        handle.setStyleSheet(f"color: {c['text_dim']}; font-size: 15pt;")
+        row_layout.addWidget(handle, 0, Qt.AlignVCenter)
+        badge = QLabel()
+        badge.setObjectName("turnBadge")
+        badge.setFixedSize(dp(28), dp(28))
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setToolTip(tr("order.turn_badge"))
+        badge.setStyleSheet(
+            f"QLabel#turnBadge {{ background: {c['highlight_bg']}; color: {c['accent']}; border: 1px solid {c['accent']};"
+            f" border-radius: {dp(14)}px; font-weight: 700; font-size: 11pt; }}"
+        )
+        row_layout.addWidget(badge, 0, Qt.AlignVCenter)
+
         icon_lbl = QLabel()
         icon = self._unit_icon_fn(uid)
         if not icon.isNull():
@@ -758,6 +785,14 @@ class SingleTeamOrderEditor(QWidget):
 
         row_layout.addWidget(tick_widget, 0, Qt.AlignVCenter)
         row_layout.addStretch(1)
+        for arrow, delta, tip in (("▲", -1, "order.move_up"), ("▼", 1, "order.move_down")):
+            btn = QToolButton()
+            btn.setText(arrow)
+            btn.setToolTip(tr(tip))
+            btn.setAutoRaise(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _c=False, t=int(team_idx), u=int(uid), d=delta: self._move_unit(t, u, d))
+            row_layout.addWidget(btn, 0, Qt.AlignVCenter)
 
         row_min_height = max(row_widget.sizeHint().height(), dp(72))
         row_widget.setMinimumHeight(row_min_height)
@@ -782,10 +817,33 @@ class SingleTeamOrderEditor(QWidget):
             it.setSizeHint(QSize(0, int(row_min_height)))
             lw.setItemWidget(it, row_widget)
         self._team_order_lists.append(lw)
+        model = lw.model()
+        for sig in (model.rowsMoved, model.rowsInserted, model.layoutChanged):
+            sig.connect(lambda *_a, _lw=lw: QTimer.singleShot(0, lambda: self._renumber(_lw)))
+        self._renumber(lw)
         lw.currentItemChanged.connect(
             lambda current, _prev, _lw=lw: self._on_team_list_item_changed(_lw, current)
         )
         return lw
+
+    def _renumber(self, lw: QListWidget) -> None:
+        for row in range(lw.count()):
+            widget = lw.itemWidget(lw.item(row))
+            badge = widget.findChild(QLabel, "turnBadge") if widget is not None else None
+            if badge is not None:
+                badge.setText(str(row + 1))
+
+    def _move_unit(self, team_idx: int, uid: int, delta: int) -> None:
+        lw = self._team_order_lists[int(team_idx)]
+        rows = [int(lw.item(i).data(Qt.UserRole) or 0) for i in range(lw.count())]
+        row = rows.index(int(uid))
+        dest = row + int(delta)
+        if not 0 <= dest < lw.count():
+            return
+        # moveRow keeps the row widgets (takeItem/insertItem would delete them); "before row" semantics.
+        lw.model().moveRow(QModelIndex(), row, QModelIndex(), dest + 1 if delta > 0 else dest)
+        lw.setCurrentRow(dest)
+        self._renumber(lw)
 
     def _on_team_spd_tick_changed(self, uid: int, source_cmb: QComboBox) -> None:
         if self._syncing_team_spd_tick:

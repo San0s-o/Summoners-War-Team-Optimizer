@@ -332,6 +332,9 @@ def on_tab_changed(window, index: int) -> None:
     tab = _resolve_active_inner_tab(window, outer_tab)
     if window._tab_needs_unit_dropdowns(tab):
         window._ensure_unit_dropdowns_populated(tab=tab)
+    if tab is getattr(window, "tab_off_optimizer_builder", None):
+        from desktop_app.ui.main_window_sections.off_optimizer_actions import refresh_decks
+        refresh_decks(window)  # the account may have changed since the deck tiles were built
     if tab is window.tab_siege_raw and bool(window._lazy_view_dirty.get("siege_raw", False)):
         window._render_siege_raw()
         window._lazy_view_dirty["siege_raw"] = False
