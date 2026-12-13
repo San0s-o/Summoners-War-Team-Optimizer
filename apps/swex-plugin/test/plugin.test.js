@@ -93,3 +93,40 @@ test('ordinary game menu responses save only validated rune statistics per monst
   assert.equal((await read()).runeset.length, 2);
   assert.deepEqual((await fs.readdir(path.dirname(target))).sort(), ['10001.json', '31214.json']);
 });
+
+test('artifact statistics stay separate and contain only aggregate effects', async (t) => {
+  const inbox = await fs.mkdtemp(path.join(os.tmpdir(), 'swto-swex-artifacts-'));
+  t.after(() => fs.rm(inbox, { recursive: true, force: true }));
+  const proxy = new EventEmitter();
+  proxy.log = (entry) => proxy.emit('logged', entry);
+  const options = { ...plugin.defaultConfig, inboxPath: inbox, enabled: true };
+  plugin.init(proxy, { Config: { Plugins: { [plugin.pluginName]: options } } });
+
+  const command = 'getUnitStatsArtifactInfo';
+  const request = { unit_master_id: 31214, request_type: 1 };
+  const response = {
+    ret_code: 0,
+    this_server_id: 6,
+    favorite_type: 0,
+    tvalue: 1780000000,
+    wizard_id: 123,
+    primary_effect: [{ slot_id: 1, effect_id: 100, count: 40, extra: true }],
+    secondary_effect: [{ slot_id: 2, effect_id: 305, count: 20 }, { slot_id: 3, effect_id: 305, count: 20 }],
+  };
+  proxy.emit(command, { ...request, favorite_type: 1 }, response);
+  proxy.emit(command, request, { ...response, primary_effect: [], secondary_effect: [] });
+  assert.deepEqual(await fs.readdir(inbox), []);
+
+  const saved = once(proxy, 'logged');
+  proxy.emit(command, request, response);
+  assert.equal((await saved)[0].type, 'success');
+  assert.deepEqual(await fs.readdir(inbox), ['artifact-stats']);
+  const result = JSON.parse(await fs.readFile(path.join(inbox, 'artifact-stats', '31214.json'), 'utf8'));
+  assert.deepEqual(result, {
+    monster_id: 31214,
+    server_id: 6,
+    observed_at: 1780000000,
+    primary_effect: [{ slot_id: 1, effect_id: 100, count: 40 }],
+    secondary_effect: [{ slot_id: 2, effect_id: 305, count: 20 }],
+  });
+});

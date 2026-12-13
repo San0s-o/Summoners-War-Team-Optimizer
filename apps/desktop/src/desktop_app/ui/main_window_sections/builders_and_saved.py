@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import List
 
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QAbstractSpinBox,
     QCheckBox,
     QComboBox,
@@ -14,7 +13,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
     QScrollArea,
     QSizePolicy,
     QSpinBox,
@@ -30,11 +28,11 @@ from desktop_app.ui import theme as _theme
 from desktop_app.ui.siege_cards_widget import SiegeDefCardsWidget
 from desktop_app.ui.widgets.selection_combos import _UnitSearchComboBox
 from desktop_app.ui.widgets.close_button import CloseButton, close_icon
+from desktop_app.ui.widgets.rta_order_grid import RtaOrderGrid
 from desktop_app.ui.widgets.unit_slot_card import UnitSlotCard
 from desktop_app.ui.main_window_sections.off_optimizer_actions import (
     on_edit_presets as _off_on_edit_presets,
     on_optimize as _off_on_optimize,
-    on_validate as _off_on_validate,
 )
 from desktop_app.services.cloud_learning_service import delete_saved_optimization
 
@@ -437,11 +435,7 @@ def init_rta_builder_ui(window) -> None:
 
     box_layout.addLayout(top_row)
 
-    window.rta_selected_list = QListWidget()
-    window.rta_selected_list.setDragDropMode(QAbstractItemView.InternalMove)
-    window.rta_selected_list.setDefaultDropAction(Qt.MoveAction)
-    window.rta_selected_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
-    window.rta_selected_list.setIconSize(QSize(dp(54), dp(54)))
+    window.rta_selected_list = RtaOrderGrid()
     box_layout.addWidget(window.rta_selected_list)
 
     btn_row = QHBoxLayout()
@@ -529,11 +523,6 @@ def init_off_optimizer_builder_ui(window) -> None:
     btn_row = QHBoxLayout()
     btn_row.setSpacing(dp(8))
     v.addLayout(btn_row)
-
-    window.btn_validate_off_optimizer = QPushButton(tr("btn.validate_pools"))
-    window.btn_validate_off_optimizer.setEnabled(False)
-    window.btn_validate_off_optimizer.clicked.connect(lambda: _off_on_validate(window))
-    btn_row.addWidget(window.btn_validate_off_optimizer)
 
     window.btn_edit_presets_off_optimizer = QPushButton(tr("btn.builds"))
     window.btn_edit_presets_off_optimizer.setEnabled(False)

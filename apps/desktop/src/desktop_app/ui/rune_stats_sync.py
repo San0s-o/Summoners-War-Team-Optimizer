@@ -30,15 +30,18 @@ class RuneStatsSync(QObject):
         server_id = account.server_id if account else 0
         monster_ids = tuple(sorted({u.unit_master_id for u in account.units_by_id.values() if u.unit_master_id > 0})) if account else ()
         share = self.window.chk_settings_share_rune_stats.isChecked()
+        share_artifacts = self.window.chk_settings_share_artifact_stats.isChecked()
         request = server_id, monster_ids
         download = bool(monster_ids) and (request != self.last_request or monotonic() >= self.next_download)
-        if not download and not share:
+        if not download and not share and not share_artifacts:
             return
         if download:
             self.last_request = request
             self.next_download = monotonic() + 60
         data_dir = self.window.account_persistence.data_dir
-        worker = _TaskWorker(lambda: sync_rune_stats(data_dir, monster_ids, server_id, share=share, download=download))
+        worker = _TaskWorker(lambda: sync_rune_stats(
+            data_dir, monster_ids, server_id, share=share, download=download, share_artifacts=share_artifacts,
+        ))
         self.worker = worker
         worker.signals.finished.connect(self.finished)
         worker.signals.failed.connect(self.failed)

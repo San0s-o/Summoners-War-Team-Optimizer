@@ -1,6 +1,6 @@
 # SWTO – Summoners War Team Optimizer
 
-Runen-Optimierer und Team-Builder für Summoners War. Verteilt Runen und Artefakte automatisch optimal auf deine Monster – für Siege, WGB, RTA und Arena Rush.
+Runen-Optimierer und Team-Builder für Summoners War. Verteilt Runen und Artefakte auf deine Monster für Siege, World Guild Battle, RTA und Angriffsteams für Arena, Belagerung und WGK.
 
 ---
 
@@ -8,14 +8,14 @@ Runen-Optimierer und Team-Builder für Summoners War. Verteilt Runen und Artefak
 
 | Bereich | Beschreibung |
 |---|---|
-| **Account-Import** | Summoners War JSON-Export laden (z.B. via SWEX) – alle Monster, Runen und Artefakte sofort verfügbar |
+| **Account-Import** | SWEX-Export manuell als JSON laden oder beim Spiel-Login automatisch übernehmen |
 | **Übersicht** | Account-Statistiken, Runen-Effizienz-Diagramme, Set-Verteilung, Artefakt-Übersicht |
 | **Siege Builder** | Bis zu 10 Verteidigungsteams (je 3 Monster) auswählen, konfigurieren und optimieren |
 | **WGB Builder** | 5 Verteidigungsteams (je 3 Monster) für World Guild Battle |
 | **RTA Builder** | Bis zu 25 Monster per Drag & Drop in beliebiger Reihenfolge – mit aktuellem RTA-Snapshot |
-| **Arena Rush Builder** | 1 Arena-Defense (4 Monster) + bis zu 15 Offense-Teams (je 4 Monster) |
-| **Runen & Artefakte** | Tabellenansicht aller Runen (ab +12) und Artefakte mit Filter und Effizienz-Werten |
-| **Build-Presets** | Pro Monster: erlaubte Sets, Mainstats, Artefakt-Substats, Min-Stats, Priorität, Turn-Order |
+| **Off-Optimierer** | Angriffsteams zusammenstellen, gespeicherte Ingame-Decks übernehmen und die Zugreihenfolge simulieren |
+| **Runen & Artefakte** | Runen (ab +12), Artefakte und Relikte filtern und vergleichen |
+| **Build-Einstellungen** | Sets, Hauptwerte, Artefakt-Vorgaben, Mindestwerte und Zugreihenfolge festlegen |
 | **Runen-Optimierung** | Automatische Zuweisung via Constraint Solver, inkl. Artefakt-Zuweisung |
 | **Cloud Learning (Full)** | Full-Lizenzen können anonymisierte Lernmetriken und Build-Präferenzen teilen; daraus werden globale Trends geladen |
 | **Optimierungen speichern** | Ergebnisse werden gespeichert und können jederzeit eingesehen und verglichen werden |
@@ -24,16 +24,17 @@ Runen-Optimierer und Team-Builder für Summoners War. Verteilt Runen und Artefak
 
 ## Tab-Übersicht
 
-Die App ist in Gruppen-Tabs organisiert. Viele Tabs haben Unter-Tabs (Aktuell / Builder / Gespeichert):
+Die Seitenleiste führt zu den Bereichen der App. Die Team-Modi haben Unterseiten für **Aktuell**, **Builder** oder **Gespeichert**.
 
 | Gruppen-Tab | Unter-Tabs | Inhalt |
 |---|---|---|
 | **Übersicht** | – | Statistiken, Diagramme, Set-Verteilung |
 | **Siege** | Aktuell · Builder · Gespeichert | Ingame-Siege-Defs anzeigen, eigene konfigurieren, Ergebnisse ansehen |
 | **World Guild Battle** | Builder · Gespeichert | WGB-Teams konfigurieren und Ergebnisse ansehen |
-| **RTA** | Aktuell · Builder · Gespeichert | RTA-Monster anzeigen, eigene Liste erstellen, Ergebnisse ansehen |
-| **Arena Rush** | Builder · Gespeichert | Defense + Offense-Teams konfigurieren, Ergebnisse ansehen |
-| **Runen & Artefakte** | Runen · Artefakte | Filterbare Tabellen mit Effizienz-Werten |
+| **RTA** | Aktuell · Builder · Gespeichert | Ingame-RTA-Auswahl anzeigen, eine eigene Liste erstellen und Ergebnisse ansehen |
+| **Off-Optimierer** | Builder · Gespeichert | Angriffsteams für Arena, Belagerung und WGK konfigurieren und Ergebnisse ansehen |
+| **Runen & Artefakte** | Runen · Artefakte · Relikte · Farming-Prio | Ausrüstung filtern und Effizienz oder Farming-Potenzial prüfen |
+| **Monstersammlung** | – | Monster und ihre Ausrüstung anzeigen |
 | **Einstellungen** | – | Import, Lizenz, Sprache, Datenverwaltung, Updates |
 
 ---
@@ -62,13 +63,13 @@ Die App lädt `monster-catalog.json.gz` und `monster-catalog.sha256` aus dem öf
 Im Tab **Übersicht** siehst du:
 - Anzahl Monster, Runen und Artefakte
 - Runen-Effizienz-Diagramm mit Hover-Details (Strg+Scrollen ändert die Top-N-Anzeige)
-- Runen-Verteilung nach Set und Qualität
+- Runen-Set-Verteilung mit einem Klick vom Set zum Slot und zu den Hauptwerten
 - Artefakt-Effizienz
 
 ### 3. Aktuelle Aufstellungen ansehen
 
 - **Siege → Aktuell** – Deine aktuell angelegten Siege-Defs als Karten mit Runen-Details
-- **RTA → Aktuell** – Deine aktuell ausgerüsteten RTA-Monster mit Speed-Lead-Umschalter
+- **RTA → Aktuell** – Deine Ingame-RTA-Auswahl mit Speed-Lead-Umschalter
 
 ### 4. Teams zusammenstellen
 
@@ -77,27 +78,28 @@ Wechsle zum **Builder**-Unter-Tab des gewünschten Modus:
 **Siege Builder** (`Siege → Builder`)
 - Bis zu 10 Verteidigungen mit je 3 Monstern
 - Slot 1 bestimmt den Leader-Skill des Teams
-- **Aktuelle Siege-Verteidigungen übernehmen** – lädt die Ingame-Aufstellung
-- Checkbox **Runen/Artefakte nicht-optimierter Defs sperren** – sperrt Runen von Verteidigungen, die per Checkbox deaktiviert sind
+- **Aktuelle Siege-Defs übernehmen** lädt die Ingame-Aufstellung.
+- **Ausrüstung nicht angehakter Defs sperren** hält deren Runen und Artefakte aus dem verfügbaren Pool heraus.
 
 **WGB Builder** (`World Guild Battle → Builder`)
 - 5 Verteidigungen mit je 3 Monstern
 - Slot 1 bestimmt den Leader-Skill
 
 **RTA Builder** (`RTA → Builder`)
-- Bis zu 25 Monster, Reihenfolge per Drag & Drop
+- Bis zu 25 Monster als nummerierte Karten. Die Zugreihenfolge läuft von links nach rechts und lässt sich per Drag & Drop ändern.
 - **Aktuelle RTA Monster übernehmen** – lädt die Ingame-Aufstellung
 
-**Arena Rush Builder** (`Arena Rush → Builder`)
-- **Arena Defense** – 1 Team mit 4 Monstern (deine zu verteidigende Aufstellung)
-- **Arena Offense Teams** – bis zu 15 Teams mit je 4 Monstern (Checkbox „Aktiv" pro Team)
-- **Aktuelle Arena-Def übernehmen** / **Arena-Offense Decks übernehmen** – lädt Ingame-Daten
+**Off-Optimierer** (`Off-Optimierer → Builder`)
+- Wähle die Angriffsmonster und den Ausrüstungspool. Vier Monster wählen automatisch den Arena-Pool.
+- Unter **Ingame-Decks** kannst du ein gespeichertes Deck aus Arena, Belagerung oder WGK laden, sofern es im Export enthalten ist.
+- Mit **Optimieren** startest du direkt. Wenn ein Monster mit den gewählten Vorgaben nicht gebaut werden kann, zeigt das Ergebnis den Grund.
+- Die Simulation zeigt die ersten Züge. Gespeicherte Ergebnisse findest du unter **Gespeichert**.
 
-### 5. Builds konfigurieren
+### 5. Build-Einstellungen
 
-Der Button **Optimieren** funktioniert auch ohne Build-Preset. In diesem Fall bewertet der Optimizer vollständige Sets anhand deiner verfügbaren Runen, der Monsterrolle, vorhandener Set-Empfehlungen und bereits ausgerüsteter Sets. Eigene Set-Vorgaben gelten weiterhin.
+Du kannst direkt auf **Optimieren** klicken. Ohne Set-Vorgaben bewertet SWTO vollständige Sets anhand deiner verfügbaren Runen, der Monsterrolle, vorhandener Empfehlungen und bereits ausgerüsteter Sets. Eigene Set-Vorgaben gelten weiterhin.
 
-Klicke auf **Builds...** um pro Monster festzulegen:
+Mit **Build-Einstellungen** legst du Vorgaben pro Monster fest.
 
 | Einstellung | Beschreibung |
 |---|---|
@@ -107,9 +109,9 @@ Klicke auf **Builds...** um pro Monster festzulegen:
 | **Artefakte** | Attribut- und Typ-Artefakt: Fokus (HP/ATK/DEF) und bis zu 2 Substats, leer = beliebig. |
 | **Min-Stats** | Mindestwerte (z.B. Min SPD 200). Optional mit Base-Stats-Modus. |
 | **Priorität** | Niedrigere Zahl = bekommt zuerst die besten Runen aus dem Pool. |
-| **Turn-Order** | Reihenfolge pro Team (Drag & Drop). Optional SPD-Tick pro Monster für exakte Breakpoints. |
-| **Durchläufe** | Anzahl Multi-Pass-Durchläufe (1–10), stoppt vorzeitig bei keiner Verbesserung. |
-| **Qualitätsprofil** | Siehe [Qualitätsprofile](#qualitätsprofile). |
+| **Zugreihenfolge** | Nummerierte Reihenfolge pro Team. Ziehe Monster oder nutze die Pfeile neben ihnen. Ein optionaler SPD-Tick legt den Geschwindigkeitsbereich für den gewählten Modus fest. |
+
+Den Optimierungsmodus wählst du im Builder neben **Optimieren**. Siehe [Optimierungsmodi](#optimierungsmodi).
 
 ### 6. Optimieren
 
@@ -122,7 +124,7 @@ Das Ergebnis zeigt pro Monster:
 - Zugewiesene Runen (Slot 1–6) mit allen Stats
 - Zugewiesene Artefakte
 - Berechnete Endwerte (HP, ATK, DEF, SPD, CR, CD, RES, ACC)
-- Leader-Skill-Boni
+- Leader-Skill-Boni und bei vorhandener Ausgangsausrüstung einen Vorher-Nachher-Vergleich
 
 ### 7. Ergebnis speichern & vergleichen
 
@@ -139,10 +141,13 @@ Klicke auf **Speichern** im Ergebnis-Dialog. Unter dem jeweiligen **Gespeichert*
 | `Smart (KI)` | KI-gestützte Suche – schnell und in den meisten Fällen die beste Wahl |
 | `Maximum` | Exakte globale Optimierung über alle Monster gleichzeitig – langsamer, aber mathematisch optimal |
 
-### Arena Rush Besonderheiten
+## Gemeinsame Runen- und Artefaktstatistiken
 
-- Kein Multi-Pass (Durchläufe-Steuerung ist ausgeblendet)
-- Optimiert alle Offense-Teams gleichzeitig gegen die definierte Defense
+Bei laufendem SWEX übernimmt das SWTO-Plugin die Werte, wenn du im Spiel unter **Monster-Info → Statistiken** den Runen- oder Artefaktbereich auswählst. In SWTO kannst du das Teilen der aggregierten Runen- und Artefaktwerte einzeln aktivieren. Dein Account-Export bleibt lokal.
+
+Die **Build-Einstellungen** laden für Monster ohne eigene Vorgaben automatisch verfügbare Community-Vorschläge und Spielstatistiken. Violette Chips und Auswahlfelder zeigen übernommene Vorschläge an.
+
+SWTO berücksichtigt die Set-Häufigkeiten bei der Optimierung ohne vorgegebene Sets. Bestätigte Collab-Versionen und ihre Summoners-War-Gegenstücke können dieselbe Statistik nutzen. Weitere Details stehen in der [SWEX-Anleitung](apps/swex-plugin/README.md).
 
 ---
 
@@ -160,5 +165,5 @@ Die App erfordert einen gültigen Lizenz-Key. Beim ersten Start wirst du zur Ein
 ### Cloud Learning (Full-Lizenz)
 
 - Nur **Full-Lizenzen** nehmen am Cloud-Learning teil.
-- **Trial-Lizenzen** nutzen weiterhin nur lokales Lernen.
+- Bei **Trial-Lizenzen** läuft das Optimierer-Lernen lokal. Der gemeinsame Katalog für Runenstatistiken ist eine eigene Funktion.
 - Gespeichert werden nur abgeleitete Optimizer-Metriken und Build-Entscheidungen (Sets/Mainstats/Artefakte), keine kompletten Account-Dumps.

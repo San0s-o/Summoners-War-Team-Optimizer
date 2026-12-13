@@ -7,11 +7,9 @@ from typing import Dict, List
 from desktop_app.domain.models import AccountData
 from desktop_app.domain.presets import Build, BuildStore
 from desktop_app.engine.greedy_optimizer import (
-    DEFAULT_BUILD_PRIORITY_PENALTY,
     GreedyRequest,
     GreedyResult,
     GreedyUnitResult,
-    _run_pass_with_profile,
     optimize_greedy,
 )
 
@@ -301,37 +299,6 @@ def evaluate_mirror_tune(
         recommended_min_speed_by_uid=rec,
         turns=turns,
     )
-
-
-def find_unbuildable_units(
-    account: AccountData,
-    presets: BuildStore,
-    unit_ids: List[int],
-    unit_spd_leader_bonus_flat: Dict[int, int] | None = None,
-    is_cancelled: object | None = None,
-) -> Dict[int, str]:
-    """Quick per-unit check on the full pool without team speed caps: unit_id -> reason it cannot be built."""
-    req = GreedyRequest(
-        mode=OFF_OPTIMIZER_MODE,
-        unit_ids_in_order=[int(uid) for uid in unit_ids],
-        enforce_turn_order=False,
-        unit_spd_leader_bonus_flat=dict(unit_spd_leader_bonus_flat or {}),
-        is_cancelled=is_cancelled,
-    )
-    out: Dict[int, str] = {}
-    for uid in req.unit_ids_in_order:
-        if is_cancelled and is_cancelled():
-            break
-        # One unit per pass so units do not compete for the same runes.
-        for r in _run_pass_with_profile(
-            account, presets, req, [int(uid)],
-            time_limit_per_unit_s=2.0,
-            speed_hard_priority=False,
-            build_priority_penalty=DEFAULT_BUILD_PRIORITY_PENALTY,
-        ):
-            if not r.ok:
-                out[int(r.unit_id)] = str(r.message or "")
-    return out
 
 
 def _team_has_spd_buff_by_uid(order: List[int], effects: Dict[int, OpeningTurnEffect]) -> Dict[int, bool]:

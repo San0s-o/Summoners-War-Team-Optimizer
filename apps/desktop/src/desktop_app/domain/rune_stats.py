@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, Literal
 
 from desktop_app.domain.monster_equivalents import equivalent_monster_ids
 from desktop_app.domain.swex_inbox import swex_inbox_dir
+
+StatKind = Literal["rune", "artifact"]
 
 
 def read_stats(path: Path, monster_id: int) -> dict[str, Any]:
@@ -33,12 +35,12 @@ def write_stats_file(path: Path, data: str) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def cloud_stats_path(data_dir: Path, server_id: int, monster_id: int) -> Path:
-    return data_dir / "cloud-rune-stats" / str(server_id) / f"{monster_id}.json"
+def cloud_stats_path(data_dir: Path, server_id: int, monster_id: int, kind: StatKind = "rune") -> Path:
+    return data_dir / f"cloud-{kind}-stats" / str(server_id) / f"{monster_id}.json"
 
 
-def available_stats(data_dir: Path, server_id: int, monster_id: int) -> dict[str, Any]:
-    inbox = swex_inbox_dir(data_dir) / "rune-stats"
+def available_stats(data_dir: Path, server_id: int, monster_id: int, kind: StatKind = "rune") -> dict[str, Any]:
+    inbox = swex_inbox_dir(data_dir) / f"{kind}-stats"
 
     def priority(stats: dict[str, Any]) -> tuple[bool, int, bool]:
         observed_at = stats.get("observed_at")
@@ -49,7 +51,7 @@ def available_stats(data_dir: Path, server_id: int, monster_id: int) -> dict[str
     choices = (
         stats
         for mid in equivalent_monster_ids(data_dir, monster_id)
-        for path in (inbox / f"{mid}.json", cloud_stats_path(data_dir, server_id, mid))
+        for path in (inbox / f"{mid}.json", cloud_stats_path(data_dir, server_id, mid, kind))
         if (stats := read_stats(path, mid))
     )
     return max(choices, key=priority, default={})

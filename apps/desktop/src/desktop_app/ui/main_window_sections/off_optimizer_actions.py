@@ -19,7 +19,6 @@ from desktop_app.engine.off_optimizer import (
     STRATEGY_FIRST_TURN,
     STRATEGY_SECOND_TURN,
     OffOptimizerRequest,
-    find_unbuildable_units,
     optimize_off_optimizer,
 )
 from desktop_app.i18n import tr
@@ -77,15 +76,14 @@ def collect_off_optimizer_unit_ids(window) -> List[int]:
     return out
 
 
-def _validate(window) -> Tuple[bool, str, List[int]]:
+def _units_for_action(window) -> List[int]:
     ids = collect_off_optimizer_unit_ids(window)
     if not ids:
-        return False, tr("off.need_unit"), []
-    if len(ids) >= OFF_OPTIMIZER_MAX_TEAM_SIZE:
+        QMessageBox.warning(window, tr("off.title"), tr("off.need_unit"))
+    elif len(ids) >= OFF_OPTIMIZER_MAX_TEAM_SIZE:
         # 4-unit offenses only exist in Arena.
         window.combo_off_optimizer_pool.setCurrentIndex(window.combo_off_optimizer_pool.findData("arena"))
-    pool = str(window.combo_off_optimizer_pool.currentText() or "")
-    return True, tr("off.valid", n=len(ids), size=_team_size(ids), pool=pool), ids
+    return ids
 
 
 def _leader_bonus(window, ids: List[int]) -> Dict[int, int]:
@@ -340,34 +338,11 @@ def _load_deck(window, seq: int, ids: List[int], pool: str) -> None:
     refresh_decks(window)
 
 
-def on_validate(window) -> None:
-    ok, msg, ids = _validate(window)
-    window.lbl_off_optimizer_validate.setText(msg)
-    if not ok:
-        QMessageBox.critical(window, tr("off.title"), msg)
-        return
-    save_state(window)
-    if window.account:
-        # Catch builds that can never be met (min stats, ticks) before a long optimization.
-        problems = window._run_with_busy_progress(
-            msg,
-            lambda is_cancelled, _register_solver, _progress_cb: find_unbuildable_units(
-                window.account, window.presets, ids, _leader_bonus(window, ids), is_cancelled
-            ),
-        ) or {}
-        if problems:
-            lines = "\n".join(f"• {_short_name(window, uid)}: {reason}" for uid, reason in problems.items())
-            QMessageBox.warning(window, tr("off.title"), tr("off.infeasible_units", lines=lines))
-            return
-    show_toast(window, msg, "success")
-
-
 def on_edit_presets(window) -> None:
     if not window.account:
         return
-    ok, msg, ids = _validate(window)
-    if not ok:
-        QMessageBox.critical(window, tr("off.title"), tr("dlg.validate_first", msg=msg))
+    ids = _units_for_action(window)
+    if not ids:
         return
     unit_rows = [(uid, window._unit_text(uid)) for uid in ids]
     speed_lead_pct_by_uid = _speed_lead_pct_by_uid(window, ids)
@@ -436,9 +411,8 @@ def _opening_order_from_presets(window, ids: List[int]) -> List[int]:
 def on_optimize(window) -> None:
     if not window.account:
         return
-    ok, msg, ids = _validate(window)
-    if not ok:
-        QMessageBox.critical(window, tr("off.title"), tr("dlg.validate_first", msg=msg))
+    ids = _units_for_action(window)
+    if not ids:
         return
     save_state(window)
     quality_profile = str(window.combo_quality_profile_off_optimizer.currentData() or "gpu_combo")

@@ -247,6 +247,7 @@ def retranslate_ui(window) -> None:
     window.btn_take_current_rta.setText(tr("btn.take_rta"))
     window.btn_validate_rta.setText(tr("btn.validate"))
     window.btn_edit_presets_rta.setText(tr("btn.builds"))
+    window.btn_edit_presets_off_optimizer.setText(tr("btn.builds"))
     window.btn_optimize_rta.setText(tr("btn.optimize"))
     window.lbl_rta_passes.setText(tr("label.passes"))
     window.lbl_rta_workers.setText(tr("label.workers"))

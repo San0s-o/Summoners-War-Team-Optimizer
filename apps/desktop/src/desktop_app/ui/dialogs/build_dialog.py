@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import copy
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Set, Tuple
 
-from PySide6.QtCore import Qt, QPoint, QSize
+from PySide6.QtCore import Qt, QPoint, QSize, QThreadPool, QTimer, Slot
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -28,11 +28,14 @@ from PySide6.QtWidgets import (
 )
 
 from desktop_app.domain.models import AccountData
+from desktop_app.domain.artifact_effects import ARTIFACT_MAIN_FOCUS_BY_EFFECT_ID
+from desktop_app.domain.rune_stats import available_stats
 from desktop_app.domain.presets import (
     Build,
     BuildStore,
     EFFECT_ID_TO_MAINSTAT_KEY,
     MAINSTAT_KEYS,
+    SET_SIZES,
 )
 from desktop_app.domain.build_editor_helpers import (
     artifact_pref_from_entry,
@@ -60,6 +63,7 @@ from desktop_app.domain.build_editor_helpers import (
     validate_order_tick_plausibility,
 )
 from desktop_app.i18n import tr
+from desktop_app.services.account_persistence import user_data_dir
 from desktop_app.services.rune_preference_service import RunePrefCache
 from desktop_app.services.cloud_learning_service import (
     build_trends_artifact_substat_limit,
@@ -70,14 +74,86 @@ from desktop_app.services.cloud_learning_service import (
     fetch_build_preference_trends,
 )
 from desktop_app.ui.dpi import dp
+from desktop_app.ui.async_worker import _TaskWorker
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.widgets.single_team_order_editor import SingleTeamOrderEditor
 from desktop_app.ui.widgets.unit_build_editor_widget import (
     UnitBuildEditorWidget,
     UnitEditorRefs,
+    mark_community_suggestion,
     set_art_focus_combo_value,
     set_art_sub_combo_value,
 )
+
+
+def _game_effects(stats: dict, key: str, slot: int) -> list[int]:
+    rows = stats.get(key)
+    if not isinstance(rows, list):
+        return []
+    valid = [row for row in rows if isinstance(row, dict) and row.get("slot_id") == slot
+             and type(row.get("effect_id")) is int and type(row.get("count")) is int and row["count"] > 0]
+    return list(dict.fromkeys(row["effect_id"] for row in sorted(valid, key=lambda row: -row["count"])))
+
+
+def _game_set_combos(stats: dict) -> list[list[int]]:
+    entries = stats.get("runeset")
+    if not isinstance(entries, list):
+        return []
+    ranked = []
+    for row in entries:
+        if not isinstance(row, dict):
+            continue
+        ids, count = row.get("set_list"), row.get("count")
+        if type(count) is not int or count <= 0 or not isinstance(ids, list):
+            continue
+        if not all(type(sid) is int and sid in SET_SIZES and sid != 25 for sid in ids):
+            continue
+        if sum(SET_SIZES[sid] for sid in ids) == 6:
+            ranked.append((count, ids))
+    return [ids for _, ids in sorted(ranked, key=lambda entry: -entry[0])]
+
+
+def _editor_trends(mode: str, monster_ids: list[int], server_id: int) -> dict[int, tuple[BuildPreferenceTrend, bool]]:
+    cloud = fetch_build_preference_trends(mode=mode, unit_master_ids=monster_ids)
+    data_dir = user_data_dir()
+    result = {}
+    for mid in monster_ids:
+        rune = available_stats(data_dir, server_id, mid)
+        art = available_stats(data_dir, server_id, mid, "artifact")
+        combos = _game_set_combos(rune)
+        mains = {slot: [EFFECT_ID_TO_MAINSTAT_KEY[eid] for eid in _game_effects(rune, "primary_effect", slot)
+                        if eid in EFFECT_ID_TO_MAINSTAT_KEY] for slot in (2, 4, 6)}
+        art_focus = {kind: [ARTIFACT_MAIN_FOCUS_BY_EFFECT_ID[eid] for eid in _game_effects(art, "primary_effect", slot)
+                            if eid in ARTIFACT_MAIN_FOCUS_BY_EFFECT_ID]
+                     for slot, kind in ((1, "attribute"), (2, "type"))}
+        art_subs = {kind: _game_effects(art, "secondary_effect", slot) for slot, kind in ((1, "attribute"), (2, "type"))}
+        trend = cloud.get(mid)
+        used_game = False
+        if trend is None:
+            if not (combos or any(mains.values()) or any(art_focus.values()) or any(art_subs.values())):
+                continue
+            trend = BuildPreferenceTrend(
+                mode=mode, unit_master_id=mid, top_set_combos=combos, mainstats_by_slot=mains,
+                top_mainstat_combos_246=[], artifact_focus=art_focus, artifact_substats=art_subs,
+                sample_count=0, distinct_licenses=0, confidence=0.0, fetched_at=0.0,
+            )
+            used_game = True
+        else:
+            def fill(current: dict, fallback: dict) -> dict:
+                return {key: current.get(key) or value for key, value in fallback.items()}
+
+            merged = replace(trend, top_set_combos=trend.top_set_combos or combos,
+                             mainstats_by_slot=fill(trend.mainstats_by_slot, mains),
+                             artifact_focus=fill(trend.artifact_focus, art_focus),
+                             artifact_substats=fill(trend.artifact_substats, art_subs))
+            used_game = (not trend.top_set_combos and bool(combos)) or any(
+                value and not previous.get(key)
+                for previous, fallback in ((trend.mainstats_by_slot, mains), (trend.artifact_focus, art_focus),
+                                           (trend.artifact_substats, art_subs)) for key, value in fallback.items()
+            )
+            trend = merged
+        result[mid] = trend, used_game
+    return result
 
 
 def _rune_prefs_path() -> Path:
@@ -177,6 +253,11 @@ class BuildDialog(QDialog):
         self._community_trends_loaded = False
         self._community_trend_by_unit: Dict[int, BuildPreferenceTrend] = {}
         self._community_trend_missing_units: Set[int] = set()
+        self._game_trend_units: set[int] = set()
+        self._automatic_trends: dict[int, tuple[BuildPreferenceTrend, bool]] = {}
+        self._automatic_trend_baseline: dict[int, tuple] = {}
+        self._automatic_trend_worker = None
+        self._automatic_trends_enabled = True
         self._unit_editors: Dict[int, UnitBuildEditorWidget] = {}
 
         if show_order_sections:
@@ -210,6 +291,7 @@ class BuildDialog(QDialog):
 
         # Show only after the full UI is constructed to avoid a brief white flash.
         self.showMaximized()
+        QTimer.singleShot(0, self._start_automatic_community_trends)
 
     def _build_editor_split(self) -> QSplitter:
         """Left: collapsible monster list (optimization order). Right: per-unit editor stack."""
@@ -265,6 +347,9 @@ class BuildDialog(QDialog):
         list_panel_layout.addWidget(list_toggle_btn)
         list_panel_layout.addWidget(list_content, 1)
         editor_split.addWidget(list_panel)
+        # Off-optimizer: the team list above is the turn order and already selects the monster;
+        # a second "optimization order" list would only contradict it.
+        list_panel.setVisible(not self._turn_order_is_opt_order())
 
         detail_box = QGroupBox(tr("group.build_editor"))
         detail_box.setObjectName("buildEditorBox")
@@ -460,6 +545,12 @@ class BuildDialog(QDialog):
         editor_page = self._build_unit_editor(int(uid), b0)
         stack_idx = int(self._unit_editor_stack.addWidget(editor_page))
         self._uid_to_stack_index[int(uid)] = int(stack_idx)
+        if not self._has_custom_build(uid) and self._has_saved_monster_preferences(uid):
+            self._on_load_preferred_runes_for_unit(uid)
+            self._on_load_preferred_artifacts_for_unit(uid)
+        if self._automatic_trends_enabled and not self._has_saved_preferences(uid):
+            self._automatic_trend_baseline[uid] = self._community_editor_state(uid)
+            self._apply_automatic_community_trend(uid)
         return int(stack_idx)
 
     def _ensure_all_editor_pages(self) -> None:
@@ -805,6 +896,7 @@ class BuildDialog(QDialog):
             "top_mainstat_combos_246": list(main_combos),
             "artifact_focus": dict(artifact_focus),
             "artifact_substats": dict(artifact_substats),
+            "user_saved": True,
         }
         if self._save_rune_pref_entry(master_id=master_id, payload=payload):
             self._show_dialog_status(tr("status.pref_runes_saved", name=unit_label))
@@ -823,6 +915,7 @@ class BuildDialog(QDialog):
             **unit_pref_metadata(self._account, uid, master_id, unit_label, existing),
             "artifact_focus": dict(artifact_focus),
             "artifact_substats": dict(artifact_substats),
+            "user_saved": True,
         }
         unit_label = str(self._unit_label_by_id.get(uid, f"Unit {uid}") or f"Unit {uid}")
         if self._save_rune_pref_entry(master_id=master_id, payload=payload):
@@ -839,6 +932,77 @@ class BuildDialog(QDialog):
         except Exception:
             return
 
+    def _has_custom_build(self, uid: int) -> bool:
+        for build in self.preset_store.get_unit_builds(self.mode, uid):
+            if (
+                build.set_options or any(build.mainstats.values()) or any(build.artifact_focus.values())
+                or any(build.artifact_substats.values()) or any(build.min_stats.values()) or build.spd_tick
+                or any(value != 0.5 for value in build.stat_weights.values())
+            ):
+                return True
+        return False
+
+    def _has_saved_monster_preferences(self, uid: int) -> bool:
+        entry = self._rune_pref_entry_for_unit(uid) or {}
+        return any(entry.get(key) for key in ("user_saved", "artifact_focus", "artifact_substats", "top_mainstats_by_slot"))
+
+    def _has_saved_preferences(self, uid: int) -> bool:
+        return self._has_custom_build(uid) or self._has_saved_monster_preferences(uid)
+
+    def _community_editor_state(self, uid: int) -> tuple:
+        refs = self._editor_refs(uid)
+        if refs is None:
+            return ()
+        return (
+            tuple(tuple(picker.checked_ids()) for picker in (refs.set1, refs.set2, refs.set3)),
+            self._read_mainstats_from_editor(uid),
+            self._read_artifact_preferences_from_editor(uid),
+            tuple(spin.lineEdit().text() for spin in refs.all_min_spins().values()),
+            self._read_stat_weights_from_editor(uid),
+        )
+
+    def _start_automatic_community_trends(self) -> None:
+        if not (self._automatic_trends_enabled and self._account and build_trends_opt_in_enabled()):
+            return
+        monster_ids = {
+            unit_master_id_for_unit(self._account, uid)
+            for uid in self._unit_rows_by_uid if not self._has_saved_preferences(uid)
+        }
+        monster_ids.discard(0)
+        if not monster_ids:
+            return
+        worker = _TaskWorker(_editor_trends, self.mode, sorted(monster_ids), self._account.server_id)
+        self._automatic_trend_worker = worker
+        worker.signals.finished.connect(self._automatic_community_trends_finished)
+        worker.signals.failed.connect(self._automatic_community_trends_failed)
+        QThreadPool.globalInstance().start(worker)
+
+    @Slot(object)
+    def _automatic_community_trends_finished(self, trends: dict) -> None:
+        self._automatic_trend_worker = None
+        self._automatic_trends = trends
+        self._community_trends_loaded = True
+        for uid in list(self._automatic_trend_baseline):
+            self._apply_automatic_community_trend(uid)
+
+    @Slot(str)
+    def _automatic_community_trends_failed(self, _error: str) -> None:
+        self._automatic_community_trends_finished({})
+
+    def _apply_automatic_community_trend(self, uid: int) -> None:
+        if not (self._automatic_trends_enabled and self._community_trends_loaded and build_trends_opt_in_enabled()):
+            return
+        baseline = self._automatic_trend_baseline.pop(uid, None)
+        if baseline is None or baseline != self._community_editor_state(uid) or self._has_saved_preferences(uid):
+            return
+        mid = unit_master_id_for_unit(self._account, uid)
+        suggestion = self._automatic_trends.get(mid)
+        if suggestion:
+            trend, used_game = suggestion
+            self._apply_loaded_community_trend(uid, trend, used_game=used_game)
+        elif mid > 0:
+            self._mark_missing_community_trend(uid)
+
     def _community_status_text_for_unit(self, unit_id: int) -> str:
         uid = int(unit_id or 0)
         if not build_trends_opt_in_enabled():
@@ -846,13 +1010,17 @@ class BuildDialog(QDialog):
 
         trend = self._community_trend_by_unit.get(int(uid))
         if trend is not None:
+            if uid in self._game_trend_units:
+                return tr("build.game_stat_suggestion")
             samples = int(max(0, int(getattr(trend, "sample_count", 0) or 0)))
             conf_raw = float(getattr(trend, "confidence", 0.0) or 0.0)
             confidence_pct = int(round(max(0.0, min(1.0, conf_raw)) * 100.0))
             return tr("build.community_status_active", samples=samples, confidence=confidence_pct)
 
-        if int(uid) in self._community_trend_missing_units and bool(self._community_trends_loaded):
+        if int(uid) in self._community_trend_missing_units:
             return tr("build.community_status_none")
+        if self._has_saved_preferences(uid):
+            return tr("build.community_status_saved")
         return tr("build.community_status_not_loaded")
 
     def _refresh_community_status_label(self, unit_id: int) -> None:
@@ -863,19 +1031,6 @@ class BuildDialog(QDialog):
     def _refresh_all_community_status_labels(self) -> None:
         for uid in list(self._unit_editors.keys()):
             self._refresh_community_status_label(int(uid))
-
-    def _community_trend_for_unit(self, unit_id: int) -> BuildPreferenceTrend | None:
-        uid = int(unit_id or 0)
-        if uid <= 0:
-            return None
-        master_id = unit_master_id_for_unit(self._account, int(uid))
-        if master_id <= 0:
-            return None
-        trends_by_mid = fetch_build_preference_trends(
-            mode=self.mode,
-            unit_master_ids=[int(master_id)],
-        )
-        return trends_by_mid.get(int(master_id))
 
     def _load_community_trend_into_editor(self, unit_id: int, trend: BuildPreferenceTrend) -> bool:
         uid = int(unit_id or 0)
@@ -895,6 +1050,9 @@ class BuildDialog(QDialog):
         if slot3_ids:
             refs.set3.set_checked_ids(slot3_ids)
         self._sync_set_combo_constraints_for_unit(int(uid))
+        for picker, set_ids in ((refs.set1, slot1_ids), (refs.set2, slot2_ids), (refs.set3, slot3_ids)):
+            if set_ids and picker.checked_ids():
+                mark_community_suggestion(picker, True)
 
         by_slot = mainstats_from_community_trend(trend, build_trends_mainstat_limit())
         if by_slot.get(2):
@@ -903,6 +1061,9 @@ class BuildDialog(QDialog):
             refs.ms4.set_checked_values([str(x) for x in list(by_slot.get(4) or [])])
         if by_slot.get(6):
             refs.ms6.set_checked_values([str(x) for x in list(by_slot.get(6) or [])])
+        for slot, chips in ((2, refs.ms2), (4, refs.ms4), (6, refs.ms6)):
+            if by_slot.get(slot):
+                chips.mark_community_suggestions()
 
         trend_art_focus, trend_art_subs = artifact_prefs_from_trend(trend, build_trends_artifact_substat_limit())
         artifact_signal = self._load_artifact_prefs_into_editor(
@@ -910,6 +1071,10 @@ class BuildDialog(QDialog):
             artifact_focus=trend_art_focus,
             artifact_substats=trend_art_subs,
         )
+        for focus in (refs.art_attr_focus, refs.art_type_focus):
+            focus.mark_community_suggestion()
+        for sub in (refs.art_attr_sub1, refs.art_attr_sub2, refs.art_type_sub1, refs.art_type_sub2):
+            mark_community_suggestion(sub, bool(sub.currentData()))
 
         has_signal = bool(
             slot1_ids
@@ -924,14 +1089,18 @@ class BuildDialog(QDialog):
 
     def _mark_missing_community_trend(self, unit_id: int) -> None:
         self._community_trend_by_unit.pop(int(unit_id), None)
+        self._game_trend_units.discard(int(unit_id))
         self._community_trend_missing_units.add(int(unit_id))
         self._refresh_community_status_label(int(unit_id))
 
-    def _apply_loaded_community_trend(self, unit_id: int, trend: "BuildPreferenceTrend") -> bool:
+    def _apply_loaded_community_trend(self, unit_id: int, trend: BuildPreferenceTrend, *, used_game: bool = False) -> bool:
         applied = self._load_community_trend_into_editor(int(unit_id), trend)
         if applied:
             self._community_trend_by_unit[int(unit_id)] = trend
             self._community_trend_missing_units.discard(int(unit_id))
+            self._game_trend_units.discard(int(unit_id))
+            if used_game:
+                self._game_trend_units.add(int(unit_id))
         else:
             self._mark_missing_community_trend(int(unit_id))
             return False
@@ -948,20 +1117,23 @@ class BuildDialog(QDialog):
             return
 
         self._ensure_editor_page(int(uid))
-        self._community_trends_loaded = True
+        self._automatic_trend_baseline.pop(uid, None)
 
-        trend: BuildPreferenceTrend | None = None
+        mid = unit_master_id_for_unit(self._account, uid)
+        suggestion = None
         try:
-            trend = self._community_trend_for_unit(int(uid))
+            if mid > 0:
+                suggestion = _editor_trends(self.mode, [mid], self._account.server_id).get(mid)
         except Exception:
-            trend = None
+            pass
 
-        if trend is None:
+        if suggestion is None:
             self._mark_missing_community_trend(int(uid))
             self._show_dialog_status(tr("status.community_trends_none"))
             return
 
-        applied = self._apply_loaded_community_trend(int(uid), trend)
+        trend, used_game = suggestion
+        applied = self._apply_loaded_community_trend(uid, trend, used_game=used_game)
         self._show_dialog_status(
             tr("status.community_trends_loaded", count=1) if applied else tr("status.community_trends_none")
         )
@@ -986,24 +1158,21 @@ class BuildDialog(QDialog):
             self._show_dialog_status(tr("status.community_trends_none"))
             return
 
-        trends_by_mid: Dict[int, BuildPreferenceTrend] = {}
-        self._community_trends_loaded = True
+        self._automatic_trend_baseline.clear()
         try:
-            trends_by_mid = fetch_build_preference_trends(
-                mode=self.mode,
-                unit_master_ids=list(set(unit_master_by_uid.values())),
-            )
+            trends_by_mid = _editor_trends(self.mode, sorted(set(unit_master_by_uid.values())), self._account.server_id)
         except Exception:
             trends_by_mid = {}
 
         applied_count = 0
         for uid in unit_ids:
             mid = int(unit_master_by_uid.get(int(uid), 0) or 0)
-            trend = trends_by_mid.get(int(mid))
-            if trend is None:
+            suggestion = trends_by_mid.get(mid)
+            if suggestion is None:
                 self._mark_missing_community_trend(int(uid))
                 continue
-            if self._apply_loaded_community_trend(int(uid), trend):
+            trend, used_game = suggestion
+            if self._apply_loaded_community_trend(uid, trend, used_game=used_game):
                 applied_count += 1
 
         if applied_count > 0:
@@ -1078,12 +1247,18 @@ class BuildDialog(QDialog):
 
     def _on_restore_saved_preset(self) -> None:
         snap = self._initial_snapshot
+        self._automatic_trends_enabled = False
+        self._automatic_trend_baseline.clear()
         self._ensure_all_editor_pages()
         for unit_id, build in snap.build_by_unit.items():
             self._load_build_into_editor(int(unit_id), copy.deepcopy(build))
+            if not self._has_custom_build(unit_id) and self._has_saved_monster_preferences(unit_id):
+                self._on_load_preferred_runes_for_unit(unit_id)
+                self._on_load_preferred_artifacts_for_unit(unit_id)
         self._restore_unit_list_uid_order(list(snap.unit_list_order))
         self._community_trends_loaded = False
         self._community_trend_by_unit = {}
+        self._game_trend_units.clear()
         self._community_trend_missing_units = set()
         self._refresh_all_community_status_labels()
 
@@ -1139,7 +1314,12 @@ class BuildDialog(QDialog):
             return None
         return sanitize_rune_snapshot(snap)
 
+    def _turn_order_is_opt_order(self) -> bool:
+        return self.mode == "off_optimizer" and self._order_section is not None
+
     def _optimize_order_by_unit(self) -> Dict[int, int]:
+        if self._turn_order_is_opt_order():
+            return self._order_section.turn_order_by_unit()
         source = self._opt_order_list or self._unit_list
         if not source:
             return {}

@@ -376,6 +376,13 @@ def _build_settings_cloud(window) -> QGroupBox:
     window.lbl_settings_share_rune_stats_hint.setText(tr("settings.share_rune_stats_hint"))
     cloud_layout.addWidget(window.lbl_settings_share_rune_stats_hint)
 
+    window.chk_settings_share_artifact_stats = QCheckBox(tr("settings.share_artifact_stats"))
+    window.chk_settings_share_artifact_stats.setChecked(bool(_load_app_settings(window).get("share_artifact_stats", False)))
+    window.chk_settings_share_artifact_stats.toggled.connect(
+        lambda checked: _save_app_settings(window, {"share_artifact_stats": checked})
+    )
+    cloud_layout.addWidget(window.chk_settings_share_artifact_stats)
+
     window.chk_settings_desktop_mobile_sync = QCheckBox(tr("settings.desktop_mobile_sync_optin"))
     window.chk_settings_desktop_mobile_sync.setChecked(_desktop_mobile_sync_optin(window))
     window.chk_settings_desktop_mobile_sync.toggled.connect(
@@ -1116,7 +1123,6 @@ def on_settings_clear_snapshot(window) -> None:
         window._on_saved_opt_changed(mode)
     clear_result_preview(window)
     window.lbl_off_optimizer_validate.setText("—")
-    window.btn_validate_off_optimizer.setEnabled(False)
     window.btn_edit_presets_off_optimizer.setEnabled(False)
     window.btn_optimize_off_optimizer.setEnabled(False)
     if hasattr(window, "monster_collection_widget"):
@@ -1458,6 +1464,7 @@ def retranslate_settings(window) -> None:
     window.chk_settings_cloud_learning.setText(tr("settings.cloud_learning_optin"))
     window.chk_settings_share_rune_stats.setText(tr("settings.share_rune_stats"))
     window.lbl_settings_share_rune_stats_hint.setText(tr("settings.share_rune_stats_hint"))
+    window.chk_settings_share_artifact_stats.setText(tr("settings.share_artifact_stats"))
     window.chk_settings_desktop_mobile_sync.setText(tr("settings.desktop_mobile_sync_optin"))
     window.btn_settings_release_mobile_device.setText(tr("settings.btn_release_mobile_device"))
     window.chk_settings_community_trends.setText(tr("settings.community_trends_optin"))

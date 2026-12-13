@@ -74,8 +74,6 @@ def apply_saved_account(window, account, source_label: str) -> None:
     window.btn_edit_presets_rta.setEnabled(True)
     window.btn_optimize_rta.setEnabled(True)
 
-    if hasattr(window, "btn_validate_off_optimizer"):
-        window.btn_validate_off_optimizer.setEnabled(True)
     if hasattr(window, "btn_edit_presets_off_optimizer"):
         window.btn_edit_presets_off_optimizer.setEnabled(True)
     if hasattr(window, "btn_optimize_off_optimizer"):

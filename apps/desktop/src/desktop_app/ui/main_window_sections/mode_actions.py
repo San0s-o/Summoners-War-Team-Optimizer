@@ -200,7 +200,7 @@ def on_edit_presets_siege(window) -> None:
     unit_rows: List[Tuple[int, str]] = [(uid, window._unit_text(uid)) for uid in all_units]
     dlg = BuildDialog(
         window,
-        "Siege Builds",
+        f"{tr('btn.builds')} · {tr('tab.siege_group')}",
         unit_rows,
         window.presets,
         "siege",
@@ -371,7 +371,7 @@ def on_edit_presets_wgb(window) -> None:
     unit_rows: List[Tuple[int, str]] = [(uid, window._unit_text(uid)) for uid in all_units]
     dlg = BuildDialog(
         window,
-        "WGB Builds",
+        f"{tr('btn.builds')} · {tr('tab.wgb_group')}",
         unit_rows,
         window.presets,
         "wgb",
@@ -432,6 +432,15 @@ def render_wgb_preview(window, selections: List[TeamSelection] | None = None) ->
     window.wgb_preview_cards.render_from_selections(teams, window.account, window.monster_db, window.assets_dir, rune_mode="siege")
 
 
+def _rta_monster_item(window, uid: int) -> QListWidgetItem:
+    label = window._unit_text(uid)
+    item = QListWidgetItem(label)
+    item.setToolTip(label)
+    item.setData(Qt.UserRole, uid)
+    item.setIcon(window._unit_icon_for_unit_id(uid))
+    return item
+
+
 def on_rta_add_monster(window) -> None:
     window._ensure_unit_dropdowns_populated()
     uid = int(window.rta_add_combo.currentData() or 0)
@@ -443,10 +452,7 @@ def on_rta_add_monster(window) -> None:
     for i in range(window.rta_selected_list.count()):
         if int(window.rta_selected_list.item(i).data(Qt.UserRole) or 0) == uid:
             return
-    item = QListWidgetItem(window._unit_text(uid))
-    item.setData(Qt.UserRole, uid)
-    item.setIcon(window._unit_icon_for_unit_id(uid))
-    window.rta_selected_list.addItem(item)
+    window.rta_selected_list.addItem(_rta_monster_item(window, uid))
     window.rta_add_combo.setCurrentIndex(0)
     if hasattr(window.rta_add_combo, "_reset_search_field"):
         window.rta_add_combo._reset_search_field()
@@ -463,10 +469,7 @@ def on_take_current_rta(window) -> None:
     active_uids = window.account.rta_active_unit_ids()
     window.rta_selected_list.clear()
     for uid in active_uids[:25]:
-        item = QListWidgetItem(window._unit_text(uid))
-        item.setData(Qt.UserRole, uid)
-        item.setIcon(window._unit_icon_for_unit_id(uid))
-        window.rta_selected_list.addItem(item)
+        window.rta_selected_list.addItem(_rta_monster_item(window, uid))
     ids = window._collect_rta_unit_ids()
     if ids and len(ids) == len(set(ids)):
         window.lbl_rta_validate.setText(tr("rta.ok", count=len(ids)))
@@ -519,7 +522,7 @@ def on_edit_presets_rta(window) -> None:
     unit_rows: List[Tuple[int, str]] = [(uid, window._unit_text(uid)) for uid in ids]
     dlg = BuildDialog(
         window,
-        "RTA Builds",
+        f"{tr('btn.builds')} · {tr('tab.rta_group')}",
         unit_rows,
         window.presets,
         "rta",

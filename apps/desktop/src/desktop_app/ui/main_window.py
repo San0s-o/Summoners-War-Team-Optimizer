@@ -11,7 +11,7 @@ from PySide6.QtGui import QIcon, QStandardItemModel
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel,
-    QTabWidget, QComboBox, QFrame, QScrollArea
+    QTabWidget, QComboBox, QFrame, QScrollArea, QSizePolicy
 )
 
 from desktop_app.domain.models import AccountData
@@ -398,7 +398,8 @@ class MainWindow(QMainWindow):
 
         rail = QWidget()
         rail.setObjectName("workspaceRail")
-        rail.setFixedWidth(dp(192))
+        rail.setMinimumWidth(dp(192))
+        rail.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         sidebar = QVBoxLayout(rail)
         sidebar.setContentsMargins(dp(12), dp(16), dp(12), dp(12))
         sidebar.setSpacing(dp(14))
@@ -415,6 +416,7 @@ class MainWindow(QMainWindow):
         self.tabs.setObjectName("workspacePages")
         self.tabs.setDocumentMode(True)
         self.navigation = WorkspaceNavigation(self.tabs, rail)
+        self.navigation.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         sidebar.addWidget(self.navigation, 1)
         self.btn_help = QPushButton(tr("help.title"))
         self.btn_help.clicked.connect(self._show_help_dialog)

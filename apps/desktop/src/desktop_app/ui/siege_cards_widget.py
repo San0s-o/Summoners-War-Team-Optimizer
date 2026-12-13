@@ -486,6 +486,8 @@ class MonsterCard(QFrame):
         parent: QWidget | None = None,
         skills: Optional[List[Tuple[QIcon, str, int, int]]] = None,
         leader: bool = False,
+        *,
+        allow_wide_layout: bool = True,
     ):
         super().__init__(parent)
         MonsterCard._all_instances.add(self)
@@ -497,6 +499,7 @@ class MonsterCard(QFrame):
         self._assets_dir = assets_dir
         self._computed_stats = computed_stats
         self._relic = relic
+        self._allow_wide_layout = allow_wide_layout
         self._wide: Optional[bool] = None
 
         c = _theme.C
@@ -561,7 +564,7 @@ class MonsterCard(QFrame):
         self._body.setHorizontalSpacing(dp(16))
         self._body.setVerticalSpacing(dp(10))
         root.addLayout(self._body)
-        self._apply_body_layout(True)
+        self._apply_body_layout(allow_wide_layout)
 
     # ── sections ─────────────────────────────────────────────
     def _build_header(self, name: str, monster_icon: QIcon, equipped_runes: List[Rune]) -> QHBoxLayout:
@@ -740,7 +743,7 @@ class MonsterCard(QFrame):
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
-        self._apply_body_layout(self.width() >= dp(self._WIDE_MIN))
+        self._apply_body_layout(self._allow_wide_layout and self.width() >= dp(self._WIDE_MIN))
 
     def _refresh_stats(self) -> None:
         """Rebuild stats grid based on current view mode."""

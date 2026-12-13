@@ -46,9 +46,9 @@ function isPositiveInteger(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
 
-function runeEffects(rows) {
+function statEffects(rows, maxSlot) {
   if (!Array.isArray(rows)) return [];
-  return rows.filter((row) => row && isPositiveInteger(row.slot_id) && row.slot_id <= 6
+  return rows.filter((row) => row && isPositiveInteger(row.slot_id) && row.slot_id <= maxSlot
     && isPositiveInteger(row.effect_id) && isPositiveInteger(row.count))
     .map(({ slot_id, effect_id, count }) => ({ slot_id, effect_id, count }));
 }
@@ -88,39 +88,46 @@ module.exports = {
       });
     }
 
-    function onRuneStats(request, response) {
+    function onGearStats(kind, request, response) {
       const options = config.Config.Plugins[pluginName];
       const monsterId = request?.unit_master_id;
-      if (!options?.enabled || !isPositiveInteger(monsterId) || request.favorite_type !== 0
-          || response?.ret_code !== 0 || !Array.isArray(response.runeset)) return;
+      if (!options?.enabled || !isPositiveInteger(monsterId) || (request.favorite_type ?? response?.favorite_type) !== 0
+          || response?.ret_code !== 0) return;
 
-      const sets = response.runeset.filter((row) => row && isPositiveInteger(row.count)
-        && Array.isArray(row.set_list) && row.set_list.length >= 1 && row.set_list.length <= 3
-        && row.set_list.every(isPositiveInteger))
-        .map(({ set_list, count }) => ({ set_list, count }));
-      if (!sets.length) return;
-
-      const json = JSON.stringify({
+      const maxSlot = kind === 'rune' ? 6 : 2;
+      const stats = {
         monster_id: monsterId,
         ...(isPositiveInteger(response.this_server_id) && isPositiveInteger(response.tvalue)
           ? { server_id: response.this_server_id, observed_at: response.tvalue } : {}),
-        runeset: sets,
-        primary_effect: runeEffects(response.primary_effect),
-        secondary_effect: runeEffects(response.secondary_effect),
-      });
-      const directory = path.join(inboxDirectory(options.inboxPath), 'rune-stats');
+        primary_effect: statEffects(response.primary_effect, maxSlot),
+        secondary_effect: statEffects(response.secondary_effect, maxSlot),
+      };
+      if (kind === 'rune') {
+        if (!Array.isArray(response.runeset)) return;
+        stats.runeset = response.runeset.filter((row) => row && isPositiveInteger(row.count)
+          && Array.isArray(row.set_list) && row.set_list.length >= 1 && row.set_list.length <= 3
+          && row.set_list.every(isPositiveInteger))
+          .map(({ set_list, count }) => ({ set_list, count }));
+        if (!stats.runeset.length) return;
+      } else if (!stats.primary_effect.length && !stats.secondary_effect.length) {
+        return;
+      }
+
+      const json = JSON.stringify(stats);
+      const directory = path.join(inboxDirectory(options.inboxPath), `${kind}-stats`);
       pending = pending.then(async () => {
         try {
           await writeExport(directory, `${monsterId}.json`, json);
-          proxy.log({ type: 'success', source: 'plugin', name: pluginName, message: `Rune statistics saved for monster ${monsterId}.` });
+          proxy.log({ type: 'success', source: 'plugin', name: pluginName, message: `Saved ${kind} statistics for monster ${monsterId}.` });
         } catch (error) {
-          proxy.log({ type: 'error', source: 'plugin', name: pluginName, message: `Could not save rune statistics (${error.code || 'file error'}).` });
+          proxy.log({ type: 'error', source: 'plugin', name: pluginName, message: `Could not save ${kind} statistics (${error.code || 'file error'}).` });
         }
       });
     }
 
     proxy.on('HubUserLogin', onLogin);
     proxy.on('GuestLogin', onLogin);
-    proxy.on('getUnitStatsRuneInfo', onRuneStats);
+    proxy.on('getUnitStatsRuneInfo', (request, response) => onGearStats('rune', request, response));
+    proxy.on('getUnitStatsArtifactInfo', (request, response) => onGearStats('artifact', request, response));
   },
 };

@@ -50,6 +50,15 @@ _SLOT_MAINS = {2: ["SPD"], 4: ["CR", "CD"], 6: ["RES", "ACC"]}
 _ASSETS = str(Path(__file__).resolve().parents[2] / "assets")
 
 
+def mark_community_suggestion(widget: QWidget, on: bool) -> None:
+    if bool(widget.property("communitySuggestion")) == on:
+        return
+    widget.setProperty("communitySuggestion", on)
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+    widget.update()
+
+
 def _artifact_kind_label(type_id: int) -> str:
     if type_id == 1:
         return tr("artifact.attribute")
@@ -127,12 +136,14 @@ class SetPicker(QPushButton):
         self.set_checked_ids([])
 
     def set_checked_ids(self, set_ids: List[int]) -> None:
+        mark_community_suggestion(self, False)
         ids = [int(x) for x in (set_ids or []) if int(x) in SET_NAMES and int(x) not in self.EXCLUDED_SET_IDS]
         size = self._enforced_size or (int(SET_SIZES.get(ids[0], 2)) if ids else None)
         self._ids = {s for s in ids if SET_SIZES.get(s, 2) == size}
         self._refresh()
 
     def _toggle(self, set_id: int, on: bool) -> None:
+        mark_community_suggestion(self, False)
         self._ids = self._ids | {set_id} if on else self._ids - {set_id}
         self._refresh()
         self.selection_changed.emit()
@@ -225,10 +236,10 @@ class MainstatChips(QWidget):
         self._any = chips.chip(flow, tr("ui.any"), self._on_any)
         self._chips: Dict[str, QPushButton] = {}
         for key in _SLOT_MAINS[slot] + ["HP%", "ATK%", "DEF%"]:
-            self._chips[key] = chips.chip(flow, _main_label(key), self._sync)
+            self._chips[key] = chips.chip(flow, _main_label(key), lambda _, k=key: self._on_edit(k))
         chips.divider(flow)
         for key in ("HP", "ATK", "DEF"):
-            self._chips[key] = chips.chip(flow, _main_label(key), self._sync)
+            self._chips[key] = chips.chip(flow, _main_label(key), lambda _, k=key: self._on_edit(k))
             self._chips[key].setToolTip(tr("build.flat_main"))
         self._sync()
 
@@ -238,14 +249,25 @@ class MainstatChips(QWidget):
     def set_checked_values(self, values: List[str]) -> None:
         wanted = {str(v) for v in (values or [])}
         for key, btn in self._chips.items():
+            mark_community_suggestion(btn, False)
             btn.blockSignals(True)
             btn.setChecked(key in wanted)
             btn.blockSignals(False)
         self._sync()
 
+    def mark_community_suggestions(self) -> None:
+        for btn in self._chips.values():
+            mark_community_suggestion(btn, btn.isChecked())
+
+    def _on_edit(self, key: str) -> None:
+        mark_community_suggestion(self._chips[key], False)
+        self._sync()
+
     def _on_any(self, on: bool) -> None:
         if on:
             chips.uncheck_all(self._chips.values())
+            for btn in self._chips.values():
+                mark_community_suggestion(btn, False)
         self._sync()
 
     def _sync(self, *_args) -> None:
@@ -270,7 +292,16 @@ class SegmentedChoice(QWidget):
             self._group.addButton(chips.chip(row, label), i)
         row.addStretch(1)
         self._group.button(0).setChecked(True)
-        self._group.idToggled.connect(lambda i, on: on and self.currentIndexChanged.emit(i))
+        self._group.idToggled.connect(self._on_toggled)
+
+    def _on_toggled(self, index: int, on: bool) -> None:
+        mark_community_suggestion(self._group.button(index), False)
+        if on:
+            self.currentIndexChanged.emit(index)
+
+    def mark_community_suggestion(self) -> None:
+        if self.currentData():
+            mark_community_suggestion(self._group.checkedButton(), True)
 
     def currentIndex(self) -> int:  # noqa: N802
         return self._group.checkedId()
@@ -450,6 +481,7 @@ class UnitBuildEditorWidget(QScrollArea):
             cmb.addItem(_artifact_effect_label_str(int(eid)), int(eid))
         cmb.setToolTip(tr("tooltip.art_sub", kind=_artifact_kind_label(int(artifact_type))))
         cmb.setMinimumWidth(dp(190))
+        cmb.currentIndexChanged.connect(lambda _: mark_community_suggestion(cmb, False))
         return cmb
 
     @staticmethod
@@ -698,6 +730,11 @@ class UnitBuildEditorWidget(QScrollArea):
             }}
             QPushButton#setPickerField:hover {{ border-color: {c['border_hover']}; }}
             QPushButton#setPickerField:disabled {{ color: {c['text_disabled']}; }}
+            QPushButton#setPickerField[communitySuggestion="true"],
+            QPushButton[chip="true"][communitySuggestion="true"]:checked,
+            QComboBox[communitySuggestion="true"] {{
+                color: {c['purple']}; border: 1px solid {c['purple']};
+            }}
             QPushButton#editorCurrent {{
                 background: transparent; border: none;
                 padding: {dp(2)}px {dp(4)}px; color: {c['text']};

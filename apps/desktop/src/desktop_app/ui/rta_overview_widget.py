@@ -59,7 +59,7 @@ class RtaOverviewWidget(QWidget):
 
         self._container = QWidget()
         self._grid = QGridLayout(self._container)
-        self._grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self._grid.setAlignment(Qt.AlignTop)
         self._grid.setSpacing(dp(6))
         self._scroll.setWidget(self._container)
 
@@ -203,6 +203,8 @@ class RtaOverviewWidget(QWidget):
             self._grid.addWidget(QLabel(tr("card.no_rta_team")), 0, 0)
 
         # Place into adjustable grid
+        for col in range(MAX_COLUMNS):
+            self._grid.setColumnStretch(col, 1 if col < self._columns else 0)
         for idx, (unit, name, element, icon, runes, artifacts, stats, _spd, relic) in enumerate(entries):
             row, col = divmod(idx, int(self._columns))
             card = MonsterCard(
@@ -215,8 +217,10 @@ class RtaOverviewWidget(QWidget):
                 self._assets_dir,
                 equipped_artifacts=artifacts,
                 relic=relic,
+                allow_wide_layout=False,
             )
-            card.setMaximumWidth(dp(420))
+            # Keep the compact width available when the window is narrow.
+            card.setMinimumWidth(min(dp(420), card.minimumSizeHint().width()))
             self._grid.addWidget(card, row, col)
 
     def _set_columns(self, columns: int) -> None:

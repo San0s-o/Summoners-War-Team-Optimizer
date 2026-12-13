@@ -65,7 +65,7 @@ STRINGS: dict[str, str] = {
     "btn.no": "No",
     "btn.validate": "Check",
     "btn.validate_pools": "Check teams",
-    "btn.builds": "Builds…",
+    "btn.builds": "Build Settings",
     "btn.optimize": "Optimize",
     "btn.activate": "Activate",
     "btn.quit": "Quit",
@@ -163,7 +163,7 @@ STRINGS: dict[str, str] = {
     "group.turn_order": "Turn Order per Team (Drag & Drop)",
     "group.siege_select": "Siege defs (up to 10 × 3 monsters)",
     "group.wgb_select": "GWB defs (5 × 3 monsters)",
-    "group.rta_select": "Select RTA Monsters (up to 25 - order via Drag & Drop)",
+    "group.rta_select": "RTA turn order (up to 25 monsters, drag & drop)",
     "group.build_monster_list": "Monsters (Optimization Order)",
     "group.build_editor": "Build Editor",
     "group.build_runes": "Runes",
@@ -327,7 +327,7 @@ STRINGS: dict[str, str] = {
     "relic_opt.engraved_fmt": "{n} monsters",
 
     # -- Status / Validation -------------------------------------
-    "status.siege_ready": "Ready: pick defs → check → builds → optimize.",
+    "status.siege_ready": "Ready: pick defs → check → Build Settings → optimize.",
     "status.wgb_ready": "Ready: pick GWB defs.",
     "status.siege_taken": "Current defs loaded. Please check.",
     "status.rta_taken": "{count} active RTA monsters loaded.",
@@ -370,7 +370,9 @@ STRINGS: dict[str, str] = {
     "build.community_status_disabled": "Community builds: disabled (settings).",
     "build.community_status_not_loaded": "Community builds: not loaded yet.",
     "build.community_status_none": "Community builds: no data.",
-    "build.community_status_active": "Community builds active ({samples} builds, confidence {confidence}%).",
+    "build.community_status_active": "Community trend ({samples} builds, {confidence}% confidence) · Suggestions are purple.",
+    "build.game_stat_suggestion": "Suggestions include in-game statistics and are shown in purple.",
+    "build.community_status_saved": "Your own preferences are saved.",
 
     # -- Optimization result display -----------------------------
     "result.title_team": "Team optimization: {name}",
@@ -399,8 +401,8 @@ STRINGS: dict[str, str] = {
     "card.no_saved_result": "There are no saved optimizations for this mode.",
     "tab.off_optimizer": "Off Optimizer",
     "off.title": "Off Optimizer",
-    "off.builds_title": "Off Optimizer Builds",
-    "off.ready": "Ready. Pick monsters → Builds → Optimize.",
+    "off.builds_title": "Build Settings · Off Optimizer",
+    "off.ready": "Ready. Pick monsters → Build Settings → Optimize.",
     "off.decks": "In-game decks:",
     "off.deck_arena": "Arena",
     "off.deck_siege": "Siege",
@@ -408,8 +410,6 @@ STRINGS: dict[str, str] = {
     "off.decks_empty": "No saved decks in the import.",
     "off.deck_loaded": "Deck {n} loaded: {names}",
     "off.need_unit": "Off Optimizer: please select at least one monster.",
-    "off.valid": "OK – {n} monsters, team of {size} (pool: {pool}).",
-    "off.infeasible_units": "Cannot be built:\n{lines}",
     "off.label_pool": "Pool",
     "off.label_strategy": "Strategy",
     "off.strategy_first_turn": "First Turn / Speed Tune",
@@ -581,43 +581,56 @@ STRINGS: dict[str, str] = {
         "Modes</td></tr><tr bgcolor='#202a33'><td style='padding:4px 10px; font-weight:bold;'>"
         "Siege</td><td style='padding:4px 10px;'>up to 10 defs × 3 monsters</td>"
         "<td style='padding:4px 10px; color:#8b9aa6;'>Current · Builder · Saved</td></tr>"
-        "<tr bgcolor='#1a2229'><td style='padding:4px 10px; font-weight:bold;'>GWB</td>"
+        "<tr bgcolor='#1a2229'><td style='padding:4px 10px; font-weight:bold;'>WGB</td>"
         "<td style='padding:4px 10px;'>5 defs × 3 monsters</td>"
         "<td style='padding:4px 10px; color:#8b9aa6;'>Builder · Saved</td></tr>"
         "<tr bgcolor='#202a33'><td style='padding:4px 10px; font-weight:bold;'>RTA</td>"
         "<td style='padding:4px 10px;'>up to 25 monsters</td>"
         "<td style='padding:4px 10px; color:#8b9aa6;'>Current · Builder · Saved</td></tr>"
         "<tr bgcolor='#1a2229'><td style='padding:4px 10px; font-weight:bold;'>Off optimizer</td>"
-        "<td style='padding:4px 10px;'>offense teams against one def</td>"
-        "<td style='padding:4px 10px; color:#8b9aa6;'>Builder</td></tr></table>"
-        "<h3 style='color:#76d4c3; margin-top:14px;'>1 · Import JSON</h3><p>"
-        "Load your SWEX export via <b>Settings → Import JSON</b>. <b>Overview</b>"
-        " then shows rune and artifact efficiency, <b>Monster collection</b>"
-        " lists all monsters with filters.</p><h3 style='color:#76d4c3; margin-top:14px;'>"
+        "<td style='padding:4px 10px;'>offense teams for Siege, WGB and Arena</td>"
+        "<td style='padding:4px 10px; color:#8b9aa6;'>Builder · Saved</td></tr></table>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>1 · Import your account</h3><p>Use <b>Import JSON</b>"
+        " to load your SWEX export. For automatic imports, enable <b>SWTOAutoImport</b> in SWEX and log in to the game"
+        " with SWEX running. SWTO imports the export automatically.</p>"
+        "<p><b>Overview</b> shows rune and artifact efficiency. In the rune set distribution, choose a set and then"
+        " a slot to see its main stats. <b>Monster collection</b> shows your monsters and their equipment.</p>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>"
         "2 · Current defs</h3><p><b>Siege → Current</b>"
         " shows your in-game defs as cards with runes, artifacts and relic. <b>RTA → Current</b>"
-        " shows your RTA monsters with a switchable SPD lead.</p>"
+        " shows your in-game RTA picks with a switchable SPD lead.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>3 · Teams in the builder</h3><p>"
         "Build teams in the <b>Builder</b> or load your in-game setup with <b>Load current …</b>"
-        ". For RTA add monsters via <b>Add</b> and drag &amp; drop to reorder.</p>"
-        "<h3 style='color:#76d4c3; margin-top:14px;'>4 · Builds</h3><p><b>Builds…</b>"
-        " opens per monster:</p><ul><li><b>Sets</b>"
+        ". For RTA, use <b>Add</b> and drag &amp; drop the numbered cards to set the turn order. The <b>Off Optimizer</b> can"
+        " load saved <b>In-game Decks</b> from Arena, Siege and WGB when they are included in the export.</p>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>4 · Build Settings</h3><p>You can set the following for each monster:</p>"
+        "<p>For monsters without your own preferences, SWTO loads suggestions in the background."
+        " Purple chips and fields show which suggestions were applied.</p><ul><li><b>Sets</b>"
         " – multi-select for set 1 and 2. Set 3 only if set 1 and 2 are both 2-piece sets.</li><li>"
         "<b>Main stats</b> – slot 2/4/6, empty = any.</li><li><b>Artifacts</b>"
         " – main stat and up to 2 substats per artifact.</li><li><b>Min stats</b>"
         " – e.g. min 200 SPD. Relics are included.</li><li><b>Priority</b>"
         " – lower number gets the best runes first.</li><li><b>Turn order</b>"
-        " – drag &amp; drop; SPD tick enforces the breakpoint (e.g. tick 6 = 239–285 SPD).</li>"
-        "</ul><h3 style='color:#76d4c3; margin-top:14px;'>5 · Optimize</h3><ul><li><b>Smart</b>"
+        " – the numbers show the order. Reorder by dragging or using the arrows next to the monsters."
+        " An SPD tick sets the speed range for the selected mode.</li>"
+        "</ul><h3 style='color:#76d4c3; margin-top:14px;'>5 · Optimize</h3><p>You can click <b>Optimize</b> right away."
+        " With no set requirements, SWTO ranks completed sets using your runes, the monster's role and available recommendations."
+        " Any requirements you entered still apply.</p><ul><li><b>Smart</b>"
         " – default, recommended for every mode.</li><li><b>Maximum</b>"
         " – optimizes all monsters together, takes longer.</li></ul>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>6 · Save &amp; load</h3><p>"
-        "Saved optimizations live under <b>Saved</b>.</p>"
+        "Switch between teams and monsters in the results. When the original equipment is available, you can compare stats"
+        " before and after. Use <b>Save</b> to keep the result under <b>Saved</b>.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>7 · Runes, artifacts &amp; relics</h3><p>"
-        "Tables with efficiency for every rune, artifact and relic. The rune tab also suggests which substat is worth a gem the most.</p>"
-        "<h3 style='color:#76d4c3; margin-top:14px;'>8 · Cloud learning (Full)</h3><p>"
-        "Full users can enable cloud learning in <b>Settings</b>"
-        ": anonymous learning data is shared and community builds are loaded. Off = fully local. Trial is always local.</p>"
+        "In <b>Runes &amp; Artifacts</b>, filter your inventory, compare rune and artifact efficiency,"
+        " and see which monsters have engraved relics.</p>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>8 · Share in-game statistics</h3><p>In the game, go to"
+        " <b>Monster Info → Statistics</b> and select runes or artifacts. The SWEX plugin captures the statistics."
+        " In <b>Settings</b>, you can choose separately which aggregate values to share. Your account export stays on your device."
+        " Confirmed collaboration counterparts can use the same statistics. Cloud learning for full licenses has its own setting.</p>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>9 · Updates</h3><p>SWTO checks for app updates and changes to the monster"
+        " and skill catalog in the background. You can also start both checks under <b>Settings → Updates</b>."
+        " New catalog data takes effect the next time SWTO starts.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>Tips</h3><ul><li><b>Ctrl + mouse wheel</b>"
         " in the rune chart changes the number of top runes.</li><li>"
         "Hover a data point to see the rune's subs and grinds.</li><li>"
@@ -838,6 +851,7 @@ STRINGS: dict[str, str] = {
     "settings.cloud_learning_optin": "Enable cloud learning (share data online to improve)",
     "settings.cloud_learning_optin_hint": "Full license only: if disabled, learning remains fully local.",
     "settings.share_rune_stats": "Share in-game rune statistics",
+    "settings.share_artifact_stats": "Share in-game artifact statistics",
     "settings.share_rune_stats_hint": "Shares the aggregate statistics SWEX receives from Monster Info with the shared catalog. Your game profile stays on your device.",
     "settings.cloud_learning_optin_unavailable": "Cloud learning is available for full licenses only.",
     "settings.cloud_learning_saved_on": "Cloud learning enabled.",
