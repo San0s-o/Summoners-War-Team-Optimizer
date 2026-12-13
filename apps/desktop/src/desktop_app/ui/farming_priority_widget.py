@@ -338,6 +338,7 @@ class _ArtifactTypeCard(QFrame):
     def __init__(self, title: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("FarmingArtifactTypeCard")
+        self.setProperty("hoverCard", True)
         self.setMinimumHeight(dp(120))
         self.setMinimumWidth(dp(280))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -375,6 +376,7 @@ class _DungeonRankCard(QFrame):
     def __init__(self, rank: int, report: DungeonFarmReport, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("FarmingDungeonCard")
+        self.setProperty("hoverCard", True)
         self.setMinimumWidth(dp(280))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         c = _theme.C
@@ -433,6 +435,7 @@ class _SetRankCard(QFrame):
     def __init__(self, rank: int, report: SetFarmReport, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("FarmingSetCard")
+        self.setProperty("hoverCard", True)
         self.setMinimumHeight(dp(150))
         self.setMinimumWidth(dp(300))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)

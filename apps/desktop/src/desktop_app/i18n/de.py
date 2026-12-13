@@ -21,7 +21,7 @@ STRINGS: dict[str, str] = {
     "main.import_failed": "Import fehlgeschlagen",
     "main.file_dialog_title": "Summoners War JSON auswählen",
     "main.file_dialog_filter": "JSON (*.json);;Alle Dateien (*.*)",
-    "main.search_placeholder": "Monster suchen...",
+    "main.search_placeholder": "Monster suchen…",
     "main.snapshot_title": "Snapshot laden",
     "main.snapshot_failed": "Snapshot konnte nicht geladen werden:\n{exc}",
     "main.source_unknown": "Originalname unbekannt",
@@ -63,9 +63,9 @@ STRINGS: dict[str, str] = {
     "btn.delete": "Löschen",
     "btn.yes": "Ja",
     "btn.no": "Nein",
-    "btn.validate": "Validieren",
-    "btn.validate_pools": "Validieren (Pools/Teams)",
-    "btn.builds": "Builds...",
+    "btn.validate": "Prüfen",
+    "btn.validate_pools": "Teams prüfen",
+    "btn.builds": "Builds…",
     "btn.optimize": "Optimieren",
     "btn.activate": "Aktivieren",
     "btn.quit": "Beenden",
@@ -76,17 +76,12 @@ STRINGS: dict[str, str] = {
     "btn.edit_team": "Team bearbeiten",
     "btn.delete_team": "Team löschen",
     "btn.optimize_team": "Team optimieren",
-    "btn.take_siege": "Aktuelle Siege-Verteidigungen übernehmen",
-    "btn.take_rta": "Aktuelle RTA Monster übernehmen",
+    "btn.take_siege": "Aktuelle Siege-Defs übernehmen",
+    "btn.take_rta": "Aktuelle RTA-Monster übernehmen",
     "btn.load_current_runes": "Aktuelle Runen übernehmen",
     "btn.restore_saved_preset": "Gespeichertes Preset laden",
-    "btn.load_preferred_runes": "Bevorzugte Runen laden",
     "btn.load_preferred_runes_all": "Bevorzugte Runen für alle laden",
-    "btn.save_preferred_runes": "Bevorzugte Runen speichern",
-    "btn.load_preferred_artifacts": "Bevorzugte Artefakte laden",
     "btn.load_preferred_artifacts_all": "Bevorzugte Artefakte für alle laden",
-    "btn.save_preferred_artifacts": "Bevorzugte Artefakte speichern",
-    "btn.load_community_trends": "Community-Trend laden",
     "btn.load_community_trends_all": "Community-Trends für alle laden",
     "btn.actions": "Aktionen",
 
@@ -107,7 +102,7 @@ STRINGS: dict[str, str] = {
     "label.team": "Team",
     "label.team_name": "Team-Name",
     "label.units": "Monster",
-    "label.defense": "Verteidigung {n}",
+    "label.defense": "Def {n}",
     "label.team_slot_1_leader": "Slot 1 (Leader)",
     "label.team_slot_2": "Slot 2",
     "label.team_slot_3": "Slot 3",
@@ -117,15 +112,11 @@ STRINGS: dict[str, str] = {
     "label.import_account_first": "Importiere zuerst ein Konto.",
     "label.no_teams": "Keine Teams definiert.",
     "label.no_team_selected": "Kein Team ausgewählt.",
-    "label.no_units": "Keine Units.",
+    "label.no_units": "Keine Monster.",
     "label.error": "Fehler",
     "label.spd_tick_short": "Tick",
     "label.effect_spd_buff": "SPD+",
     "label.effect_atb_boost": "ATB",
-    "label.min_mode": "Berechnung",
-    "label.min_mode_hint": "Mit Base-Stats: Eingabewerte sind Runen-Bonus.",
-    "label.min_base_prefix": "{value} +",
-    "label.min_base_values": "Basiswerte: SPD {spd} | HP {hp} | ATK {atk} | DEF {defense}",
 
     # -- Tooltips ------------------------------------------------
     "tooltip.load_current_runes": "Übernimmt die aktuell angelegten Runen-Sets und Mainstats für alle Monster.",
@@ -142,22 +133,21 @@ STRINGS: dict[str, str] = {
     "tooltip.load_community_trends_all": "Lädt Community-Build-Trends (Sets/Mainstats/Artefakte) für alle Monster.",
     "tooltip.set_multi": "Mehrfachauswahl. Nach erster Auswahl nur gleich große Sets (2er/4er).",
     "tooltip.set3": "Nur aktiv, wenn Set 1 und Set 2 jeweils 2er-Sets sind.",
-    "tooltip.mainstat_multi": "Mehrfachauswahl möglich. Keine Auswahl = Any.",
-    "tooltip.art_attr_focus": "Attribut-Artefakt: HP/ATK/DEF (Mehrfachauswahl, leer = Any).",
-    "tooltip.art_type_focus": "Typ-Artefakt: HP/ATK/DEF (Mehrfachauswahl, leer = Any).",
-    "tooltip.art_sub": "{kind}-Artefakt: Substat auswählen (leer = Any).",
+    "tooltip.art_attr_focus": "Attribut-Artefakt: HP/ATK/DEF (Mehrfachauswahl, leer = beliebig).",
+    "tooltip.art_type_focus": "Typ-Artefakt: HP/ATK/DEF (Mehrfachauswahl, leer = beliebig).",
+    "tooltip.art_sub": "{kind}-Artefakt: Substat wählen (leer = beliebig).",
     "tooltip.passes": "Anzahl Optimizer-Durchläufe (1 = nur ein Durchlauf).",
     "tooltip.workers": "Anzahl CPU-Kerne/Threads für den Solver (max. 90% der verfügbaren Kerne).",
     "tooltip.spd_tick": "Optionaler SPD-Tick pro Monster. Erzwingt den passenden SPD-Breakpoint.",
-    "tooltip.effect_spd_buff": "Wenn aktiv, wird nach diesem Zug ein SPD-Buff beruecksichtigt.",
-    "tooltip.effect_atb_boost": "Wenn aktiv, wird ein Angriffsbalken-Push in % beruecksichtigt.",
-    "tooltip.team_slot_leader": "Bei Siege/WGB bestimmt das erste Monster (Slot 1) die Leader-Fertigkeit des Teams.",
+    "tooltip.effect_spd_buff": "Wenn aktiv, wird nach diesem Zug ein SPD-Buff berücksichtigt.",
+    "tooltip.effect_atb_boost": "Wenn aktiv, wird ein ATB-Push in % berücksichtigt.",
+    "tooltip.team_slot_leader": "In Siege/WGB bestimmt das Monster in Slot 1 den Leader Skill des Teams.",
     "tooltip.siege_optimize_check": "Wenn aktiviert, wird diese Verteidigung optimiert. Deaktivieren, um sie zu überspringen.",
     "tooltip.clear_slot": "Diesen Slot leeren",
     "tooltip.clear_defense": "Gesamte Verteidigung leeren",
     "tooltip.builds": "Build-Presets bearbeiten (Runen-Sets, Mainstats, Substats)",
-    "tooltip.siege_block_excluded": "Runen und Artefakte von Monstern in nicht-optimierten Verteidigungen werden für die Optimierung gesperrt (nicht verfügbar).",
-    "chk.siege_block_excluded": "Runen/Artefakte nicht-optimierter Defs sperren",
+    "tooltip.siege_block_excluded": "Runen und Artefakte von Monstern in nicht angehakten Defs bleiben, wo sie sind, und stehen dem Optimizer nicht zur Verfügung.",
+    "chk.siege_block_excluded": "Ausrüstung nicht angehakter Defs sperren",
     "tooltip.optimize_order_priority": (
         "Drag & Drop Reihenfolge = Optimierungsreihenfolge. "
         "Bei Fast/Balanced besonders wichtig, weil vordere Monster zuerst "
@@ -167,17 +157,32 @@ STRINGS: dict[str, str] = {
     # -- Group Boxes ---------------------------------------------
     "group.opt_order": "Optimierungsreihenfolge (Drag & Drop)",
     "group.turn_order": "Turn Order pro Team (Drag & Drop)",
-    "group.siege_select": "Siege-Teams auswählen (bis zu 10 Verteidigungen x 3 Monster)",
-    "group.wgb_select": "WGB-Teams auswählen (5 Verteidigungen x 3 Monster)",
+    "group.siege_select": "Siege-Defs (bis zu 10 × 3 Monster)",
+    "group.wgb_select": "WGB-Defs (5 × 3 Monster)",
     "group.rta_select": "RTA Monster auswählen (bis zu 25 - Reihenfolge per Drag & Drop)",
     "group.build_monster_list": "Monster (Optimierungsreihenfolge)",
     "group.build_editor": "Build-Editor",
+    "group.build_runes": "Runen",
+    "group.build_stat_targets": "Stat-Vorgaben",
+    "build.stat_targets_hint": "Min = Gesamtwert im Monsterprofil (Basis + Runen + Relikt, ohne Leader-Skill und Totem). Priorität gewichtet den Stat im Optimierer (0 = egal, 0.5 = normal, 1 = doppelt).",
+    "build.sets_4": "4er-Sets",
+    "build.sets_2": "2er-Sets",
+    "build.load": "Laden",
+    "build.save": "Speichern",
+    "build.community": "Community-Trend",
+    "build.col_base": "Basis",
+    "build.col_current": "Aktuell",
+    "build.col_min": "Min",
+    "build.col_weight": "Priorität",
+    "build.use_current": "Klicken übernimmt den aktuellen Wert als Mindestwert.",
+    "build.main": "Main",
+    "build.sub1": "Sub 1",
+    "build.sub2": "Sub 2",
+    "build.slot": "Slot {n}",
+    "build.flat_main": "Flacher Wert (selten sinnvoll)",
     "group.build_rune_sets": "Runen-Sets",
-    "group.build_mainstats": "Mainstats (Slots 2/4/6)",
+    "group.build_mainstats": "Mainstats",
     "group.build_artifacts": "Artefakte",
-    "group.build_advanced_settings": "Erweiterte Einstellungen",
-    "group.build_min_stats": "Mindestwerte",
-    "group.build_stat_weights": "Stat-Prioritäten",
     "tooltip.stat_weights": "Gibt an, wie wichtig ein Stat für den Optimierer-Score ist (0.0 = ignorieren, 1.0 = volles Gewicht). Beeinflusst nicht die Mindestwert-Constraints.",
 
     # -- Table Headers -------------------------------------------
@@ -185,25 +190,6 @@ STRINGS: dict[str, str] = {
     "header.set1": "Set 1",
     "header.set2": "Set 2",
     "header.set3": "Set 3",
-    "header.slot2_main": "Slot 2 Main",
-    "header.slot4_main": "Slot 4 Main",
-    "header.slot6_main": "Slot 6 Main",
-    "header.attr_main": "Attr Main",
-    "header.attr_sub1": "Attr Sub 1",
-    "header.attr_sub2": "Attr Sub 2",
-    "header.type_main": "Typ Main",
-    "header.type_sub1": "Typ Sub 1",
-    "header.type_sub2": "Typ Sub 2",
-    "header.min_spd": "Min SPD",
-    "header.min_hp": "Min HP",
-    "header.min_atk": "Min ATK",
-    "header.min_def": "Min DEF",
-    "header.min_cr": "Min CR",
-    "header.min_cd": "Min CD",
-    "header.min_res": "Min RES",
-    "header.min_acc": "Min ACC",
-    "min.mode.with_base": "Mit Base-Stats",
-    "min.mode.without_base": "Ohne Base-Stats",
     "header.stat": "Stat",
     "header.base": "Basis",
     "header.runes": "Runen",
@@ -216,28 +202,25 @@ STRINGS: dict[str, str] = {
     "header.delta": "Delta",
     "rune_opt.col.symbol": "Rune",
     "rune_opt.col.set": "Set",
-    "rune_opt.col.quality": "Quali / Ancient",
+    "rune_opt.col.quality": "Qualität / Ancient",
     "rune_opt.col.slot": "Slot",
     "rune_opt.col.upgrade": "+",
     "rune_opt.col.substats": "Substats",
     "rune_opt.col.gem_grind": "Gem/Grind",
     "rune_opt.col.monster": "Monster",
-    "rune_opt.col.current_eff": "Aktuelle Eff",
-    "rune_opt.col.hero_max_eff": "Max Hero Eff",
-    "rune_opt.col.legend_max_eff": "Max Legend Eff",
-    "rune_opt.col.hero_potential": "Hero Potenzial",
-    "rune_opt.col.legend_potential": "Legend Potenzial",
+    "rune_opt.col.current_eff": "Effi aktuell",
+    "rune_opt.col.hero_max_eff": "Effi max (Hero)",
+    "rune_opt.col.legend_max_eff": "Effi max (Legend)",
+    "rune_opt.col.hero_potential": "Potenzial (Hero)",
+    "rune_opt.col.legend_potential": "Potenzial (Legend)",
     "rune_opt.gem_grind_status": "Gems: {gems} | Grinds: {grinds}",
     "rune_opt.quality_ancient": "{quality} (Ancient)",
-    "rune_opt.filter_set": "Set:",
-    "rune_opt.filter_slot": "Slot:",
-    "rune_opt.filter_monster": "Monster:",
-    "rune_opt.filter_all": "Alle",
     "rune_opt.filter_reset": "Zurücksetzen",
-    "rune_opt.search_placeholder": "Set, Qualität, Monster suchen…",
+    "rune_opt.filter_inventory": "Nur Inventar",
+    "rune_opt.search_placeholder": "Set, Stat, Monster suchen…",
     "rune_opt.hint_no_import": "Bitte zuerst einen Import laden.",
     "rune_opt.hint_no_rows": "Keine Runen ab +12 gefunden.",
-    "rune_opt.hint_no_filter_rows": "Keine Runen für den gewählten Set-/Slot-/Monster-Filter gefunden.",
+    "rune_opt.hint_no_filter_rows": "Keine Runen für diese Filter.",
     "rune_opt.count": "Runen ab +12: {n}",
     "rune_opt.count_filtered": "Runen ab +12: {shown} / {total}",
     "rune_opt.sort_label": "Sortieren:",
@@ -249,17 +232,17 @@ STRINGS: dict[str, str] = {
     "gem_sug.count_filtered": "Gem-Vorschläge: {shown} / {total}",
     "gem_sug.hint_no_rows": "Keine Runen ab +12 ohne Gem gefunden.",
     "gem_sug.hint_no_filter_rows": "Keine Runen für den gewählten Filter gefunden.",
-    "gem_sug.col.swap": "Empf. Gem-Tausch",
-    "gem_sug.col.account_freq": "Konto-Freq.",
-    "gem_sug.col.inventory": "Gem Bestand",
+    "gem_sug.col.swap": "Gem-Tausch",
+    "gem_sug.col.account_freq": "Häufigkeit",
+    "gem_sug.col.inventory": "Gems vorrätig",
     "gem_sug.col.mainstat": "Mainstat",
-    "gem_sug.col.swap_only": "Nur Tausch",
+    "gem_sug.col.swap_only": "Nur Gem",
     "gem_sug.col.hero_grind": "Hero Grind",
     "gem_sug.col.legend_grind": "Legend Grind",
-    "gem_sug.col.hero_eff_after": "Hero Eff. nach Gem",
-    "gem_sug.col.legend_eff_after": "Legend Eff. nach Gem",
-    "gem_sug.col.hero_gain": "Hero Gewinn",
-    "gem_sug.col.legend_gain": "Legend Gewinn",
+    "gem_sug.col.hero_eff_after": "Effi nach Gem (Hero)",
+    "gem_sug.col.legend_eff_after": "Effi nach Gem (Legend)",
+    "gem_sug.col.hero_gain": "Plus (Hero)",
+    "gem_sug.col.legend_gain": "Plus (Legend)",
     "gem_sug.filter_avail_label": "Gem Bestand:",
     "gem_sug.filter_avail_have": "Vorhanden (≥1×)",
     "gem_sug.filter_avail_missing": "Nicht vorhanden (0×)",
@@ -276,7 +259,7 @@ STRINGS: dict[str, str] = {
     "art_opt.col.quality": "Qualität",
     "art_opt.col.level": "Level",
     "art_opt.col.slot": "Slot",
-    "art_opt.col.mainstat": "Hauptstat",
+    "art_opt.col.mainstat": "Mainstat",
     "art_opt.col.substats": "Substats",
     "art_opt.col.monster": "Monster",
     "art_opt.col.efficiency": "Effizienz",
@@ -284,7 +267,7 @@ STRINGS: dict[str, str] = {
     "art_opt.filter_monster": "Monster:",
     "art_opt.filter_all": "Alle",
     "art_opt.filter_reset": "Zurücksetzen",
-    "art_opt.search_placeholder": "Rang, Hauptstat, Monster suchen…",
+    "art_opt.search_placeholder": "Rang, Mainstat, Monster suchen…",
     "art_opt.type_attribute": "Attribut",
     "art_opt.type_type": "Typ",
     "art_opt.hint_no_import": "Bitte zuerst einen Import laden.",
@@ -315,10 +298,10 @@ STRINGS: dict[str, str] = {
     "relic_opt.filter_reset": "Zurücksetzen",
     "relic_opt.search_placeholder": "Suche Haupteigenschaft, Eigenschaft, Monster…",
     "relic_opt.hint_no_import": "Bitte zuerst einen Account importieren.",
-    "relic_opt.hint_no_rows": "Keine Relics gefunden.",
-    "relic_opt.hint_no_filter_rows": "Keine Relics für den gewählten Filter.",
-    "relic_opt.count": "Relics: {n}",
-    "relic_opt.count_filtered": "Relics: {shown} / {total}",
+    "relic_opt.hint_no_rows": "Keine Relikte gefunden.",
+    "relic_opt.hint_no_filter_rows": "Keine Relikte für diesen Filter.",
+    "relic_opt.count": "Relikte: {n}",
+    "relic_opt.count_filtered": "Relikte: {shown} / {total}",
     "relic_opt.main.atk": "ATK%",
     "relic_opt.main.def": "DEF%",
     "relic_opt.main.hp": "HP%",
@@ -334,24 +317,24 @@ STRINGS: dict[str, str] = {
     "relic_opt.dep.hp": "MAX HP",
     "relic_opt.dep.spd": "SPD",
     "relic_opt.dep.unknown": "Wert",
-    "relic_opt.unique.conquest": "Verursachter Schaden +2% je {n} {dep} zu Kampfbeginn",
-    "relic_opt.unique.resolute": "Erlittener Schaden -2% je {n} {dep} zu Kampfbeginn",
-    "relic_opt.unique.valiant": "ATK +2% je {n} {dep} zu Kampfbeginn",
-    "relic_opt.unique.timeless": "DEF +2% je {n} {dep} zu Kampfbeginn",
-    "relic_opt.unique.primal": "MAX HP +2% je {n} {dep} zu Kampfbeginn",
-    "relic_opt.unique.restore": "Heilung/Schild +2% je {n} MAX HP zu Kampfbeginn",
+    "relic_opt.unique.conquest": "Verursachter Schaden +{amount}% je {n} {dep}",
+    "relic_opt.unique.resolute": "Erlittener Schaden -{amount}% je {n} {dep}",
+    "relic_opt.unique.valiant": "ATK +{amount}% je {n} {dep}",
+    "relic_opt.unique.timeless": "DEF +{amount}% je {n} {dep}",
+    "relic_opt.unique.primal": "MAX HP +{amount}% je {n} {dep}",
+    "relic_opt.unique.restore": "Heilung/Schild +{amount}% je {n} MAX HP",
     "relic_opt.durability_fmt": "{cur}/3",
     "relic_opt.engraved_fmt": "{n} Monster",
 
     # -- Status / Validation -------------------------------------
-    "status.siege_ready": "Bereit. Siege auswählen/übernehmen -> Validieren -> Builds -> Optimieren.",
-    "status.wgb_ready": "Bereit. (WGB) Teams auswählen.",
-    "status.siege_taken": "Aktuelle Verteidigungen übernommen. Bitte validieren.",
-    "status.rta_taken": "{count} aktive RTA Monster übernommen.",
-    "status.pass_progress": "{prefix}: Durchlauf {current}/{total}...",
-    "status.community_trends_loaded": "Community-Trend geladen: {count} Monster mit Prior.",
-    "status.community_trends_none": "Keine Community-Priors für die aktuelle Auswahl gefunden.",
-    "status.community_trends_disabled": "Community-Trends sind deaktiviert.",
+    "status.siege_ready": "Bereit: Defs wählen → prüfen → Builds → optimieren.",
+    "status.wgb_ready": "Bereit: WGB-Defs wählen.",
+    "status.siege_taken": "Aktuelle Defs übernommen. Bitte prüfen.",
+    "status.rta_taken": "{count} aktive RTA-Monster übernommen.",
+    "status.pass_progress": "{prefix}: Durchlauf {current}/{total}…",
+    "status.community_trends_loaded": "Community-Builds geladen: {count} Monster.",
+    "status.community_trends_none": "Keine Community-Builds für diese Auswahl.",
+    "status.community_trends_disabled": "Community-Builds sind deaktiviert.",
     "status.pref_runes_saved": "Bevorzugte Runen gespeichert für {name}.",
     "status.pref_artifacts_saved": "Bevorzugte Artefakte gespeichert für {name}.",
 
@@ -359,15 +342,15 @@ STRINGS: dict[str, str] = {
     "val.incomplete_team": "{label}: Team {team} ist unvollständig ({have}/{need}).",
     "val.duplicate_in_team": "{label}: Team {team} enthält '{name}' doppelt.",
     "val.no_teams": "{label}: Keine Teams ausgewählt.",
-    "val.ok": "{label}: OK ({count} Units).",
+    "val.ok": "{label}: OK ({count} Monster).",
     "val.no_account": "Kein Account geladen.",
     "val.duplicate_monster_wgb": "Monster '{name}' kommt mehrfach vor (WGB erlaubt jedes Monster nur 1x).",
-    "val.title_siege": "Siege Validierung",
-    "val.title_siege_ok": "Siege Validierung OK",
-    "val.title_wgb": "WGB Validierung",
-    "val.title_wgb_ok": "WGB Validierung OK",
-    "val.title_rta": "RTA Validierung",
-    "val.title_rta_ok": "RTA Validierung OK",
+    "val.title_siege": "Siege-Prüfung",
+    "val.title_siege_ok": "Siege-Prüfung OK",
+    "val.title_wgb": "WGB-Prüfung",
+    "val.title_wgb_ok": "WGB-Prüfung OK",
+    "val.title_rta": "RTA-Prüfung",
+    "val.title_rta_ok": "RTA-Prüfung OK",
     "val.set_invalid": "Ungültige Set-Kombi für {unit}: keine der Set-Optionen passt in 6 Slots.",
 
     # -- Dialog Messages -----------------------------------------
@@ -375,32 +358,39 @@ STRINGS: dict[str, str] = {
     "dlg.team_needs_units": "Bitte füge mindestens ein Monster hinzu.",
     "dlg.load_import_first": "Bitte zuerst einen Import laden.",
     "dlg.load_import_and_team": "Bitte zuerst einen Import laden und ein Team auswählen.",
-    "dlg.validate_first": "Bitte erst validieren.\n\n{msg}",
+    "dlg.validate_first": "Bitte zuerst prüfen.\n\n{msg}",
     "dlg.select_monsters_first": "Bitte erst Monster auswählen.",
-    "dlg.duplicates_found": "Duplikate gefunden. Bitte erst validieren.",
+    "dlg.duplicates_found": "Doppelte Monster gefunden. Bitte zuerst prüfen.",
     "dlg.max_15_rta": "Maximal 25 Monster erlaubt.",
     "dlg.delete_confirm": "'{name}' wirklich löschen?",
     "dlg.builds_saved_title": "Gespeichert",
     "dlg.builds_saved": "Gespeichert in {path}",
     "dlg.select_left": "Bitte links ein Monster auswählen.",
     "dlg.no_result": "Kein Ergebnis gefunden.",
-    "build.community_status_disabled": "Community-Prior: deaktiviert (Einstellungen).",
-    "build.community_status_not_loaded": "Community-Prior: noch nicht geladen.",
-    "build.community_status_none": "Community-Prior: keine Daten.",
-    "build.community_status_active": "Community-Prior aktiv ({samples} Samples, Confidence {confidence}%).",
+    "build.community_status_disabled": "Community-Builds: deaktiviert (Einstellungen).",
+    "build.community_status_not_loaded": "Community-Builds: noch nicht geladen.",
+    "build.community_status_none": "Community-Builds: keine Daten.",
+    "build.community_status_active": "Community-Builds aktiv ({samples} Builds, Sicherheit {confidence}%).",
 
     # -- Optimization result display -----------------------------
-    "result.title_team": "Team Optimierung: {name}",
+    "result.title_team": "Team-Optimierung: {name}",
     "result.title_siege": "Optimizer",
     "result.title_wgb": "WGB Optimizer",
     "result.title_rta": "RTA Optimizer",
-    "result.opt_running": "{mode} Optimierung läuft",
+    "result.opt_running": "{mode}-Optimierung läuft",
     "result.stats_heading": "Werte",
     "result.run_details": "Laufdetails",
     "result.unavailable_item": "Nicht im Import ({id})",
-    "card.stats_with_lead": "Mit Lead",
+    "card.stats_with_lead": "Im Kampf",
+    "card.relic": "Relikt",
+    "card.relic_name": "+{level} {group}-Relikt",
+    "card.no_relic": "Kein Relikt graviert",
+    "card.relic_battle_start": "Wirkt zu Kampfbeginn; aktuell erreicht: {pct}%",
+    "card.relic_level": "{tier} · Haltbarkeit {cur}/3",
+    "card.bonus": "Bonus",
+    "card.sub_line": "Lv {level}  ·  {mains}  ·  Ø Effi {eff}",
     "card.stats_breakdown": "Basis + Boni",
-    "card.stats_switch": "Wertedarstellung wechseln",
+    "card.stats_switch": "Wertedarstellung wechseln: Gesamt (wie im Profil) · Im Kampf (mit Lead, SPD-Turm und Relikt-Effekt zu Kampfbeginn) · Basis + Boni",
     "card.rune_slot": "Runenplatz {slot}",
     "card.import_account": "Importiere deinen Account, um die Aufstellungen anzuzeigen.",
     "card.no_current_team": "Der Import enthält keine Siege-Verteidigungen.",
@@ -431,13 +421,13 @@ STRINGS: dict[str, str] = {
     "off.side_off": "Off",
     "off.side_mirror": "Spiegel",
     "off.details": "Technische Details: {details}",
-    "result.team_opt_running": "Team '{name}' Optimierung läuft",
-    "result.avg_rune_eff": "Ø Rune-Effizienz: <b>{eff}%</b>",
-    "result.avg_rune_eff_none": "Ø Rune-Effizienz: <b>-</b>",
+    "result.team_opt_running": "Team „{name}“ wird optimiert",
+    "result.avg_rune_eff": "Ø Runen-Effi: <b>{eff}%</b>",
+    "result.avg_rune_eff_none": "Ø Runen-Effi: <b>–</b>",
     "result.compare_before_after": "Vorher/Nachher anzeigen",
     "result.rune_changes": "Geänderte Runen-Slots: {changes}",
-    "result.rune_changes_none": "Keine Rune-Slot-Änderungen.",
-    "result.opt_name": "{mode} Optimierung {ts}",
+    "result.rune_changes_none": "Keine Runen getauscht.",
+    "result.opt_name": "{mode}-Optimierung {ts}",
 
     # -- Saved optimization display names ------------------------
     "saved.opt_replace": " Optimierung ",
@@ -446,30 +436,28 @@ STRINGS: dict[str, str] = {
     "saved.rta_opt": "RTA Optimierung",
 
     # -- Stat Labels ---------------------------------------------
-    "stat.HP": "LP",
-    "stat.ATK": "Angriff",
-    "stat.DEF": "Verteidigung",
-    "stat.SPD": "Tempo",
-    "stat.CR": "Krit.-Rate",
-    "stat.CD": "Krit.-Schaden",
-    "stat.RES": "Widerstand",
-    "stat.ACC": "Präzision",
+    "stat.HP": "HP",
+    "stat.ATK": "ATK",
+    "stat.DEF": "DEF",
+    "stat.SPD": "SPD",
+    "stat.CR": "CRI Rate",
+    "stat.CD": "CRI Dmg",
+    "stat.RES": "RES",
+    "stat.ACC": "ACC",
 
     # -- Siege cards stat labels ---------------------------------
     "card_stat.HP": "HP",
     "card_stat.ATK": "ATK",
     "card_stat.DEF": "DEF",
     "card_stat.SPD": "SPD",
-    "card_stat.CR": "Krit. Rate",
-    "card_stat.CD": "Krit. Schdn",
+    "card_stat.CR": "CRI Rate",
+    "card_stat.CD": "CRI Dmg",
     "card_stat.RES": "RES",
     "card_stat.ACC": "ACC",
 
     # -- Card labels ---------------------------------------------
-    "card.avg_rune_eff": "Ø Runen-Effizienz: <b>{eff}%</b>",
-    "card.avg_rune_eff_none": "Ø Runen-Effizienz: <b>-</b>",
     "card.focus": "Fokus:",
-    "card.defense": "Verteidigung {n}",
+    "card.defense": "Def {n}",
 
     # -- Artifact labels -----------------------------------------
     "artifact.attribute": "Attribut",
@@ -486,6 +474,7 @@ STRINGS: dict[str, str] = {
     "ui.current_on": "aktuell auf: {owner}",
     "ui.slot": "Slot",
     "ui.main": "Main",
+    "ui.any": "Beliebig",
     "ui.prefix": "Prefix",
     "ui.subs": "Subs",
     "ui.rolls": "Rolls {n}",
@@ -501,9 +490,9 @@ STRINGS: dict[str, str] = {
     "update.wizard.step_done": "Fertig",
     "update.wizard.new_version": "Neue Version: {latest}  (aktuell: {current})",
     "update.wizard.release_notes": "Release Notes:",
-    "update.wizard.downloading": "Wird heruntergeladen...",
-    "update.wizard.installing": "Wird installiert...",
-    "update.wizard.closing_in": "App schließt in {n} Sekunde(n)...",
+    "update.wizard.downloading": "Wird heruntergeladen…",
+    "update.wizard.installing": "Wird installiert…",
+    "update.wizard.closing_in": "App schließt in {n} Sekunde(n)…",
 
     # -- Consent dialog ------------------------------------------
     "consent.title": "Daten & Datenschutz",
@@ -577,108 +566,61 @@ STRINGS: dict[str, str] = {
     "license.days": "{n} Tage",
     "license.hours": "{n} Stunden",
     "license.minutes": "{n} Minuten",
-    "license.validating": "Lizenz wird geprüft...",
+    "license.validating": "Lizenz wird geprüft…",
 
     # -- Help dialog ---------------------------------------------
     "help.title": "Anleitung",
     "help.content": (
-        "<h2 style='color:#e8c252;'>SW Team Optimizer – Kurzanleitung</h2>"
-
-        "<table width='100%' cellspacing='0' cellpadding='0' "
-        "style='border-collapse:collapse; margin:6px 0 14px 0;'>"
-        "<tr><td colspan='3' bgcolor='#1e3550' "
-        "style='padding:5px 10px; color:#7ab8f5; font-weight:bold;'>"
-        "Modus-Übersicht</td></tr>"
-        "<tr bgcolor='#242424'>"
-        "<td style='padding:4px 10px; font-weight:bold;'>Siege</td>"
-        "<td style='padding:4px 10px;'>bis zu 10 Defs · je 3 Monster</td>"
-        "<td style='padding:4px 10px; color:#888;'>Aktuell · Builder · Gespeichert</td>"
-        "</tr>"
-        "<tr bgcolor='#1c1c1c'>"
-        "<td style='padding:4px 10px; font-weight:bold;'>WGB</td>"
-        "<td style='padding:4px 10px;'>5 Defs · je 3 Monster</td>"
-        "<td style='padding:4px 10px; color:#888;'>Builder · Gespeichert</td>"
-        "</tr>"
-        "<tr bgcolor='#242424'>"
-        "<td style='padding:4px 10px; font-weight:bold;'>RTA</td>"
+        "<h2 style='color:#76d4c3;'>SW Team Optimizer – Kurzanleitung</h2>"
+        "<table width='100%' cellspacing='0' cellpadding='0' style='border-collapse:collapse; margin:6px 0 14px 0;'>"
+        "<tr>"
+        "<td colspan='3' bgcolor='#16323a' style='padding:5px 10px; color:#76d4c3; font-weight:bold;'>"
+        "Modi</td></tr><tr bgcolor='#202a33'><td style='padding:4px 10px; font-weight:bold;'>"
+        "Siege</td><td style='padding:4px 10px;'>bis zu 10 Defs × 3 Monster</td>"
+        "<td style='padding:4px 10px; color:#8b9aa6;'>Aktuell · Builder · Gespeichert</td></tr>"
+        "<tr bgcolor='#1a2229'><td style='padding:4px 10px; font-weight:bold;'>WGB</td>"
+        "<td style='padding:4px 10px;'>5 Defs × 3 Monster</td>"
+        "<td style='padding:4px 10px; color:#8b9aa6;'>Builder · Gespeichert</td></tr>"
+        "<tr bgcolor='#202a33'><td style='padding:4px 10px; font-weight:bold;'>RTA</td>"
         "<td style='padding:4px 10px;'>bis zu 25 Monster</td>"
-        "<td style='padding:4px 10px; color:#888;'>Aktuell · Builder · Gespeichert</td>"
-        "</tr>"
-        "<tr bgcolor='#1c1c1c'>"
-        "<td style='padding:4px 10px; font-weight:bold;'>Arena Rush</td>"
-        "<td style='padding:4px 10px;'>1 Def (4) + bis zu 15 Off-Teams (je 4)</td>"
-        "<td style='padding:4px 10px; color:#888;'>Builder · Gespeichert</td>"
-        "</tr>"
-        "</table>"
-
-        "<h3 style='color:#4a90e2;'>1 · JSON importieren</h3>"
-        "<p>Öffne den <b>Einstellungen</b>-Tab und klicke auf <b>JSON importieren</b>. "
-        "Wähle deinen Summoners War JSON-Export (z.B. via SWEX). "
-        "Nach dem Import: <b>Übersicht</b> zeigt Account-Statistiken und "
-        "Runen-Effizienz-Diagramme; <b>Monster-Kollektion</b> ermöglicht das "
-        "Durchsuchen aller Einheiten.</p>"
-
-        "<h3 style='color:#4a90e2;'>2 · Aktuelle Aufstellungen ansehen</h3>"
-        "<p><b>Siege → Aktuell</b> – Ingame-Siege-Verteidigungen als Karten "
-        "mit Runen-Details.<br>"
-        "<b>RTA → Aktuell</b> – Aktuell ausgerüstete RTA-Monster mit "
-        "Speed-Lead-Umschalter für Turn-Order-Vergleiche.</p>"
-
-        "<h3 style='color:#4a90e2;'>3 · Teams im Builder zusammenstellen</h3>"
-        "<p>Wechsle in den <b>Builder</b>-Unter-Tab des gewünschten Modus. "
-        "<b>Aktuelle … übernehmen</b> lädt Ingame-Daten direkt ein "
-        "(verfügbar für Siege, RTA und Arena Rush). "
-        "RTA: Monster per <b>Hinzufügen</b>-Button, Reihenfolge per Drag &amp; Drop. "
-        "Bei Arena Rush können Off-Teams per Checkbox <b>Aktiv</b> einzeln "
-        "aktiviert oder deaktiviert werden.</p>"
-
-        "<h3 style='color:#4a90e2;'>4 · Builds definieren</h3>"
-        "<p>Klicke auf <b>Builds (Sets+Mainstats)…</b> um pro Monster festzulegen:</p>"
-        "<ul>"
-        "<li><b>Sets</b> – Mehrfachauswahl für Set 1 &amp; 2; nur gleichgroße Sets "
-        "(2er oder 4er) pro Slot. Set 3 ist nur aktiv wenn Set 1 &amp; 2 "
-        "beide 2er-Sets sind.</li>"
-        "<li><b>Mainstats</b> – Slot 2, 4, 6; Mehrfachauswahl (leer = beliebig).</li>"
-        "<li><b>Artefakte</b> – Attribut- &amp; Typ-Artefakt: Fokus + bis zu 2 Substats "
-        "(leer = beliebig).</li>"
-        "<li><b>Min-Stats</b> – Mindestwerte, z.B. Min SPD 200.</li>"
-        "<li><b>Priorität</b> – Niedrigere Zahl = erhält zuerst die besten Runen.</li>"
-        "<li><b>Turn-Order</b> – Reihenfolge per Drag &amp; Drop; SPD-Tick erzwingt "
-        "den exakten Breakpoint-Bereich (z.B. Tick 6 = SPD 239–285).</li>"
-        "</ul>"
-
-        "<h3 style='color:#4a90e2;'>5 · Optimieren</h3>"
-        "<p>Klicke auf <b>Optimieren</b>. Zwei Profile stehen zur Verfügung:</p>"
-        "<ul>"
-        "<li><b>Smart</b> – Hybrides GPU/CPU-KI-Profil; standardmäßig vorausgewählt. "
-        "Empfohlen für alle Modi.</li>"
-        "<li><b>Maximum</b> – Globale Optimierung über alle Monster gleichzeitig; "
-        "sucht die beste Runenverteilung nach Effizienz.</li>"
-        "</ul>"
-        "<p>Der Fortschritt wird im Dialog angezeigt.</p>"
-
-        "<h3 style='color:#4a90e2;'>6 · Ergebnisse speichern &amp; laden</h3>"
-        "<p>Optimierungen erscheinen nach dem Speichern im <b>Gespeichert</b>-Unter-Tab "
-        "und können dort geladen oder gelöscht werden.</p>"
-
-        "<h3 style='color:#4a90e2;'>7 · Runen &amp; Artefakte</h3>"
-        "<p>Durchsuchbare Tabellen mit Effizienzwerten für alle Runen und Artefakte. "
-        "Im <b>Runen</b>-Tab zusätzlich: <b>Gem-Vorschläge</b> – welcher Substat "
-        "sich pro Rune am meisten lohnt zu tauschen.</p>"
-
-        "<h3 style='color:#4a90e2;'>8 · Cloud-Learning (Full)</h3>"
-        "<p>Im <b>Einstellungen</b>-Tab können Full-User <b>Cloud-Learning</b> "
-        "aktivieren: anonymisierte Lernmetriken werden online geteilt und globale "
-        "Priors geladen. Deaktiviert = vollständig lokal. Trial immer lokal.</p>"
-
-        "<h3 style='color:#e8c252;'>Tipps</h3>"
-        "<ul>"
-        "<li>Im Runen-Diagramm mit <b>Strg+Scrollen</b> Anzahl der Top-Runen anpassen.</li>"
-        "<li>Maus über Datenpunkt → Runen-Details inkl. Subs und Grinds.</li>"
-        "<li>Substats die per <span style='color:#1abc9c'><b>Gem</b></span> "
-        "getauscht wurden, sind farblich hervorgehoben.</li>"
-        "<li>Tabs lassen sich per Drag &amp; Drop in der Tab-Leiste umsortieren.</li>"
-        "</ul>"
+        "<td style='padding:4px 10px; color:#8b9aa6;'>Aktuell · Builder · Gespeichert</td></tr>"
+        "<tr bgcolor='#1a2229'><td style='padding:4px 10px; font-weight:bold;'>Off-Optimierer</td>"
+        "<td style='padding:4px 10px;'>Angriffsteams gegen eine Def</td>"
+        "<td style='padding:4px 10px; color:#8b9aa6;'>Builder</td></tr></table>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>1 · JSON importieren</h3><p>Unter <b>"
+        "Einstellungen → JSON importieren</b> deinen SWEX-Export laden. Danach zeigt die <b>"
+        "Übersicht</b> Runen- und Artefakt-Effi, die <b>Monstersammlung</b>"
+        " alle Monster mit Filtern.</p><h3 style='color:#76d4c3; margin-top:14px;'>"
+        "2 · Aktuelle Defs ansehen</h3><p><b>Siege → Aktuell</b>"
+        " zeigt deine Ingame-Defs als Karten mit Runen, Artefakten und Relikt. <b>RTA → Aktuell</b>"
+        " zeigt die RTA-Monster mit umschaltbarem SPD-Lead.</p>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>3 · Teams im Builder</h3><p>Im <b>Builder</b>"
+        " Teams zusammenstellen oder mit <b>Aktuelle … übernehmen</b>"
+        " die Ingame-Aufstellung laden. Bei RTA Monster per <b>Hinzufügen</b>"
+        ", Reihenfolge per Drag &amp; Drop.</p><h3 style='color:#76d4c3; margin-top:14px;'>"
+        "4 · Builds festlegen</h3><p><b>Builds…</b> öffnet pro Monster:</p><ul><li><b>Sets</b>"
+        " – Set 1 und 2 mit Mehrfachauswahl. Set 3 nur, wenn Set 1 und 2 beide 2er-Sets sind.</li>"
+        "<li><b>Mainstats</b> – Slot 2/4/6, leer = beliebig.</li><li><b>Artefakte</b>"
+        " – Mainstat und bis zu 2 Substats je Artefakt.</li><li><b>Min-Stats</b>"
+        " – z. B. min. 200 SPD. Relikte zählen mit.</li><li><b>Priorität</b>"
+        " – niedrigere Zahl bekommt zuerst die besten Runen.</li><li><b>Zugreihenfolge</b>"
+        " – per Drag &amp; Drop; SPD-Tick erzwingt den Breakpoint (z. B. Tick 6 = 239–285 SPD).</li>"
+        "</ul><h3 style='color:#76d4c3; margin-top:14px;'>5 · Optimieren</h3><ul><li><b>Smart</b>"
+        " – Standard, für alle Modi empfohlen.</li><li><b>Maximum</b>"
+        " – optimiert alle Monster gemeinsam, dauert länger.</li></ul>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>6 · Speichern &amp; laden</h3><p>"
+        "Gespeicherte Optimierungen findest du unter <b>Gespeichert</b>.</p>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>7 · Runen, Artefakte &amp; Relikte</h3><p>"
+        "Tabellen mit Effi für alle Runen, Artefakte und Relikte. Der Runen-Tab schlägt außerdem vor, welcher Substat sich per Gem am meisten lohnt.</p>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>8 · Cloud-Learning (Full)</h3><p>"
+        "Full-User können in den <b>Einstellungen</b>"
+        " Cloud-Learning aktivieren: anonyme Lernwerte werden geteilt, Community-Builds geladen. Aus = komplett lokal. Trial ist immer lokal.</p>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>Tipps</h3><ul><li>Im Runen-Chart mit <b>"
+        "Strg + Mausrad</b> die Anzahl der Top-Runen ändern.</li><li>"
+        "Maus über einen Datenpunkt zeigt Subs und Grinds der Rune.</li><li>"
+        "Per <span style='color:#76d4c3'><b>Gem</b></span>"
+        " getauschte Substats sind farbig markiert.</li><li>"
+        "Tabs lassen sich per Drag &amp; Drop umsortieren.</li></ul>"
     ),
 
     # -- Optimizer messages --------------------------------------
@@ -694,8 +636,8 @@ STRINGS: dict[str, str] = {
     ),
     "opt.set_too_many": "Build '{name}': Set-Option {opt} benötigt {pieces} Teile (>6).",
     "opt.set_not_enough": "Build '{name}': Set {set_id} braucht {pieces}, verfügbar {avail}.",
-    "opt.infeasible": "Nicht erfüllbar: Pool/Build-Constraints passen nicht zusammen.",
-    "opt.not_feasible": "Nicht erfüllbar: {detail}",
+    "opt.infeasible": "Nicht machbar: Pool und Build-Vorgaben passen nicht zusammen.",
+    "opt.not_feasible": "Nicht machbar: {detail}",
     "opt.diag_spd_bounds_conflict": "Widerspruch bei Kampf-SPD: Mindestwert {min} ist größer als Maximalwert {max}.",
     "opt.diag_min_spd_unreachable": "Min-SPD nicht erfüllbar: gefordert ≥ {min}, maximal möglich {max}.",
     "opt.diag_spd_cap_unreachable": "SPD-Grenze nicht erfüllbar: gefordert ≤ {max}, minimal möglich {min}.",
@@ -704,15 +646,15 @@ STRINGS: dict[str, str] = {
     "opt.diag_build_min_stat": "Build '{name}': Mindestwert {stat} ≥ {target} nicht erfüllbar (maximal möglich {max}).",
     "opt.lock_rune_unavailable": "Fixierung verletzt: Rune {rune} ist für Slot {slot} nicht verfügbar.",
     "opt.lock_artifact_unavailable": "Fixierung verletzt: Artefakt {artifact} ist für Typ {type} nicht verfügbar.",
-    "opt.diag_generic": "Harte Vorgaben nicht erfüllbar (Mindestwerte/SPD-Tick/Turnorder-Grenzen/Fixierungen).",
+    "opt.diag_generic": "Vorgaben nicht erreichbar (Mindestwerte, SPD-Tick, Zugreihenfolge oder Fixierungen).",
     "opt.blocked_by": "{constraint} ist nicht erreichbar – ohne diese Vorgabe wäre der Build machbar.",
     "opt.constraint_min_stat": "Mindestwert {stat} ≥ {value}",
     "opt.constraint_spd_tick": "SPD-Tick",
-    "opt.constraint_spd_cap": "Turnorder-Grenze SPD ≤ {value} (muss langsamer sein als die Monster davor)",
+    "opt.constraint_spd_cap": "Zugreihenfolge: SPD ≤ {value} (muss langsamer sein als die Monster davor)",
     "opt.constraint_spd_floor": "SPD-Untergrenze ≥ {value}",
     "opt.internal_no_rune": "Interner Fehler: Slot {slot} keine Rune.",
     "opt.internal_no_artifact": "Interner Fehler: Artefakt-Typ {art_type} fehlt.",
-    "opt.no_units": "Keine Units.",
+    "opt.no_units": "Keine Monster.",
     "opt.ok": "OK",
     "opt.cancelled": "Optimierung abgebrochen.",
     "opt.progress.step_prep": "Vorbereitung",
@@ -721,7 +663,7 @@ STRINGS: dict[str, str] = {
     "opt.progress.step_offense": "Angriffsteams",
     "opt.partial_fail": "Fertig, aber mindestens ein Monster konnte nicht gebaut werden.",
     "opt.stable_solution": "stabile Lösung ohne weitere Verbesserung",
-    "opt.no_improvement": "keine Verbesserung in aufeinanderfolgenden Passes",
+    "opt.no_improvement": "keine Verbesserung in den letzten Durchläufen",
     "opt.multi_pass": (
         "{prefix} Multi-Pass aktiv: bestes Ergebnis aus {used} "
         "Durchläufen (Pass {pass_idx})."
@@ -769,19 +711,19 @@ STRINGS: dict[str, str] = {
     "overview.monsters": "Monster",
     "overview.runes": "Runen",
     "overview.artifacts": "Artefakte",
-    "overview.rune_eff": "Runen-Eff. (%)",
-    "overview.attr_art_eff": "Attribut-Artefakt-Eff. (%)",
-    "overview.type_art_eff": "Typ-Artefakt-Eff. (%)",
+    "overview.rune_eff": "Runen-Effi",
+    "overview.attr_art_eff": "Effi Attribut-Artefakte",
+    "overview.type_art_eff": "Effi Typ-Artefakte",
     "overview.best_rune": "Beste Rune",
-    "overview.set_eff": "{name} Eff. (%)",
+    "overview.set_eff": "{name}-Effi",
     "overview.sub_collected": "Alle gesammelt & analysiert",
     "overview.sub_rune_eff": "Runen-Effizienz bis {pct}%",
     "overview.sub_best_rune": "Effizienz-Score",
     "overview.sub_set_eff": "Spitzen-Effizienz",
-    "overview.chart_top_label": "Runen-Chart Top:",
+    "overview.chart_top_label": "Top-Runen im Chart:",
     "overview.rune_set_filter_label": "Set-Filter:",
     "overview.filter_all_sets": "Alle Sets",
-    "overview.rune_eff_chart": "Runen-Effizienz (Top {n})",
+    "overview.rune_eff_chart": "Runen-Effi (Top {n})",
     "overview.set_dist_chart": "Runen-Set-Verteilung",
     "overview.set_slot_dist_chart": "Slot-Verteilung - {name}",
     "overview.slot_mainstat_dist_chart": "Mainstat-Verteilung - {name} - Slot {slot}",
@@ -791,8 +733,8 @@ STRINGS: dict[str, str] = {
     "overview.drill_hint_sets": "Klick auf ein Segment für Slot-Verteilung",
     "overview.drill_hint_slots": "Klick auf einen Slot für Mainstats • Klick außerhalb = Zurück",
     "overview.drill_hint_main": "Klick außerhalb der Chart für den Reset",
-    "overview.set_eff_chart": "Wichtige Sets Effizienz (Top {n})",
-    "overview.art_eff_chart": "Artefakt-Effizienz (Top {n})",
+    "overview.set_eff_chart": "Effi wichtiger Sets (Top {n})",
+    "overview.art_eff_chart": "Artefakt-Effi (Top {n})",
     "overview.rune_pool_dist_chart": "Runen-Pool Verteilung",
     "overview.artifact_pool_dist_chart": "Artefakt-Pool Verteilung",
     "overview.quality_legend": "Legend",
@@ -801,8 +743,8 @@ STRINGS: dict[str, str] = {
     "overview.quality_magic": "Magic",
     "overview.quality_normal": "Normal",
     "overview.quality_other": "Andere",
-    "overview.axis_count": "Anzahl / Rang",
-    "overview.axis_eff": "Effizienz (%)",
+    "overview.axis_count": "Rang",
+    "overview.axis_eff": "Effi (%)",
     "overview.series_current": "Aktuell",
     "overview.series_hero_max": "Hero max",
     "overview.series_legend_max": "Legend max",
@@ -818,20 +760,27 @@ STRINGS: dict[str, str] = {
     "overview.legend_max": "Legend max (Grind/Gem): {eff}%",
     "overview.slot_left": "Links",
     "overview.slot_right": "Rechts",
-    "overview.mainstat": "Hauptstat:",
+    "overview.mainstat": "Mainstat:",
 
     # -- Monster collection --------------------------------------
     "collection.no_import": "Bitte zuerst einen Account importieren.",
-    "collection.summary": "6* erweckt: {owned} | Fehlend: {missing}",
-    "collection.summary_owned": "6* erweckte Monster: {owned}",
-    "collection.section_owned": "6* erweckte Monster",
-    "collection.section_missing": "Fehlende Monster (erweckte Formen)",
-    "collection.nat_group": "Nat {stars}",
+    "collection.search": "Monster suchen…",
+    "collection.sort.nat": "Sortierung: Nat ★",
+    "collection.sort.name": "Sortierung: Name",
+    "collection.sort.element": "Sortierung: Element",
+    "collection.sort.skillups": "Sortierung: fehlende Skill-Ups",
+    "collection.sort.newest": "Sortierung: neueste zuerst",
+    "collection.count": "{shown} / {total} Monster",
+    "collection.missing_total": "{n} Skill-Ups fehlen",
+    "collection.no_match": "Keine Monster für diese Filter.",
+    "collection.reset": "Filter zurücksetzen",
+    "collection.elem.fire": "Feuer",
+    "collection.elem.water": "Wasser",
+    "collection.elem.wind": "Wind",
+    "collection.elem.light": "Licht",
+    "collection.elem.dark": "Dunkel",
     "collection.none": "Keine Einträge.",
-    "collection.tooltip_nat": "Ausgangssterne: {stars}",
-    "collection.tooltip_copies": "{count} Kopien",
-    "collection.filter_missing_skillups": "Nur mit fehlenden Skillups",
-    "collection.nat_group_devilmons": "Nat {stars}  ·  {count} Devilmon(s) fehlen",
+    "collection.filter_missing_skillups": "Fehlende Skill-Ups",
     "collection.skill_level": "{current} / {max}",
     "collection.skill_max": "MAX",
     "collection.detail_skills": "Skills",
@@ -846,7 +795,7 @@ STRINGS: dict[str, str] = {
 
     # -- RTA overview --------------------------------------------
     "rta.spd_lead": "<b>SPD Lead:</b>",
-    "rta.no_lead": "Kein Lead (0%)",
+    "rta.no_lead": "Ohne Lead",
 
     # -- RTA validation messages ---------------------------------
     "rta.no_monsters": "RTA: Keine Monster ausgewählt.",
@@ -866,7 +815,7 @@ STRINGS: dict[str, str] = {
     "settings.group_about": "Über",
     "settings.about_privacy_policy": "Datenschutzerklärung",
 
-    "settings.btn_import": "JSON importieren...",
+    "settings.btn_import": "JSON importieren…",
     "settings.btn_clear_snapshot": "Snapshot löschen",
     "settings.label_import_status": "Aktuell: {source}",
     "settings.label_import_date": "Importiert: {date}",
@@ -895,7 +844,7 @@ STRINGS: dict[str, str] = {
     "settings.desktop_mobile_sync_saved_off": "Desktop-zu-Mobile-Sync deaktiviert.",
     "settings.btn_release_mobile_device": "Mobile-Gerät freigeben",
     "settings.release_mobile_unavailable": "Mobile-Gerät freigeben ist nur mit Vollversion verfügbar.",
-    "settings.release_mobile_in_progress": "Mobile-Gerätebindung wird freigegeben...",
+    "settings.release_mobile_in_progress": "Mobile-Gerätebindung wird freigegeben…",
     "settings.release_mobile_success": (
         "Mobile-Geräte freigegeben (Geräte: {devices}, Aktivierungen: {activations}, Sessions: {sessions})."
     ),
@@ -927,7 +876,7 @@ STRINGS: dict[str, str] = {
     "settings.top_n_option": "Top {n}",
     "settings.btn_delete_cloud_data": "Alle Cloud-Daten löschen",
     "settings.cloud_delete_unavailable": "Cloud-Daten löschen ist nur mit Vollversion verfügbar.",
-    "settings.cloud_delete_in_progress": "Cloud-Daten werden gelöscht...",
+    "settings.cloud_delete_in_progress": "Cloud-Daten werden gelöscht…",
     "settings.cloud_delete_success": "Cloud-Daten gelöscht (Learning-Läufe: {learning_runs}, Build-Events: {build_events}).",
     "settings.cloud_delete_failed": "Cloud-Daten konnten nicht gelöscht werden.",
     "settings.cloud_delete_failed_reason": "Cloud-Daten konnten nicht gelöscht werden: {reason}",
@@ -973,7 +922,7 @@ STRINGS: dict[str, str] = {
 
     "settings.btn_check_update": "Nach Updates suchen",
     "settings.label_version": "Version: {version}",
-    "settings.update_checking": "Suche nach Updates...",
+    "settings.update_checking": "Suche nach Updates…",
     "settings.update_no_update": "Du verwendest die neueste Version ({version}).",
     "settings.update_error": "Update-Prüfung fehlgeschlagen.",
 
@@ -1033,8 +982,8 @@ STRINGS: dict[str, str] = {
     "farming.dungeon_overview_header": "Dungeon-Farming Überblick",
     "farming.dungeon_overview_header_count": "Dungeon-Farming Überblick ({count})",
     "farming.artifacts_header": "Artefakt-Status",
-    "farming.artifacts_attr": "Attribut-Artefakt-Eff. (%)",
-    "farming.artifacts_type": "Typ-Artefakt-Eff. (%)",
+    "farming.artifacts_attr": "Effi Attribut-Artefakte",
+    "farming.artifacts_type": "Effi Typ-Artefakte",
     "farming.artifacts_reco": "Empfehlung: {recommendation}",
     "farming.dungeon_note_sets": "{sets} Sets | {runes} Runen",
     "farming.dungeon_note_grinds": "Ø Grind/Gem-Potenzial +{gain}%",

@@ -349,6 +349,7 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
                 base_res=int(base_res or 0),
                 base_acc=int(base_acc or 0),
                 excluded_set_ids=excluded_set_ids,
+                relic_pct=account.relic_stat_pct(uid),
             )
             _add_build_speed_constraints(model, b, vb, req.mode, sm, base_spd)
 

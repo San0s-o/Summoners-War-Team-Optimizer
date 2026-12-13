@@ -37,14 +37,12 @@ from desktop_app.domain.presets import (
 from desktop_app.domain.build_editor_helpers import (
     artifact_pref_from_entry,
     artifact_prefs_from_trend,
-    build_min_stats,
     can_load_current_runes,
     mainstat_combos_246,
     capture_current_runes_snapshot,
     collect_artifact_substat_options_by_type,
     mainstats_from_community_trend,
-    min_mode_for_build,
-    min_value_for_build,
+    min_totals_for_build,
     merge_preferred_set_ids,
     normalize_set_id_groups,
     parse_set_options_to_slot_ids,
@@ -405,10 +403,9 @@ class BuildDialog(QDialog):
                 padding: {dp(4)}px {dp(6)}px;
             }}
             QGroupBox#buildEditorBox {{
-                border: 1px solid {c['border']};
-                border-radius: {dp(8)}px;
+                border: none;
                 margin-top: {dp(8)}px;
-                padding-top: {dp(14)}px;
+                padding-top: {dp(10)}px;
             }}
             QGroupBox#buildEditorBox::title {{
                 subcontrol-origin: margin;
@@ -540,6 +537,7 @@ class BuildDialog(QDialog):
             has_rune_pref=self._rune_pref_cache.has_rune_pref(int(unit_id)),
             has_artifact_pref=self._rune_pref_cache.has_artifact_pref(int(unit_id)),
             community_status_text=self._community_status_text_for_unit(int(unit_id)),
+            rune_mode=self._current_rune_mode or rune_mode_for_mode(self.mode),
         )
         widget.load_pref_runes_requested.connect(self._on_load_preferred_runes_for_unit)
         widget.load_community_trends_requested.connect(self._on_load_community_trends_for_unit)
@@ -1064,14 +1062,10 @@ class BuildDialog(QDialog):
         if len(type_subs) >= 2:
             set_art_sub_combo_value(refs.art_type_sub2, int(type_subs[1]))
 
-        current_min = dict(getattr(build, "min_stats", {}) or {})
         base_stats = unit_base_stats_for_min(self._account, int(uid))
-        min_mode = min_mode_for_build(current_min)
-        idx = refs.min_mode.findData(str(min_mode))
-        if idx >= 0:
-            refs.min_mode.setCurrentIndex(int(idx))
+        min_totals = min_totals_for_build(dict(getattr(build, "min_stats", {}) or {}), base_stats)
         for stat_key, spin in refs.all_min_spins().items():
-            spin.setValue(int(min_value_for_build(current_min, str(stat_key), str(min_mode), base_stats)))
+            spin.setValue(int(min_totals[stat_key]))
 
         current_weights = dict(getattr(build, "stat_weights", {}) or {})
         for stat_key, slider in refs.all_stat_weight_sliders().items():
@@ -1218,20 +1212,11 @@ class BuildDialog(QDialog):
         return result
 
     def _read_min_stats_from_editor(self, unit_id: int) -> Dict[str, int]:
+        # The editor holds totals (base + runes + relic), stored as plain stat keys.
         refs = self._editor_refs(int(unit_id))
-        min_mode = str(refs.min_mode.currentData() or "without_base") if refs else "without_base"
-        base_stats = unit_base_stats_for_min(self._account, int(unit_id))
-        raw = {
-            "SPD": refs.min_spd.value() if refs else 0,
-            "HP": refs.min_hp.value() if refs else 0,
-            "ATK": refs.min_atk.value() if refs else 0,
-            "DEF": refs.min_def.value() if refs else 0,
-            "CR": refs.min_cr.value() if refs else 0,
-            "CD": refs.min_cd.value() if refs else 0,
-            "RES": refs.min_res.value() if refs else 0,
-            "ACC": refs.min_acc.value() if refs else 0,
-        }
-        return build_min_stats(min_mode, base_stats, raw)
+        if refs is None:
+            return {}
+        return {key: int(spin.value()) for key, spin in refs.all_min_spins().items() if int(spin.value()) > 0}
 
     def _read_build_from_editor(
         self, unit_id: int, optimize_order: int, turn_order: int, spd_tick: int

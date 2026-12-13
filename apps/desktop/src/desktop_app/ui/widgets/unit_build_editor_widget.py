@@ -1,50 +1,53 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, List, TYPE_CHECKING
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
+    QButtonGroup,
     QComboBox,
-    QFormLayout,
+    QFrame,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
     QSlider,
     QSpinBox,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from desktop_app.domain.artifact_effects import artifact_effect_is_legacy, artifact_effect_label
 from desktop_app.domain.build_editor_helpers import (
-    min_mode_for_build,
-    min_value_for_build,
+    min_totals_for_build,
     parse_set_options_to_slot_ids,
     unit_base_stats_for_min,
 )
-from desktop_app.domain.presets import (
-    ARTIFACT_MAIN_KEYS,
-    Build,
-    MAINSTAT_KEYS,
-    SLOT2_DEFAULT,
-    SLOT4_DEFAULT,
-    SLOT6_DEFAULT,
-)
+from desktop_app.domain.models import compute_unit_stats
+from desktop_app.domain.presets import ARTIFACT_MAIN_KEYS, Build, MAINSTAT_KEYS, SET_NAMES, SET_SIZES
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui import theme as _theme
-from desktop_app.ui.widgets.selection_combos import _MainstatMultiCombo, _NoScrollComboBox, _SetMultiCombo
+from desktop_app.ui.rune_optimization_widget import _main_label
+from desktop_app.ui.siege_cards_widget import _rune_set_icon_cached
+from desktop_app.ui.widgets import chips
+from desktop_app.ui.widgets.selection_combos import _NoScrollComboBox
 
 if TYPE_CHECKING:
     from desktop_app.domain.models import AccountData
 
 
-_MIN_BASE_STATS = ("SPD", "HP", "ATK", "DEF")
+_TABLE_STATS = ("HP", "ATK", "DEF", "SPD", "CR", "CD", "RES", "ACC")
+_PCT_STATS = ("CR", "CD", "RES", "ACC")
+# Slot-specific mains first, then the %/flat mains every even slot can roll.
+_SLOT_MAINS = {2: ["SPD"], 4: ["CR", "CD"], 6: ["RES", "ACC"]}
+_ASSETS = str(Path(__file__).resolve().parents[2] / "assets")
 
 
 def _artifact_kind_label(type_id: int) -> str:
@@ -59,7 +62,7 @@ def _artifact_effect_label_str(effect_id: int) -> str:
     return artifact_effect_label(effect_id, fallback_prefix="Effekt")
 
 
-def set_art_focus_combo_value(cmb: QComboBox, value: str) -> None:
+def set_art_focus_combo_value(cmb: Any, value: str) -> None:
     sval = str(value or "").upper()
     if sval not in ("HP", "ATK", "DEF"):
         return
@@ -80,6 +83,248 @@ def set_art_sub_combo_value(cmb: QComboBox, effect_id: int) -> None:
         cmb.setCurrentIndex(idx)
 
 
+# ----------------------------------------------------------------------
+# Pickers
+# ----------------------------------------------------------------------
+
+class SetPicker(QPushButton):
+    """Rune set field: shows the chosen set icons, click opens a grid of all sets.
+
+    Multi-select; once a set is picked only sets of the same size (2/4) stay selectable.
+    """
+
+    selection_changed = Signal()
+    EXCLUDED_SET_IDS = {25}  # Intangible is handled automatically by the optimizer.
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("setPickerField")
+        self.setFixedWidth(dp(210))
+        self._ids: set[int] = set()
+        self._enforced_size: int | None = None
+        self._popup: QFrame | None = None
+        self._buttons: Dict[int, QToolButton] = {}
+        self.clicked.connect(self._open_popup)
+        self._refresh()
+
+    def checked_ids(self) -> List[int]:
+        return sorted(self._ids)
+
+    def checked_sizes(self) -> set[int]:
+        return {int(SET_SIZES.get(s, 2)) for s in self._ids}
+
+    def selected_size(self) -> int | None:
+        sizes = self.checked_sizes()
+        return next(iter(sizes)) if len(sizes) == 1 else None
+
+    def set_enforced_size(self, size: int | None) -> None:
+        self._enforced_size = int(size) if size in (2, 4) else None
+        if self._enforced_size:
+            self._ids = {s for s in self._ids if SET_SIZES.get(s, 2) == self._enforced_size}
+        self._refresh()
+
+    def clear_checked(self) -> None:
+        self.set_checked_ids([])
+
+    def set_checked_ids(self, set_ids: List[int]) -> None:
+        ids = [int(x) for x in (set_ids or []) if int(x) in SET_NAMES and int(x) not in self.EXCLUDED_SET_IDS]
+        size = self._enforced_size or (int(SET_SIZES.get(ids[0], 2)) if ids else None)
+        self._ids = {s for s in ids if SET_SIZES.get(s, 2) == size}
+        self._refresh()
+
+    def _toggle(self, set_id: int, on: bool) -> None:
+        self._ids = self._ids | {set_id} if on else self._ids - {set_id}
+        self._refresh()
+        self.selection_changed.emit()
+
+    def _refresh(self) -> None:
+        ids = self.checked_ids()
+        self.setText(", ".join(SET_NAMES[s] for s in ids) if 0 < len(ids) <= 2 else ("" if ids else tr("ui.any")))
+        if ids:
+            px, gap = dp(20), dp(3)
+            width = len(ids) * px + (len(ids) - 1) * gap
+            dpr = self.devicePixelRatioF()
+            pix = QPixmap(int(width * dpr), int(px * dpr))
+            pix.setDevicePixelRatio(dpr)
+            pix.fill(Qt.transparent)
+            painter = QPainter(pix)
+            for i, sid in enumerate(ids):
+                _rune_set_icon_cached(_ASSETS, sid).paint(painter, QRect(i * (px + gap), 0, px, px))
+            painter.end()
+            self.setIcon(QIcon(pix))
+            self.setIconSize(QSize(width, px))
+        else:
+            self.setIcon(QIcon())
+        eff = self._enforced_size or self.selected_size()
+        for sid, btn in self._buttons.items():
+            btn.blockSignals(True)
+            btn.setChecked(sid in self._ids)
+            btn.blockSignals(False)
+            btn.setEnabled(eff is None or SET_SIZES.get(sid, 2) == eff)
+
+    def _build_popup(self) -> QFrame:
+        c = _theme.C
+        popup = QFrame(self, Qt.Popup)
+        popup.setObjectName("setPickerPopup")
+        lay = QVBoxLayout(popup)
+        lay.setContentsMargins(dp(10), dp(8), dp(10), dp(10))
+        lay.setSpacing(dp(4))
+        for size in (4, 2):
+            lay.addWidget(QLabel(tr("build.sets_4" if size == 4 else "build.sets_2")))
+            grid = QGridLayout()
+            grid.setSpacing(dp(4))
+            ids = [s for s in sorted(SET_NAMES) if s not in self.EXCLUDED_SET_IDS and SET_SIZES.get(s, 2) == size]
+            for i, sid in enumerate(ids):
+                btn = QToolButton()
+                btn.setCheckable(True)
+                btn.setIcon(_rune_set_icon_cached(_ASSETS, sid))
+                btn.setIconSize(QSize(dp(30), dp(30)))
+                btn.setText(SET_NAMES[sid])
+                btn.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+                btn.setFixedWidth(dp(116))
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.toggled.connect(lambda on, s=sid: self._toggle(s, on))
+                grid.addWidget(btn, i // 6, i % 6)
+                self._buttons[sid] = btn
+            lay.addLayout(grid)
+        popup.setStyleSheet(
+            f"""
+            QFrame#setPickerPopup {{ background: {c['popup_bg']}; border: 1px solid {c['border']}; }}
+            QLabel {{ color: {c['text_dim']}; font-weight: 600; padding-top: {dp(4)}px; }}
+            QToolButton {{
+                background: transparent; color: {c['text_dim']};
+                border: 1px solid transparent; border-radius: {dp(8)}px; padding: {dp(4)}px;
+            }}
+            QToolButton:hover {{ background: {c['bg_mid']}; color: {c['text']}; }}
+            QToolButton:checked {{ background: {c['highlight_bg']}; color: {c['accent']}; border-color: {c['accent']}; }}
+            QToolButton:disabled {{ color: {c['text_disabled']}; }}
+            """
+        )
+        return popup
+
+    def _open_popup(self) -> None:
+        if self._popup is None:
+            self._popup = self._build_popup()
+            self._refresh()
+        self._popup.adjustSize()
+        pos = self.mapToGlobal(QPoint(0, self.height() + dp(4)))
+        screen = self.screen().availableGeometry()
+        pos.setX(max(screen.left(), min(pos.x(), screen.right() - self._popup.width())))
+        if pos.y() + self._popup.height() > screen.bottom():
+            pos.setY(self.mapToGlobal(QPoint(0, 0)).y() - self._popup.height() - dp(4))
+        self._popup.move(pos)
+        self._popup.show()
+
+
+class MainstatChips(QWidget):
+    """Allowed mainstats of one rune slot as toggle chips; none selected = any."""
+
+    def __init__(self, slot: int, parent: QWidget | None = None):
+        super().__init__(parent)
+        flow = chips.FlowLayout(self, spacing=dp(4))
+        self._any = chips.chip(flow, tr("ui.any"), self._on_any)
+        self._chips: Dict[str, QPushButton] = {}
+        for key in _SLOT_MAINS[slot] + ["HP%", "ATK%", "DEF%"]:
+            self._chips[key] = chips.chip(flow, _main_label(key), self._sync)
+        chips.divider(flow)
+        for key in ("HP", "ATK", "DEF"):
+            self._chips[key] = chips.chip(flow, _main_label(key), self._sync)
+            self._chips[key].setToolTip(tr("build.flat_main"))
+        self._sync()
+
+    def checked_values(self) -> List[str]:
+        return [k for k in MAINSTAT_KEYS if k in self._chips and self._chips[k].isChecked()]
+
+    def set_checked_values(self, values: List[str]) -> None:
+        wanted = {str(v) for v in (values or [])}
+        for key, btn in self._chips.items():
+            btn.blockSignals(True)
+            btn.setChecked(key in wanted)
+            btn.blockSignals(False)
+        self._sync()
+
+    def _on_any(self, on: bool) -> None:
+        if on:
+            chips.uncheck_all(self._chips.values())
+        self._sync()
+
+    def _sync(self, *_args) -> None:
+        self._any.blockSignals(True)
+        self._any.setChecked(not self.checked_values())
+        self._any.blockSignals(False)
+
+
+class SegmentedChoice(QWidget):
+    """Single choice as a row of chips with the QComboBox calls the build dialog uses."""
+
+    currentIndexChanged = Signal(int)
+
+    def __init__(self, items: List[tuple[str, Any]], parent: QWidget | None = None):
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(dp(4))
+        self._data = [data for _label, data in items]
+        self._group = QButtonGroup(self)
+        for i, (label, _data) in enumerate(items):
+            self._group.addButton(chips.chip(row, label), i)
+        row.addStretch(1)
+        self._group.button(0).setChecked(True)
+        self._group.idToggled.connect(lambda i, on: on and self.currentIndexChanged.emit(i))
+
+    def currentIndex(self) -> int:  # noqa: N802
+        return self._group.checkedId()
+
+    def currentData(self) -> Any:  # noqa: N802
+        return self._data[self.currentIndex()]
+
+    def findData(self, data: Any) -> int:  # noqa: N802
+        return self._data.index(data) if data in self._data else -1
+
+    def setCurrentIndex(self, index: int) -> None:  # noqa: N802
+        self._group.button(int(index)).setChecked(True)
+
+
+def _current_stats(account: "AccountData | None", unit_id: int, rune_mode: str) -> Dict[str, int]:
+    unit = account.units_by_id.get(int(unit_id)) if account else None
+    if unit is None:
+        return {}
+    runes = account.equipped_runes_for(int(unit_id), rune_mode)
+    return compute_unit_stats(unit, runes, relic_pct=account.relic_stat_pct(int(unit_id)))
+
+
+def _card(title: str, *actions: QWidget) -> tuple[QFrame, QVBoxLayout]:
+    card = QFrame()
+    card.setObjectName("editorCard")
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(dp(14), dp(10), dp(14), dp(14))
+    lay.setSpacing(dp(10))
+    head = QHBoxLayout()
+    head.setSpacing(dp(6))
+    lbl = QLabel(title)
+    lbl.setObjectName("editorCardTitle")
+    head.addWidget(lbl)
+    head.addStretch(1)
+    for action in actions:
+        head.addWidget(action)
+    lay.addLayout(head)
+    return card, lay
+
+
+def _action(text: str, tooltip: str, on_click) -> QPushButton:
+    btn = QPushButton(text)
+    btn.setProperty("chip", True)
+    btn.setToolTip(tooltip)
+    btn.clicked.connect(lambda _chk=False: on_click())
+    return btn
+
+
+def _sub_head(text: str) -> QLabel:
+    lbl = QLabel(text)
+    lbl.setObjectName("editorSubHead")
+    return lbl
+
+
 @dataclass
 class UnitEditorRefs:
     set1: Any
@@ -94,7 +339,6 @@ class UnitEditorRefs:
     art_attr_sub2: Any
     art_type_sub1: Any
     art_type_sub2: Any
-    min_mode: Any
     min_spd: Any
     min_hp: Any
     min_atk: Any
@@ -150,7 +394,7 @@ class UnitBuildEditorWidget(QScrollArea):
     save_pref_runes_requested = Signal(object)
     load_pref_artifacts_requested = Signal(object)
     save_pref_artifacts_requested = Signal(object)
-    # Emitted when any set-combo selection changes; the dialog syncs constraints.
+    # Emitted when any set selection changes; the dialog syncs constraints.
     set_constraints_changed = Signal(object)
 
     def __init__(
@@ -163,14 +407,16 @@ class UnitBuildEditorWidget(QScrollArea):
         has_artifact_pref: bool,
         community_status_text: str,
         parent: QWidget | None = None,
+        rune_mode: str = "pve",
     ) -> None:
         super().__init__(parent)
         self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
         self._unit_id = int(unit_id)
         self._refs: UnitEditorRefs | None = None
         self._setup_ui(
             build, account, artifact_options_by_type,
-            has_rune_pref, has_artifact_pref, community_status_text,
+            has_rune_pref, has_artifact_pref, community_status_text, rune_mode,
         )
 
     # ------------------------------------------------------------------
@@ -187,63 +433,42 @@ class UnitBuildEditorWidget(QScrollArea):
             self._refs.community_status_label.setText(str(text or ""))
 
     # ------------------------------------------------------------------
-    # Widget factory helpers (stateless, no self-data needed)
+    # Widget factory helpers
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _make_mainstat_combo(defaults: List[str]) -> _MainstatMultiCombo:
-        _ = defaults
-        cmb = _MainstatMultiCombo(MAINSTAT_KEYS)
-        cmb.setToolTip(tr("tooltip.mainstat_multi"))
-        cmb.setMinimumWidth(dp(190))
-        return cmb
-
-    @staticmethod
-    def _make_art_focus_combo() -> QComboBox:
-        cmb = _NoScrollComboBox()
-        cmb.addItem("Any", "")
-        for key in ARTIFACT_MAIN_KEYS:
-            cmb.addItem(str(key), str(key))
-        cmb.setMinimumWidth(dp(190))
-        return cmb
+    def _make_art_focus() -> SegmentedChoice:
+        return SegmentedChoice([(tr("ui.any"), "")] + [(_main_label(k), str(k)) for k in ARTIFACT_MAIN_KEYS])
 
     @staticmethod
     def _make_art_sub_combo(artifact_type: int, options_by_type: Dict[int, List[int]]) -> QComboBox:
         cmb = _NoScrollComboBox()
-        cmb.addItem("Any", 0)
+        cmb.addItem(tr("ui.any"), 0)
         eids = list(options_by_type.get(int(artifact_type), []))
         eids.sort(key=lambda x: (artifact_effect_is_legacy(int(x)), int(x)))
         for eid in eids:
             cmb.addItem(_artifact_effect_label_str(int(eid)), int(eid))
         cmb.setToolTip(tr("tooltip.art_sub", kind=_artifact_kind_label(int(artifact_type))))
-        cmb.setMinimumWidth(190)
+        cmb.setMinimumWidth(dp(190))
         return cmb
 
     @staticmethod
-    def _make_min_mode_combo(mode: str) -> QComboBox:
-        cmb = _NoScrollComboBox()
-        cmb.addItem(tr("min.mode.without_base"), "without_base")
-        cmb.addItem(tr("min.mode.with_base"), "with_base")
-        idx = cmb.findData(str(mode))
-        cmb.setCurrentIndex(idx if idx >= 0 else 0)
-        cmb.setMinimumWidth(190)
-        return cmb
-
-    @staticmethod
-    def _make_min_stat_spin(value: int) -> QSpinBox:
+    def _make_min_stat_spin(key: str, value: int) -> QSpinBox:
         spin = QSpinBox()
-        spin.setMinimum(0)
-        spin.setMaximum(99999)
+        spin.setRange(0, 99999)
         spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        spin.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        spin.setSpecialValueText("–")
+        if key in _PCT_STATS:
+            spin.setSuffix("%")
         spin.setValue(int(value))
-        spin.setMaximumWidth(dp(110))
+        spin.setFixedWidth(dp(96))
         return spin
 
     @staticmethod
     def _make_stat_weight_slider(value: float) -> QSlider:
         slider = QSlider(Qt.Horizontal)
-        slider.setMinimum(0)
-        slider.setMaximum(10)
+        slider.setRange(0, 10)
         slider.setSingleStep(1)
         slider.setPageStep(1)
         slider.setValue(int(round(float(value) * 10)))
@@ -262,48 +487,33 @@ class UnitBuildEditorWidget(QScrollArea):
         has_rune_pref: bool,
         has_artifact_pref: bool,
         community_status_text: str,
+        rune_mode: str,
     ) -> None:
         uid = self._unit_id
         content = QWidget()
         content.setObjectName("unitBuildEditorRoot")
         self.setWidget(content)
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(dp(10), dp(10), dp(10), dp(10))
+        content_layout.setContentsMargins(dp(4), dp(4), dp(4), dp(4))
         content_layout.setSpacing(dp(10))
 
-        # ---- Set combos ----
-        cmb_set1 = _SetMultiCombo()
-        cmb_set2 = _SetMultiCombo()
-        cmb_set3 = _SetMultiCombo()
-        cmb_set1.setToolTip(tr("tooltip.set_multi"))
-        cmb_set2.setToolTip(tr("tooltip.set_multi"))
-        cmb_set3.setToolTip(tr("tooltip.set3"))
-        cmb_set1.setMinimumWidth(dp(190))
-        cmb_set2.setMinimumWidth(dp(190))
-        cmb_set3.setMinimumWidth(dp(190))
-        slot1_ids, slot2_ids, slot3_ids = parse_set_options_to_slot_ids(build.set_options or [])
-        cmb_set1.set_checked_ids(slot1_ids)
-        cmb_set2.set_checked_ids(slot2_ids)
-        cmb_set3.set_checked_ids(slot3_ids)
-        cmb_set1.selection_changed.connect(lambda: self.set_constraints_changed.emit(uid))
-        cmb_set2.selection_changed.connect(lambda: self.set_constraints_changed.emit(uid))
-        cmb_set3.selection_changed.connect(lambda: self.set_constraints_changed.emit(uid))
+        # ---- Rune sets ----
+        set_pickers = [SetPicker(), SetPicker(), SetPicker()]
+        for picker, tip in zip(set_pickers, ("tooltip.set_multi", "tooltip.set_multi", "tooltip.set3")):
+            picker.setToolTip(tr(tip))
+            picker.selection_changed.connect(lambda: self.set_constraints_changed.emit(uid))
+        for picker, ids in zip(set_pickers, parse_set_options_to_slot_ids(build.set_options or [])):
+            picker.set_checked_ids(ids)
 
-        # ---- Mainstat combos ----
-        cmb2 = self._make_mainstat_combo(SLOT2_DEFAULT)
-        cmb4 = self._make_mainstat_combo(SLOT4_DEFAULT)
-        cmb6 = self._make_mainstat_combo(SLOT6_DEFAULT)
-        if build.mainstats:
-            if 2 in build.mainstats and build.mainstats[2]:
-                cmb2.set_checked_values([str(x) for x in (build.mainstats[2] or [])])
-            if 4 in build.mainstats and build.mainstats[4]:
-                cmb4.set_checked_values([str(x) for x in (build.mainstats[4] or [])])
-            if 6 in build.mainstats and build.mainstats[6]:
-                cmb6.set_checked_values([str(x) for x in (build.mainstats[6] or [])])
+        # ---- Mainstats ----
+        mains = {slot: MainstatChips(slot) for slot in (2, 4, 6)}
+        for slot, widget in mains.items():
+            if (build.mainstats or {}).get(slot):
+                widget.set_checked_values([str(x) for x in build.mainstats[slot]])
 
-        # ---- Artifact focus combos ----
-        art_attr_focus = self._make_art_focus_combo()
-        art_type_focus = self._make_art_focus_combo()
+        # ---- Artifacts ----
+        art_attr_focus = self._make_art_focus()
+        art_type_focus = self._make_art_focus()
         art_attr_focus.setToolTip(tr("tooltip.art_attr_focus"))
         art_type_focus.setToolTip(tr("tooltip.art_type_focus"))
         artifact_focus = dict(getattr(build, "artifact_focus", {}) or {})
@@ -314,7 +524,6 @@ class UnitBuildEditorWidget(QScrollArea):
         if type_focus_values:
             set_art_focus_combo_value(art_type_focus, type_focus_values[0])
 
-        # ---- Artifact substat combos ----
         art_attr_sub1 = self._make_art_sub_combo(1, artifact_options_by_type)
         art_attr_sub2 = self._make_art_sub_combo(1, artifact_options_by_type)
         art_type_sub1 = self._make_art_sub_combo(2, artifact_options_by_type)
@@ -322,300 +531,192 @@ class UnitBuildEditorWidget(QScrollArea):
         artifact_substats = dict(getattr(build, "artifact_substats", {}) or {})
         attr_subs = [int(x) for x in (artifact_substats.get("attribute") or []) if int(x) > 0][:2]
         type_subs = [int(x) for x in (artifact_substats.get("type") or []) if int(x) > 0][:2]
-        if attr_subs:
-            set_art_sub_combo_value(art_attr_sub1, attr_subs[0])
-        if len(attr_subs) > 1:
-            set_art_sub_combo_value(art_attr_sub2, attr_subs[1])
-        if type_subs:
-            set_art_sub_combo_value(art_type_sub1, type_subs[0])
-        if len(type_subs) > 1:
-            set_art_sub_combo_value(art_type_sub2, type_subs[1])
+        for cmb, eid in zip((art_attr_sub1, art_attr_sub2), attr_subs):
+            set_art_sub_combo_value(cmb, eid)
+        for cmb, eid in zip((art_type_sub1, art_type_sub2), type_subs):
+            set_art_sub_combo_value(cmb, eid)
 
-        # ---- Min stats ----
-        current_min = dict(getattr(build, "min_stats", {}) or {})
+        # ---- Stat targets: min values + optimizer weights ----
         base_stats = unit_base_stats_for_min(account, uid)
-        min_mode = min_mode_for_build(current_min)
-        min_mode_combo = self._make_min_mode_combo(min_mode)
-        min_spd = self._make_min_stat_spin(min_value_for_build(current_min, "SPD", min_mode, base_stats))
-        min_hp = self._make_min_stat_spin(min_value_for_build(current_min, "HP", min_mode, base_stats))
-        min_atk = self._make_min_stat_spin(min_value_for_build(current_min, "ATK", min_mode, base_stats))
-        min_def = self._make_min_stat_spin(min_value_for_build(current_min, "DEF", min_mode, base_stats))
-        min_cr = self._make_min_stat_spin(min_value_for_build(current_min, "CR", min_mode, base_stats))
-        min_cd = self._make_min_stat_spin(min_value_for_build(current_min, "CD", min_mode, base_stats))
-        min_res = self._make_min_stat_spin(min_value_for_build(current_min, "RES", min_mode, base_stats))
-        min_acc = self._make_min_stat_spin(min_value_for_build(current_min, "ACC", min_mode, base_stats))
-        min_spins: Dict[str, QSpinBox] = {
-            "SPD": min_spd, "HP": min_hp, "ATK": min_atk, "DEF": min_def,
-            "CR": min_cr, "CD": min_cd, "RES": min_res, "ACC": min_acc,
-        }
-        min_base_prefix_labels: Dict[str, QLabel] = {}
-
-        # ---- Stat priority weights ----
+        current = _current_stats(account, uid, rune_mode)
+        min_totals = min_totals_for_build(dict(getattr(build, "min_stats", {}) or {}), base_stats)
+        min_spins: Dict[str, QSpinBox] = {key: self._make_min_stat_spin(key, min_totals[key]) for key in _TABLE_STATS}
         # 0.0 = ignore, 0.5 = neutral (default), 1.0 = double weight in optimizer
         current_weights = dict(getattr(build, "stat_weights", {}) or {})
-        wt_hp = self._make_stat_weight_slider(float(current_weights.get("HP", 0.5)))
-        wt_atk = self._make_stat_weight_slider(float(current_weights.get("ATK", 0.5)))
-        wt_def = self._make_stat_weight_slider(float(current_weights.get("DEF", 0.5)))
-        wt_spd = self._make_stat_weight_slider(float(current_weights.get("SPD", 0.5)))
-        wt_cr = self._make_stat_weight_slider(float(current_weights.get("CR", 0.5)))
-        wt_cd = self._make_stat_weight_slider(float(current_weights.get("CD", 0.5)))
-        wt_res = self._make_stat_weight_slider(float(current_weights.get("RES", 0.5)))
-        wt_acc = self._make_stat_weight_slider(float(current_weights.get("ACC", 0.5)))
+        weights: Dict[str, QSlider] = {
+            key: self._make_stat_weight_slider(float(current_weights.get(key, 0.5))) for key in _TABLE_STATS
+        }
 
-        def _base_prefix(key: str) -> QLabel:
-            lbl = QLabel(tr("label.min_base_prefix", value=int(base_stats.get(key, 0) or 0)))
-            min_base_prefix_labels[str(key)] = lbl
-            return lbl
+        def _pct(key: str, value: int) -> str:
+            return f"{value}{'%' if key in _PCT_STATS else ''}"
 
-        # ---- Layout: rune sets box ----
-        rune_sets_box = QGroupBox(tr("group.build_rune_sets"))
-        rune_sets_box.setObjectName("unitEditorSection")
-        rune_sets_layout = QFormLayout(rune_sets_box)
-        rune_sets_layout.addRow(tr("header.set1"), cmb_set1)
-        rune_sets_layout.addRow(tr("header.set2"), cmb_set2)
-        rune_sets_layout.addRow(tr("header.set3"), cmb_set3)
-        pref_btn_row = QWidget()
-        pref_btn_layout = QHBoxLayout(pref_btn_row)
-        pref_btn_layout.setContentsMargins(0, 0, 0, 0)
-        pref_btn_layout.setSpacing(dp(6))
-        btn_load_pref_runes = QPushButton(tr("btn.load_preferred_runes"))
-        btn_load_pref_runes.setToolTip(
-            tr("tooltip.load_preferred_runes") if has_rune_pref else tr("tooltip.load_preferred_runes_missing")
-        )
-        btn_load_pref_runes.clicked.connect(lambda _chk=False: self.load_pref_runes_requested.emit(uid))
-        btn_load_community = QPushButton(tr("btn.load_community_trends"))
-        btn_load_community.setToolTip(tr("tooltip.load_community_trends"))
-        btn_load_community.clicked.connect(lambda _chk=False: self.load_community_trends_requested.emit(uid))
-        btn_save_pref_runes = QPushButton(tr("btn.save_preferred_runes"))
-        btn_save_pref_runes.setToolTip(tr("tooltip.save_preferred_runes"))
-        btn_save_pref_runes.clicked.connect(lambda _chk=False: self.save_pref_runes_requested.emit(uid))
-        pref_btn_layout.addWidget(btn_load_pref_runes)
-        pref_btn_layout.addWidget(btn_load_community)
-        pref_btn_layout.addWidget(btn_save_pref_runes)
-        pref_btn_layout.addStretch(1)
-        rune_sets_layout.addRow("", pref_btn_row)
+        current_btns: Dict[str, QPushButton] = {}
 
-        # ---- Layout: mainstats box ----
-        mainstats_box = QGroupBox(tr("group.build_mainstats"))
-        mainstats_box.setObjectName("unitEditorSection")
-        mainstats_layout = QFormLayout(mainstats_box)
-        mainstats_layout.addRow(tr("header.slot2_main"), cmb2)
-        mainstats_layout.addRow(tr("header.slot4_main"), cmb4)
-        mainstats_layout.addRow(tr("header.slot6_main"), cmb6)
+        def _mark_short(key: str) -> None:
+            # Red current value = the runes worn right now don't reach the minimum.
+            short = bool(current) and min_spins[key].value() > int(current.get(key, 0))
+            current_btns[key].setStyleSheet(f"color: {_theme.C['red']};" if short else "")
 
-        # ---- Layout: artifacts box ----
-        artifact_box = QGroupBox(tr("group.build_artifacts"))
-        artifact_box.setObjectName("unitEditorSection")
-        artifact_layout = QFormLayout(artifact_box)
-        artifact_layout.addRow(tr("header.attr_main"), art_attr_focus)
-        artifact_layout.addRow(tr("header.attr_sub1"), art_attr_sub1)
-        artifact_layout.addRow(tr("header.attr_sub2"), art_attr_sub2)
-        artifact_layout.addRow(tr("header.type_main"), art_type_focus)
-        artifact_layout.addRow(tr("header.type_sub1"), art_type_sub1)
-        artifact_layout.addRow(tr("header.type_sub2"), art_type_sub2)
-        art_pref_btn_row = QWidget()
-        art_pref_btn_layout = QHBoxLayout(art_pref_btn_row)
-        art_pref_btn_layout.setContentsMargins(0, 0, 0, 0)
-        art_pref_btn_layout.setSpacing(dp(6))
-        btn_load_pref_artifacts = QPushButton(tr("btn.load_preferred_artifacts"))
-        btn_load_pref_artifacts.setToolTip(
-            tr("tooltip.load_preferred_artifacts") if has_artifact_pref
-            else tr("tooltip.load_preferred_artifacts_missing")
-        )
-        btn_load_pref_artifacts.clicked.connect(lambda _chk=False: self.load_pref_artifacts_requested.emit(uid))
-        btn_save_pref_artifacts = QPushButton(tr("btn.save_preferred_artifacts"))
-        btn_save_pref_artifacts.setToolTip(tr("tooltip.save_preferred_artifacts"))
-        btn_save_pref_artifacts.clicked.connect(lambda _chk=False: self.save_pref_artifacts_requested.emit(uid))
-        art_pref_btn_layout.addWidget(btn_load_pref_artifacts)
-        art_pref_btn_layout.addWidget(btn_save_pref_artifacts)
-        art_pref_btn_layout.addStretch(1)
-        artifact_layout.addRow("", art_pref_btn_row)
-
-        # ---- Top 3-column grid ----
-        top_grid = QGridLayout()
-        top_grid.setContentsMargins(0, 0, 0, 0)
-        top_grid.setHorizontalSpacing(10)
-        top_grid.setVerticalSpacing(8)
-        top_grid.addWidget(rune_sets_box, 0, 0)
-        top_grid.addWidget(mainstats_box, 0, 1)
-        top_grid.addWidget(artifact_box, 0, 2)
-        top_grid.setColumnStretch(0, 1)
-        top_grid.setColumnStretch(1, 1)
-        top_grid.setColumnStretch(2, 1)
-        content_layout.addLayout(top_grid)
-
-        # ---- Min stats box ----
-        min_stats_box = QGroupBox(tr("group.build_min_stats"))
-        min_stats_box.setObjectName("unitEditorSection")
-        min_stats_layout = QGridLayout(min_stats_box)
-        min_stats_layout.setHorizontalSpacing(12)
-        min_stats_layout.setVerticalSpacing(8)
-        min_stats_layout.addWidget(QLabel(tr("label.min_mode")), 0, 0)
-        min_stats_layout.addWidget(min_mode_combo, 0, 1, 1, 2)
-        min_stats_layout.addWidget(QLabel(tr("label.min_mode_hint")), 1, 0, 1, 4)
-
-        def _make_min_stat_cell(label_text: str, stat_key: str, spin: QSpinBox) -> QWidget:
-            cell = QWidget()
-            row = QHBoxLayout(cell)
-            row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(dp(6))
-            lbl = QLabel(label_text)
-            lbl.setMinimumWidth(dp(56))
-            row.addWidget(lbl)
-            base_lbl = _base_prefix(stat_key)
-            base_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            base_lbl.setMinimumWidth(dp(56))
-            row.addWidget(base_lbl)
-            spin.setMaximumWidth(dp(92))
-            row.addWidget(spin)
-            row.addStretch(1)
-            return cell
-
-        min_stats_layout.addWidget(_make_min_stat_cell(tr("header.min_hp"), "HP", min_hp), 2, 0)
-        min_stats_layout.addWidget(_make_min_stat_cell(tr("header.min_atk"), "ATK", min_atk), 2, 1)
-        min_stats_layout.addWidget(_make_min_stat_cell(tr("header.min_def"), "DEF", min_def), 2, 2)
-        min_stats_layout.addWidget(_make_min_stat_cell(tr("header.min_spd"), "SPD", min_spd), 2, 3)
-        min_stats_layout.addWidget(_make_min_stat_cell(tr("header.min_cr"), "CR", min_cr), 3, 0)
-        min_stats_layout.addWidget(_make_min_stat_cell(tr("header.min_cd"), "CD", min_cd), 3, 1)
-        min_stats_layout.addWidget(_make_min_stat_cell(tr("header.min_res"), "RES", min_res), 3, 2)
-        min_stats_layout.addWidget(_make_min_stat_cell(tr("header.min_acc"), "ACC", min_acc), 3, 3)
-        min_stats_layout.setColumnStretch(4, 1)
-
-        def _sync_min_mode_ui() -> None:
-            mode = str(min_mode_combo.currentData() or "with_base")
-            use_base = mode == "with_base"
-            for lbl in min_base_prefix_labels.values():
-                lbl.setVisible(use_base)
-
-        _tracked_mode = [min_mode]
-
-        def _on_min_mode_changed() -> None:
-            new_mode = str(min_mode_combo.currentData() or "with_base")
-            old_mode = _tracked_mode[0]
-            if new_mode != old_mode:
-                for key, spin in min_spins.items():
-                    cur_val = int(spin.value())
-                    if key in _MIN_BASE_STATS:
-                        base = int(base_stats.get(key, 0) or 0)
-                        if old_mode == "with_base" and new_mode == "without_base":
-                            spin.setValue(base + cur_val)
-                        elif old_mode == "without_base" and new_mode == "with_base":
-                            spin.setValue(max(0, cur_val - base))
-                _tracked_mode[0] = new_mode
-            _sync_min_mode_ui()
-
-        min_mode_combo.currentIndexChanged.connect(lambda *_args: _on_min_mode_changed())
-        _sync_min_mode_ui()
-
-        # ---- Stat weights box ----
-        stat_weights_box = QGroupBox(tr("group.build_stat_weights"))
-        stat_weights_box.setObjectName("unitEditorSection")
-        stat_weights_box.setToolTip(tr("tooltip.stat_weights"))
-        sw_layout = QGridLayout(stat_weights_box)
-        sw_layout.setHorizontalSpacing(dp(8))
-        sw_layout.setVerticalSpacing(dp(4))
-        # col 0=label, 1=slider, 2=value | col 3=label, 4=slider, 5=value
-        sw_layout.setColumnMinimumWidth(0, dp(36))
-        sw_layout.setColumnStretch(1, 1)
-        sw_layout.setColumnMinimumWidth(2, dp(24))
-        sw_layout.setColumnMinimumWidth(3, dp(36))
-        sw_layout.setColumnStretch(4, 1)
-        sw_layout.setColumnMinimumWidth(5, dp(24))
-
-        _stats = [
-            ("HP",  wt_hp),  ("CR",  wt_cr),
-            ("ATK", wt_atk), ("CD",  wt_cd),
-            ("DEF", wt_def), ("RES", wt_res),
-            ("SPD", wt_spd), ("ACC", wt_acc),
-        ]
-        for _i, (label_text, slider) in enumerate(_stats):
-            _row, _col = _i // 2, (_i % 2) * 3
-            lbl = QLabel(label_text)
-            sw_layout.addWidget(lbl, _row, _col)
-            sw_layout.addWidget(slider, _row, _col + 1)
-            val_lbl = QLabel(f"{slider.value() / 10:.1f}")
+        stats_grid = QGridLayout()
+        stats_grid.setHorizontalSpacing(dp(14))
+        stats_grid.setVerticalSpacing(dp(4))
+        heads = ("", tr("build.col_base"), tr("build.col_current"), tr("build.col_min"), tr("build.col_weight"))
+        for col, text in enumerate(heads):
+            head = QLabel(text)
+            head.setObjectName("editorColHead")
+            if col == 4:
+                head.setToolTip(tr("tooltip.stat_weights"))
+            stats_grid.addWidget(head, 0, col, Qt.AlignLeft if col in (0, 4) else Qt.AlignRight)
+        for row, key in enumerate(_TABLE_STATS, start=1):
+            name = QLabel(_main_label(key))
+            name.setObjectName("editorStatName")
+            stats_grid.addWidget(name, row, 0)
+            base = QLabel(_pct(key, int(base_stats.get(key, 0) or 0)))
+            base.setObjectName("editorDim")
+            stats_grid.addWidget(base, row, 1, Qt.AlignRight)
+            cur_btn = QPushButton(_pct(key, int(current[key])) if current else "–")
+            cur_btn.setObjectName("editorCurrent")
+            cur_btn.setEnabled(bool(current))
+            cur_btn.setToolTip(tr("build.use_current"))
+            cur_btn.clicked.connect(lambda _chk=False, k=key: min_spins[k].setValue(int(current[k])))
+            current_btns[key] = cur_btn
+            stats_grid.addWidget(cur_btn, row, 2, Qt.AlignRight)
+            min_spins[key].valueChanged.connect(lambda _v, k=key: _mark_short(k))
+            _mark_short(key)
+            stats_grid.addWidget(min_spins[key], row, 3, Qt.AlignRight)
+            weight_cell = QHBoxLayout()
+            weight_cell.setSpacing(dp(6))
+            weight_cell.addWidget(weights[key], 1)
+            val_lbl = QLabel(f"{weights[key].value() / 10:.1f}")
+            val_lbl.setObjectName("editorDim")
+            val_lbl.setFixedWidth(dp(24))
             val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            slider.valueChanged.connect(lambda v, vl=val_lbl: vl.setText(f"{v / 10:.1f}"))
-            sw_layout.addWidget(val_lbl, _row, _col + 2)
+            weights[key].valueChanged.connect(lambda v, vl=val_lbl: vl.setText(f"{v / 10:.1f}"))
+            weight_cell.addWidget(val_lbl)
+            stats_grid.addLayout(weight_cell, row, 4)
+        stats_grid.setColumnStretch(4, 1)
 
-        bottom_row = QWidget()
-        bottom_row_layout = QHBoxLayout(bottom_row)
-        bottom_row_layout.setContentsMargins(dp(8), dp(8), dp(8), dp(8))
-        bottom_row_layout.setSpacing(dp(10))
-        bottom_row_layout.addWidget(min_stats_box, 3)
-        bottom_row_layout.addWidget(stat_weights_box, 1)
-        adv_toggle_btn = QPushButton(f"▼  {tr('group.build_advanced_settings')}")
-        adv_toggle_btn.setObjectName("collapsibleHeader")
-        adv_toggle_btn.setCheckable(True)
-        adv_toggle_btn.setChecked(True)
-
-        def _toggle_adv(checked: bool) -> None:
-            bottom_row.setVisible(checked)
-            arrow = "▼" if checked else "▶"
-            adv_toggle_btn.setText(f"{arrow}  {tr('group.build_advanced_settings')}")
-
-        adv_toggle_btn.toggled.connect(_toggle_adv)
-
-        adv_outer = QWidget()
-        adv_outer_layout = QVBoxLayout(adv_outer)
-        adv_outer_layout.setContentsMargins(0, 0, 0, 0)
-        adv_outer_layout.setSpacing(0)
-        adv_outer_layout.addWidget(adv_toggle_btn)
-        adv_outer_layout.addWidget(bottom_row)
-
+        # ---- Layout: runes card ----
+        runes_card, runes_lay = _card(
+            tr("group.build_runes"),
+            _action(
+                tr("build.load"),
+                tr("tooltip.load_preferred_runes") if has_rune_pref else tr("tooltip.load_preferred_runes_missing"),
+                lambda: self.load_pref_runes_requested.emit(uid),
+            ),
+            _action(tr("build.community"), tr("tooltip.load_community_trends"),
+                    lambda: self.load_community_trends_requested.emit(uid)),
+            _action(tr("build.save"), tr("tooltip.save_preferred_runes"),
+                    lambda: self.save_pref_runes_requested.emit(uid)),
+        )
+        runes_grid = QGridLayout()
+        runes_grid.setHorizontalSpacing(dp(10))
+        runes_grid.setVerticalSpacing(dp(8))
+        runes_grid.addWidget(_sub_head(tr("group.build_rune_sets")), 0, 0, 1, 2)
+        runes_grid.addWidget(_sub_head(tr("group.build_mainstats")), 0, 3, 1, 2)
+        for row, (picker, slot) in enumerate(zip(set_pickers, (2, 4, 6)), start=1):
+            runes_grid.addWidget(QLabel(tr(f"header.set{row}")), row, 0)
+            runes_grid.addWidget(picker, row, 1)
+            runes_grid.addWidget(QLabel(tr("build.slot", n=slot)), row, 3)
+            runes_grid.addWidget(mains[slot], row, 4)
+        runes_grid.setColumnMinimumWidth(2, dp(12))
+        runes_grid.setColumnStretch(4, 1)
+        runes_lay.addLayout(runes_grid)
         community_status_lbl = QLabel(community_status_text)
+        community_status_lbl.setObjectName("editorDim")
         community_status_lbl.setWordWrap(True)
-        community_status_lbl.setStyleSheet("color: #8aa1b4;")
-        content_layout.addWidget(community_status_lbl)
-        content_layout.addWidget(adv_outer)
+        runes_lay.addWidget(community_status_lbl)
+
+        # ---- Layout: stat targets card ----
+        stats_card, stats_lay = _card(tr("group.build_stat_targets"))
+        stats_card.setToolTip(tr("build.stat_targets_hint"))
+        stats_lay.addLayout(stats_grid)
+        stats_lay.addStretch(1)
+
+        # ---- Layout: artifacts card ----
+        art_card, art_lay = _card(
+            tr("group.build_artifacts"),
+            _action(
+                tr("build.load"),
+                tr("tooltip.load_preferred_artifacts") if has_artifact_pref
+                else tr("tooltip.load_preferred_artifacts_missing"),
+                lambda: self.load_pref_artifacts_requested.emit(uid),
+            ),
+            _action(tr("build.save"), tr("tooltip.save_preferred_artifacts"),
+                    lambda: self.save_pref_artifacts_requested.emit(uid)),
+        )
+        art_grid = QGridLayout()
+        art_grid.setHorizontalSpacing(dp(10))
+        art_grid.setVerticalSpacing(dp(6))
+        art_rows = (
+            (tr("artifact.attribute"), art_attr_focus, art_attr_sub1, art_attr_sub2),
+            (tr("artifact.type"), art_type_focus, art_type_sub1, art_type_sub2),
+        )
+        row = 0
+        for title, focus, sub1, sub2 in art_rows:
+            if row:
+                art_grid.setRowMinimumHeight(row, dp(6))
+                row += 1
+            art_grid.addWidget(_sub_head(title), row, 0, 1, 2)
+            for label, widget in (("build.main", focus), ("build.sub1", sub1), ("build.sub2", sub2)):
+                row += 1
+                art_grid.addWidget(QLabel(tr(label)), row, 0)
+                art_grid.addWidget(widget, row, 1)
+            row += 1
+        art_grid.setColumnStretch(1, 1)
+        art_lay.addLayout(art_grid)
+        art_lay.addStretch(1)
+
+        bottom = QHBoxLayout()
+        bottom.setSpacing(dp(10))
+        bottom.addWidget(stats_card, 3)
+        bottom.addWidget(art_card, 2)
+        content_layout.addWidget(runes_card)
+        content_layout.addLayout(bottom)
         content_layout.addStretch(1)
 
         c = _theme.C
         content.setStyleSheet(
             f"""
-            QGroupBox#unitEditorSection {{
+            QFrame#editorCard {{
+                background: {c['bg_card']};
+                border: 1px solid {c['border']};
+                border-radius: {dp(10)}px;
+            }}
+            QLabel#editorCardTitle {{ color: {c['text']}; font-weight: 700; font-size: {dp(14)}px; }}
+            QLabel#editorSubHead, QLabel#editorColHead {{ color: {c['text_dim']}; font-weight: 600; }}
+            QLabel#editorDim {{ color: {c['text_dim']}; }}
+            QFrame#editorCard QPushButton[chip="true"] {{ padding: {dp(3)}px {dp(9)}px; }}
+            QLabel#editorStatName {{ color: {c['text']}; font-weight: 600; }}
+            QPushButton#setPickerField {{
+                text-align: left;
+                background: {c['bg_input']};
                 border: 1px solid {c['border']};
                 border-radius: {dp(8)}px;
-                margin-top: {dp(8)}px;
-                padding-top: {dp(14)}px;
+                padding: {dp(5)}px {dp(10)}px;
+                min-height: {dp(24)}px;
             }}
-            QGroupBox#unitEditorSection::title {{
-                subcontrol-origin: margin;
-                left: {dp(10)}px;
-                padding: 0 {dp(6)}px;
-                color: {c['text_dim']};
+            QPushButton#setPickerField:hover {{ border-color: {c['border_hover']}; }}
+            QPushButton#setPickerField:disabled {{ color: {c['text_disabled']}; }}
+            QPushButton#editorCurrent {{
+                background: transparent; border: none;
+                padding: {dp(2)}px {dp(4)}px; color: {c['text']};
             }}
-            QPushButton#collapsibleHeader {{
-                text-align: left;
-                padding: {dp(5)}px {dp(8)}px;
-                border: 1px solid {c['border']};
-                border-radius: {dp(6)}px;
-                color: {c['text_dim']};
-                background: transparent;
-            }}
-            QPushButton#collapsibleHeader:hover {{
-                background: rgba(255,255,255,0.04);
-            }}
-
-            QComboBox, QSpinBox {{
-                border-radius: {dp(6)}px;
-            }}
-            QPushButton {{
-                border-radius: {dp(6)}px;
-            }}
+            QPushButton#editorCurrent:hover {{ color: {c['accent']}; text-decoration: underline; }}
+            QPushButton#editorCurrent:disabled {{ color: {c['text_disabled']}; }}
             """
         )
 
         self._refs = UnitEditorRefs(
-            set1=cmb_set1, set2=cmb_set2, set3=cmb_set3,
-            ms2=cmb2, ms4=cmb4, ms6=cmb6,
+            set1=set_pickers[0], set2=set_pickers[1], set3=set_pickers[2],
+            ms2=mains[2], ms4=mains[4], ms6=mains[6],
             art_attr_focus=art_attr_focus, art_type_focus=art_type_focus,
             art_attr_sub1=art_attr_sub1, art_attr_sub2=art_attr_sub2,
             art_type_sub1=art_type_sub1, art_type_sub2=art_type_sub2,
-            min_mode=min_mode_combo,
-            min_spd=min_spd, min_hp=min_hp, min_atk=min_atk, min_def=min_def,
-            min_cr=min_cr, min_cd=min_cd, min_res=min_res, min_acc=min_acc,
-            wt_hp=wt_hp, wt_atk=wt_atk, wt_def=wt_def, wt_spd=wt_spd,
-            wt_cr=wt_cr, wt_cd=wt_cd, wt_res=wt_res, wt_acc=wt_acc,
+            min_spd=min_spins["SPD"], min_hp=min_spins["HP"], min_atk=min_spins["ATK"],
+            min_def=min_spins["DEF"], min_cr=min_spins["CR"], min_cd=min_spins["CD"],
+            min_res=min_spins["RES"], min_acc=min_spins["ACC"],
+            wt_hp=weights["HP"], wt_atk=weights["ATK"], wt_def=weights["DEF"], wt_spd=weights["SPD"],
+            wt_cr=weights["CR"], wt_cd=weights["CD"], wt_res=weights["RES"], wt_acc=weights["ACC"],
             community_status_label=community_status_lbl,
         )

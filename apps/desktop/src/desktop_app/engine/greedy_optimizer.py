@@ -2364,6 +2364,7 @@ def _diagnose_single_unit_hard_constraint_conflict(
     min_final_speed: Optional[int],
     max_final_speed: Optional[int],
     mode: str,
+    relic_pct: Optional[Dict[str, int]] = None,
 ) -> str:
     min_final = int(min_final_speed or 0)
     max_final = int(max_final_speed or 0)
@@ -2428,9 +2429,10 @@ def _diagnose_single_unit_hard_constraint_conflict(
             total += int(best)
         return int(total)
 
-    hp_bonus_max = _max_primary_bonus(int(base_hp or 0), 1, 2) + int(int(base_hp or 0) * _max_set_stat_bonus(2) / 100)
-    atk_bonus_max = _max_primary_bonus(int(base_atk or 0), 3, 4) + int(int(base_atk or 0) * _max_set_stat_bonus(4) / 100)
-    def_bonus_max = _max_primary_bonus(int(base_def or 0), 5, 6) + int(int(base_def or 0) * _max_set_stat_bonus(6) / 100)
+    relic_pct = relic_pct or {}
+    hp_bonus_max = _max_primary_bonus(int(base_hp or 0), 1, 2) + int(int(base_hp or 0) * (_max_set_stat_bonus(2) + relic_pct.get("HP", 0)) / 100)
+    atk_bonus_max = _max_primary_bonus(int(base_atk or 0), 3, 4) + int(int(base_atk or 0) * (_max_set_stat_bonus(4) + relic_pct.get("ATK", 0)) / 100)
+    def_bonus_max = _max_primary_bonus(int(base_def or 0), 5, 6) + int(int(base_def or 0) * (_max_set_stat_bonus(6) + relic_pct.get("DEF", 0)) / 100)
     cr_bonus_max = _max_sum_for_effect(9) + _max_set_stat_bonus(9)
     cd_bonus_max = _max_sum_for_effect(10) + _max_set_stat_bonus(10)
     res_bonus_max = _max_sum_for_effect(11) + _max_set_stat_bonus(11)
@@ -2643,8 +2645,11 @@ def _add_build_constraints(
     base_acc: int,
     excluded_set_ids: Set[int],
     option_preference: Optional[Tuple[int, int]] = None,
+    relic_pct: Optional[Dict[str, int]] = None,
 ) -> List[Any]:
     """Mainstats, artifact filters, set options and min stats of one build, active iff ``vb``.
+
+    ``relic_pct`` (AccountData.relic_stat_pct) adds the engraved relic's HP/ATK/DEF percent.
 
     Returns objective terms that bias toward the preferred set option (``option_preference``
     = (offset, bonus), used by refinement passes to explore alternative options)."""
@@ -2738,12 +2743,13 @@ def _add_build_constraints(
             if min_with_base <= 0 and min_without_base <= 0:
                 continue
             flat_terms, pct_terms = terms[flat_id], terms[pct_id]
+            relic_stat_pct = int((relic_pct or {}).get(stat_key, 0))
             flat_total_expr = sum(flat_terms) if flat_terms else 0
             pct_bonus_expr: Any = 0
-            if int(base_value or 0) > 0 and pct_terms:
+            if int(base_value or 0) > 0 and (pct_terms or relic_stat_pct):
                 # pct bonus = floor(base * pct / 100), modelled exactly via a division constraint.
                 pct_total_var = model.NewIntVar(0, 3000, f"mns_{stat_key}_pct_u{uid}_b{b_idx}")
-                model.Add(pct_total_var == sum(pct_terms))
+                model.Add(pct_total_var == sum(pct_terms) + relic_stat_pct)
                 pct_scaled_var = model.NewIntVar(0, int(base_value) * 3000, f"mns_{stat_key}_pct_scaled_u{uid}_b{b_idx}")
                 model.Add(pct_scaled_var == int(base_value) * pct_total_var)
                 pct_bonus_var = model.NewIntVar(0, int(base_value) * 30, f"mns_{stat_key}_pct_bonus_u{uid}_b{b_idx}")
@@ -3143,6 +3149,7 @@ def _solve_single_unit_best(
             base_acc=int(base_acc or 0),
             excluded_set_ids=excluded_set_ids,
             option_preference=(int(set_option_preference_offset), int(set_option_preference_bonus)),
+            relic_pct=account.relic_stat_pct(uid) if account else None,
         )
 
     sm = _add_unit_speed_model(
@@ -3451,6 +3458,7 @@ def _solve_single_unit_best(
                 min_final_speed=min_final_speed,
                 max_final_speed=max_final_speed,
                 mode=str(mode or ""),
+                relic_pct=account.relic_stat_pct(uid) if account else None,
             )
             if not str(hard_detail or "").strip() and diagnose:
                 hard_detail = _diagnose_by_relaxation(call_args)

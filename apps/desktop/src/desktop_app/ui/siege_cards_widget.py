@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QPushButton, QGridLayout, QSizePolicy,
 )
 
-from desktop_app.domain.models import AccountData, Rune, Unit, Artifact, compute_unit_stats
+from desktop_app.domain.models import AccountData, Rune, Unit, Artifact, Relic, compute_unit_stats
 from desktop_app.domain.monster_db import MonsterDB
 from desktop_app.domain.optimization_store import SavedOptimization
 from desktop_app.domain.presets import EFFECT_ID_TO_MAINSTAT_KEY, SET_NAMES
@@ -25,6 +25,7 @@ from desktop_app.domain.rune_quality import rune_quality_class
 from desktop_app.engine.efficiency import rune_efficiency
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
+from desktop_app.ui.relic_overview_widget import _main_property_text, _unique_property_text, relic_icon
 
 from desktop_app.ui import theme as _theme
 
@@ -359,18 +360,82 @@ def _build_stat_breakdown(
             "rune_art": int(rune_art[k]),
             "total": int(total_no_leader[k]),
             "total_leader": int(total_with_leader[k]),
+            # what the game sees at battle start (tower included), e.g. for relic thresholds
+            "battle": int(total_with_leader[k] + (totem_spd if k == "SPD" else 0)),
         }
         for k in base.keys()
     }
 
 
 # ============================================================
-#  MonsterCard – single monster in a defence team (compact)
+#  MonsterCard – one monster: header, stats | effects | equipment
 # ============================================================
+_TILE = 46  # dp, equipment tile edge
+
+
+def _set_chip(icon: QIcon, text: str) -> QFrame:
+    chip = QFrame()
+    chip.setObjectName("setChip")
+    chip.setToolTip(text)
+    row = QHBoxLayout(chip)
+    row.setContentsMargins(dp(6), dp(2), dp(8), dp(2))
+    row.setSpacing(dp(4))
+    if not icon.isNull():
+        ic = QLabel()
+        ic.setPixmap(icon.pixmap(dp(18), dp(18)))
+        row.addWidget(ic)
+    chip.text_label = QLabel(text)  # hidden on narrow cards, the tooltip keeps the name
+    row.addWidget(chip.text_label)
+    return chip
+
+
+def _tile(pixmap_icon: QIcon, tooltip: str, border: str, fill: str = "transparent", icon_px: int = 38) -> QLabel:
+    tile = QLabel()
+    tile.setFixedSize(dp(_TILE), dp(_TILE))
+    tile.setAlignment(Qt.AlignCenter)
+    if not pixmap_icon.isNull():
+        tile.setPixmap(pixmap_icon.pixmap(dp(icon_px), dp(icon_px)))
+    tile.setToolTip(tooltip)
+    tile.setStyleSheet(
+        f"QLabel {{ background: {fill}; border: 1px {'solid' if pixmap_icon and not pixmap_icon.isNull() else 'dashed'} {border};"
+        f" border-radius: {dp(8)}px; }}"
+    )
+    return tile
+
+
+def _alpha(hex_colour: str, alpha: float) -> str:
+    c = hex_colour.lstrip("#")
+    r, g, b = int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+    return f"rgba({r},{g},{b},{alpha})"
+
+
+def _relic_name(relic: Relic) -> str:
+    """Like the game's title: level + relic type, e.g. "+12 Valiant-Relikt"."""
+    group = tr(f"relic_opt.group.{relic.group}") if relic.group else tr("card.relic")
+    return tr("card.relic_name", level=int(relic.level or 0), group=group)
+
+
+def _relic_tier_colour(relic: Relic) -> str:
+    """Rune quality colours (green/blue/purple/orange); normal stays dim so it remains readable."""
+    tier_class = {"magic": 2, "rare": 3, "hero": 4, "legend": 5}.get(relic.tier)
+    return _RUNE_QUALITY_BORDER[tier_class] if tier_class else _theme.C["text_dim"]
+
+
+def _relic_tooltip(relic: Relic, stats: Dict[str, int]) -> str:
+    return (
+        f"<b>{_relic_name(relic)}</b> &nbsp; {_main_property_text(relic)}<br>"
+        f"{_unique_property_text(relic)}<br>"
+        f"<span style='color:{_theme.C['text_dim']}'>"
+        f"{tr('card.relic_battle_start', pct=relic.unique_bonus_pct(stats))}<br>"
+        f"{tr('card.relic_level', tier=relic.tier.capitalize(), cur=int(relic.durability or 0))}</span>"
+    )
+
+
 class MonsterCard(QFrame):
     # 0 = Gesamt, 1 = Gesamt+LS, 2 = Detail (Base + Bonus)
     _view_mode: ClassVar[int] = 2
     _all_instances: ClassVar[weakref.WeakSet["MonsterCard"]] = weakref.WeakSet()
+    _WIDE_MIN = 620  # dp; narrower cards move the effects column below the stats
 
     def __init__(
         self,
@@ -382,196 +447,229 @@ class MonsterCard(QFrame):
         computed_stats: Dict[str, Dict[str, int]],
         assets_dir: Path,
         equipped_artifacts: Optional[List[Artifact]] = None,
+        relic: Optional[Relic] = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         MonsterCard._all_instances.add(self)
+        self.setProperty("hoverCard", True)
         self._runes = equipped_runes
         self._artifacts = list(equipped_artifacts or [])
         self._assets_dir = assets_dir
         self._computed_stats = computed_stats
+        self._relic = relic
+        self._wide: Optional[bool] = None
 
-        _elem_accent = _element_colours().get(element, _theme.C["border"])
+        c = _theme.C
+        accent = _element_colours().get(element, c["border"])
         self.setStyleSheet(f"""
             MonsterCard {{
-                background: {_theme.C['card_bg']};
-                border-top: 2px solid {_elem_accent};
-                border-radius: {dp(4)}px;
+                background: {c['card_bg']};
+                border: 1px solid {c['card_border']};
+                border-top: 2px solid {accent};
+                border-radius: {dp(8)}px;
             }}
-            QLabel {{ color: {_theme.C['text']}; font-size: 12pt; }}
-            QPushButton {{
-                background: {_theme.C['bg_mid']};
-                border: 1px solid {_theme.C['border']};
-                border-radius: {dp(4)}px;
-                padding: {dp(2)}px;
+            QLabel {{ color: {c['text']}; font-size: 11pt; background: transparent; border: none; }}
+            QFrame#setChip {{ background: {c['bg_mid']}; border: 1px solid {c['border']}; border-radius: {dp(6)}px; }}
+            QFrame#setChip QLabel {{ font-weight: 600; }}
+            QFrame#cardRule {{ background: {c['border']}; border: none; }}
+            QPushButton#statsMode {{
+                background: {c['bg_mid']}; color: {c['text_dim']};
+                border: 1px solid {c['border']}; border-radius: {dp(10)}px;
+                padding: {dp(2)}px {dp(10)}px; min-height: 0px; font-size: 10pt;
             }}
-            QPushButton:hover {{
-                background: {_theme.C['bg_card']};
-                border-color: {_theme.C['border_hover']};
-            }}
+            QPushButton#statsMode:hover {{ color: {c['text']}; border-color: {c['border_hover']}; }}
         """)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(dp(8), dp(8), dp(8), dp(8))
-        layout.setSpacing(dp(8))
+        root = QVBoxLayout(self)
+        root.setContentsMargins(dp(12), dp(10), dp(12), dp(12))
+        root.setSpacing(dp(8))
 
-        # ── monster icon + name ──────────────────────────────
-        top = QHBoxLayout()
-        top.setSpacing(dp(6))
-        if not monster_icon.isNull():
-            icon_lbl = QLabel()
-            icon_lbl.setPixmap(monster_icon.pixmap(dp(60), dp(60)))
-            icon_lbl.setFixedSize(dp(62), dp(62))
-            top.addWidget(icon_lbl)
-
-        info = QVBoxLayout()
-        info.setSpacing(0)
-        name_lbl = QLabel(name)
-        name_lbl.setTextFormat(Qt.PlainText)
-        name_lbl.setWordWrap(True)
-        name_lbl.setStyleSheet(f"font-size: 14pt; font-weight: 700;")
-        info.addWidget(name_lbl)
-        meta_lbl = QLabel(f"{element} | Lv {unit.unit_level}")
-        meta_lbl.setWordWrap(True)
-        meta_lbl.setStyleSheet(f"font-size: 12pt; color: {_theme.C['text_dim']};")
-        info.addWidget(meta_lbl)
-        top.addLayout(info, 1)
+        rune_by_slot = {int(r.slot_no or 0): r for r in equipped_runes}
+        root.addLayout(self._build_header(name, monster_icon, equipped_runes))
+        sub_row = QHBoxLayout()
+        sub = QLabel(self._sub_line_text(unit, rune_by_slot))
+        sub.setStyleSheet(f"color: {c['text_dim']}; font-size: 10.5pt;")
+        sub_row.addWidget(sub, 1)
         self._stats_mode_button = QPushButton()
+        self._stats_mode_button.setObjectName("statsMode")
+        self._stats_mode_button.setCursor(Qt.PointingHandCursor)
         self._stats_mode_button.setToolTip(tr("card.stats_switch"))
         self._stats_mode_button.clicked.connect(self._cycle_stats)
-        top.addWidget(self._stats_mode_button, 0, Qt.AlignTop)
-        layout.addLayout(top)
-
-        # ── rune set summary + pie side by side ───────────────
-        rune_by_slot = {int(r.slot_no or 0): r for r in equipped_runes}
-
-        # set icons row
-        set_ids = [int(r.set_id or 0) for r in equipped_runes]
-        set_counts: Dict[int, int] = {}
-        for sid in set_ids:
-            set_counts[sid] = set_counts.get(sid, 0) + 1
-        sets_row = QHBoxLayout()
-        sets_row.setSpacing(dp(4))
-        shown_sets: List[str] = []
-        for sid, _cnt in sorted(
-            set_counts.items(),
-            key=lambda item: (-int(item[1]), str(SET_NAMES.get(int(item[0]), ""))),
-        ):
-            sn = SET_NAMES.get(sid, "")
-            if sn:
-                shown_sets.append(sn)
-                icon = self._rune_set_icon(sid)
-                if not icon.isNull():
-                    ilbl = QLabel()
-                    ilbl.setPixmap(icon.pixmap(dp(32), dp(32)))
-                    ilbl.setToolTip(sn)
-                    sets_row.addWidget(ilbl)
-        set_text = " / ".join(dict.fromkeys(shown_sets)) or "-"
-        set_lbl = QLabel(set_text)
-        set_lbl.setWordWrap(True)
-        set_lbl.setStyleSheet("font-weight: 600;")
-        sets_row.addWidget(set_lbl)
-        sets_row.addStretch(1)
-        layout.addLayout(sets_row)
-
-        main_stats = []
-        for slot in (2, 4, 6):
-            rune = rune_by_slot.get(slot)
-            if rune:
-                stat = EFFECT_ID_TO_MAINSTAT_KEY.get(int(rune.pri_eff[0] or 0), "–")
-                main_stats.append(f"{slot} · {stat}")
-        if main_stats:
-            main_label = QLabel("     ".join(main_stats))
-            main_label.setStyleSheet(f"color: {_theme.C['text_dim']};")
-            layout.addWidget(main_label)
-
-        if equipped_runes:
-            avg_eff = sum(rune_efficiency(r) for r in equipped_runes) / len(equipped_runes)
-            eff_lbl = QLabel(tr("card.avg_rune_eff", eff=f"{avg_eff:.2f}"))
-        else:
-            eff_lbl = QLabel(tr("card.avg_rune_eff_none"))
-        eff_lbl.setTextFormat(Qt.RichText)
-        eff_lbl.setStyleSheet(f"font-size: 11pt; color: {_theme.C['text_dim']};")
-        layout.addWidget(eff_lbl)
+        sub_row.addWidget(self._stats_mode_button)
+        root.addLayout(sub_row)
+        rule = QFrame()
+        rule.setObjectName("cardRule")
+        rule.setFixedHeight(1)
+        root.addWidget(rule)
 
         self._stats_grid = QGridLayout()
         self._stats_grid.setHorizontalSpacing(dp(10))
-        self._stats_grid.setVerticalSpacing(dp(3))
+        self._stats_grid.setVerticalSpacing(dp(2))
         self._stats_grid.setContentsMargins(0, 0, 0, 0)
-        self._stats_grid.setColumnMinimumWidth(1, dp(52))
-        self._stats_grid.setColumnMinimumWidth(2, dp(52))
+        self._stats_grid.setColumnMinimumWidth(0, dp(78))
         self._stats_grid.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        self._stats_grid.setColumnMinimumWidth(0, dp(85))
+        self._stats_box = QWidget()
+        self._stats_box.setLayout(self._stats_grid)
         self._refresh_stats()
-        layout.addLayout(self._stats_grid)
 
-        equipment = QGridLayout()
-        equipment.setSpacing(dp(4))
-        equipment.addWidget(QLabel(tr("header.runes")), 0, 0)
-        equipment.addWidget(QLabel(tr("rune_opt.subtab_artifacts")), 1, 0)
-        equipment.setColumnStretch(1, 1)
-        art_row = QHBoxLayout()
-        art_row.setSpacing(dp(4))
-        art_by_type: Dict[int, Artifact] = {int(a.type_ or 0): a for a in self._artifacts}
-        for art_type in (1, 2):
-            art = art_by_type.get(art_type)
-            btn = QPushButton("")
-            btn.setFixedSize(dp(38), dp(38))
-            btn.setAccessibleName(tr("artifact.attribute") if art_type == 1 else tr("artifact.type"))
-            icon = _artifact_type_icon(int(art_type), _artifact_quality_tier(art), art=art)
-            if not icon.isNull():
-                btn.setIcon(icon)
-                btn.setIconSize(QSize(dp(36), dp(36)))
-            btn.setStyleSheet(
-                "QPushButton {"
-                " background: transparent;"
-                " border: none;"
-                " padding: 0px;"
-                "}"
-                "QPushButton:hover { background: rgba(255,255,255,0.06); border-radius: 6px; }"
-            )
-            if art:
-                btn.setToolTip(_artifact_rich_tooltip(art))
-            else:
-                btn.setEnabled(False)
-                btn.setToolTip(tr("artifact.no_artifact"))
-            art_row.addWidget(btn)
-        art_row.addStretch()
-        equipment.addLayout(art_row, 1, 1)
+        self._effects_box = self._build_effects()
+        self._items_box = self._build_items(rune_by_slot)
 
-        # rune slot buttons (with rich tooltip on hover)
-        rune_bar = QHBoxLayout()
-        rune_bar.setSpacing(dp(2))
-        for slot in range(1, 7):
-            btn = QPushButton(str(slot))
-            btn.setFixedSize(dp(27), dp(34))
-            btn.setIconSize(QSize(dp(23), dp(23)))
-            btn.setAccessibleName(tr("card.rune_slot", slot=slot))
+        self._body = QGridLayout()
+        self._body.setContentsMargins(0, 0, 0, 0)
+        self._body.setHorizontalSpacing(dp(16))
+        self._body.setVerticalSpacing(dp(10))
+        root.addLayout(self._body)
+        self._apply_body_layout(True)
+
+    # ── sections ─────────────────────────────────────────────
+    def _build_header(self, name: str, monster_icon: QIcon, equipped_runes: List[Rune]) -> QHBoxLayout:
+        top = QHBoxLayout()
+        top.setSpacing(dp(8))
+        if not monster_icon.isNull():
+            icon_lbl = QLabel()
+            icon_lbl.setPixmap(monster_icon.pixmap(dp(44), dp(44)))
+            icon_lbl.setFixedSize(dp(46), dp(46))
+            top.addWidget(icon_lbl)
+        name_lbl = QLabel(name)
+        name_lbl.setTextFormat(Qt.PlainText)
+        name_lbl.setStyleSheet("font-size: 13pt; font-weight: 700;")
+        top.addWidget(name_lbl)
+
+        set_counts: Dict[int, int] = {}
+        for r in equipped_runes:
+            set_counts[int(r.set_id or 0)] = set_counts.get(int(r.set_id or 0), 0) + 1
+        ordered = sorted(set_counts.items(), key=lambda item: (-item[1], str(SET_NAMES.get(item[0], ""))))
+        self._set_chips: List[QFrame] = []
+        first = True
+        for sid, _cnt in ordered:
+            set_name = SET_NAMES.get(sid, "")
+            if not set_name:
+                continue
+            if not first:
+                slash = QLabel("/")
+                slash.setStyleSheet(f"color: {_theme.C['text_dim']};")
+                top.addWidget(slash)
+            chip = _set_chip(self._rune_set_icon(sid), set_name)
+            self._set_chips.append(chip)
+            top.addWidget(chip)
+            first = False
+        top.addStretch(1)
+        return top
+
+    def _sub_line_text(self, unit: Unit, rune_by_slot: Dict[int, Rune]) -> str:
+        mains = []
+        for slot in (2, 4, 6):
             rune = rune_by_slot.get(slot)
             if rune:
-                icon = self._rune_set_icon(int(rune.set_id or 0))
-                if not icon.isNull():
-                    btn.setIcon(icon)
-                    btn.setText("")
-                btn.setToolTip(_rune_rich_tooltip(rune))
-                quality_cls = rune_quality_class(rune)
-                border_col = _RUNE_QUALITY_BORDER.get(quality_cls, "#4a4a4a")
-                btn.setStyleSheet(
-                    f"QPushButton {{ border: 2px solid {border_col}; border-radius: 4px; background: #323232; padding: 0; }}"
-                    f"QPushButton:hover {{ background: #484848; border-color: {border_col}; }}"
-                )
-            else:
-                btn.setEnabled(False)
-                btn.setToolTip(tr("artifact.no_rune"))
-            rune_bar.addWidget(btn)
-        rune_bar.addStretch()
-        equipment.addLayout(rune_bar, 0, 1)
-        layout.addLayout(equipment)
+                mains.append(f"{slot}·{EFFECT_ID_TO_MAINSTAT_KEY.get(int(rune.pri_eff[0] or 0), '–')}")
+        if not self._runes:
+            return f"Lv {int(unit.unit_level or 0)}"
+        eff = f"{sum(rune_efficiency(r) for r in self._runes) / len(self._runes):.1f}%"
+        return tr("card.sub_line", level=int(unit.unit_level or 0), mains="  ".join(mains) or "–", eff=eff)
+
+    def _build_effects(self) -> QWidget:
+        box = QWidget()
+        col = QVBoxLayout(box)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(dp(3))
+        dim = _theme.C["text_dim"]
+        if self._relic is not None:
+            stats = self._battle_stats()
+            relic_lbl = QLabel(
+                f"<span style='color:{_relic_tier_colour(self._relic)}; font-weight:700'>{_relic_name(self._relic)}</span>"
+                f"&nbsp;&nbsp;<span style='color:{_theme.C['stat_key_color']}; font-weight:600'>"
+                f"{_main_property_text(self._relic)}</span><br>"
+                f"{_unique_property_text(self._relic)}"
+                f" <span style='color:{_theme.C['stat_bonus_color']}'>(+{self._relic.unique_bonus_pct(stats)}%)</span>"
+            )
+            relic_lbl.setTextFormat(Qt.RichText)
+            relic_lbl.setWordWrap(True)
+            relic_lbl.setToolTip(_relic_tooltip(self._relic, stats))
+            col.addWidget(relic_lbl)
+            col.addSpacing(dp(4))
+        else:
+            none_lbl = QLabel(tr("card.no_relic"))
+            none_lbl.setStyleSheet(f"color: {dim};")
+            col.addWidget(none_lbl)
+
+        totals: Dict[int, float] = {}
+        for art in self._artifacts:
+            for sec in art.sec_effects or []:
+                try:
+                    eff_id = int(sec[0] or 0)
+                    totals[eff_id] = totals.get(eff_id, 0.0) + float(sec[1] if len(sec) > 1 else 0)
+                except (TypeError, ValueError, IndexError):
+                    continue
+        for eff_id, value in totals.items():
+            line = QLabel(_artifact_effect_text(eff_id, value))
+            line.setWordWrap(True)
+            col.addWidget(line)
+        col.addStretch(1)
+        return box
+
+    def _build_items(self, rune_by_slot: Dict[int, Rune]) -> QWidget:
+        box = QWidget()
+        grid = QGridLayout(box)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(dp(5))
+        border = _theme.C["border"]
+        art_by_type: Dict[int, Artifact] = {int(a.type_ or 0): a for a in self._artifacts}
+        for col, art_type in enumerate((1, 2)):
+            art = art_by_type.get(art_type)
+            icon = _artifact_type_icon(int(art_type), _artifact_quality_tier(art), art=art) if art else QIcon()
+            tip = _artifact_rich_tooltip(art) if art else tr("artifact.no_artifact")
+            grid.addWidget(_tile(icon, tip, border, icon_px=42), 0, col)
+        if self._relic is not None:
+            stats = self._battle_stats()
+            grid.addWidget(_tile(relic_icon(self._relic), _relic_tooltip(self._relic, stats), border, icon_px=40), 0, 2)
+        else:
+            grid.addWidget(_tile(QIcon(), tr("card.no_relic"), border), 0, 2)
+        for slot in range(1, 7):
+            rune = rune_by_slot.get(slot)
+            row, col = 1 + (slot - 1) // 3, (slot - 1) % 3
+            if rune is None:
+                grid.addWidget(_tile(QIcon(), tr("artifact.no_rune"), border), row, col)
+                continue
+            quality = _RUNE_QUALITY_BORDER.get(rune_quality_class(rune), "#4a4a4a")
+            grid.addWidget(
+                _tile(self._rune_set_icon(int(rune.set_id or 0)), _rune_rich_tooltip(rune), quality, _alpha(quality, 0.18), icon_px=30),
+                row, col,
+            )
+        return box
+
+    def _battle_stats(self) -> Dict[str, int]:
+        return {k: int(v.get("battle", v.get("total_leader", 0))) for k, v in self._computed_stats.items()}
+
+    def _apply_body_layout(self, wide: bool) -> None:
+        if wide == self._wide:
+            return
+        self._wide = wide
+        for w in (self._stats_box, self._effects_box, self._items_box):
+            self._body.removeWidget(w)
+        if wide:
+            self._body.addWidget(self._stats_box, 0, 0, Qt.AlignTop)
+            self._body.addWidget(self._effects_box, 0, 1)
+            self._body.addWidget(self._items_box, 0, 2, Qt.AlignTop)
+            stretches = (0, 1, 0)
+        else:
+            self._body.addWidget(self._stats_box, 0, 0, Qt.AlignTop)
+            self._body.addWidget(self._items_box, 0, 1, Qt.AlignTop | Qt.AlignRight)
+            self._body.addWidget(self._effects_box, 1, 0, 1, 2)
+            stretches = (1, 0, 0)
+        for col, stretch in enumerate(stretches):
+            self._body.setColumnStretch(col, stretch)
+        for chip in self._set_chips:
+            chip.text_label.setVisible(wide)
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._apply_body_layout(self.width() >= dp(self._WIDE_MIN))
 
     def _refresh_stats(self) -> None:
         """Rebuild stats grid based on current view mode."""
-        # clear existing widgets
         while self._stats_grid.count():
             item = self._stats_grid.takeAt(0)
             w = item.widget()
@@ -582,65 +680,51 @@ class MonsterCard(QFrame):
         mode = MonsterCard._view_mode
         self._stats_mode_button.setText(tr(("header.total", "card.stats_with_lead", "card.stats_breakdown")[mode]))
         _PERCENT_STATS = {"CR", "CD", "RES", "ACC"}
+        # "in battle" adds the relic's unique effect, which the game only applies at battle start
+        relic_bonus = (
+            self._relic.unique_stat_bonus({k: int(v.get("base", 0)) for k, v in cs.items()}, self._battle_stats())
+            if self._relic is not None and mode == 1 else {}
+        )
+        c = _theme.C
+        _mf = f"font-family: {c['mono_font']};" if c["mono_font"] else ""
         row = 0
 
+        def _value(text: str, colour: str, col: int) -> None:
+            lbl = QLabel(text)
+            lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            lbl.setStyleSheet(f"color: {colour}; {_mf}")
+            self._stats_grid.addWidget(lbl, row, col)
+
         if mode == 2:
-            hdr_style = f"font-size: 11pt; color: {_theme.C['text_dim']};"
-            hdr_base = QLabel(tr("header.base"))
-            hdr_base.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            hdr_base.setStyleSheet(hdr_style)
-            hdr_bonus = QLabel(tr("header.runes"))
-            hdr_bonus.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            hdr_bonus.setStyleSheet(hdr_style)
-            self._stats_grid.addWidget(hdr_base, row, 1)
-            self._stats_grid.addWidget(hdr_bonus, row, 2)
+            for col, key in ((1, "header.base"), (2, "card.bonus")):
+                hdr = QLabel(tr(key))
+                hdr.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                hdr.setStyleSheet(f"font-size: 10pt; color: {c['text_dim']};")
+                self._stats_grid.addWidget(hdr, row, col)
             row += 1
 
         for group in (["HP", "ATK", "DEF", "SPD"], ["CR", "CD", "RES", "ACC"]):
             for label in group:
-                display_label = _card_stat_label(label)
-                key_lbl = QLabel(f"<b>{display_label}</b>")
-                key_lbl.setTextFormat(Qt.RichText)
-                key_lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-                key_lbl.setStyleSheet(f"font-size: 12pt; color: {_theme.C['stat_key_color']};")
-
+                key_lbl = QLabel(_card_stat_label(label))
+                key_lbl.setStyleSheet(f"color: {c['stat_key_color']}; font-weight: 600;")
+                self._stats_grid.addWidget(key_lbl, row, 0)
                 vals = cs.get(label, {})
-                base_v = int(vals.get("base", 0))
-                rune_art_v = int(vals.get("rune_art", 0))
-                total_v = int(vals.get("total", 0))
-                total_ls_v = int(vals.get("total_leader", total_v))
                 suffix = "%" if label in _PERCENT_STATS else ""
 
-                self._stats_grid.addWidget(key_lbl, row, 0)
+                def fmt(v: int, sign: str = "") -> str:
+                    return f"{sign}{v:,}{suffix}".replace(",", ".")
 
-                _mono = _theme.C["mono_font"]
-                _mf = f"font-family: {_mono};" if _mono else ""
-                if mode == 0:  # Gesamt
-                    val_lbl = QLabel(f"{total_v:,}{suffix}".replace(",", "."))
-                    val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                    val_lbl.setStyleSheet(f"font-size: 12pt; color: {_theme.C['stat_val_color']}; {_mf}")
-                    self._stats_grid.addWidget(val_lbl, row, 1)
-                elif mode == 1:  # Gesamt+LS
-                    val_lbl = QLabel(f"{total_ls_v:,}{suffix}".replace(",", "."))
-                    val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                    val_lbl.setStyleSheet(f"font-size: 12pt; color: {_theme.C['stat_ls_color']}; {_mf}")
-                    self._stats_grid.addWidget(val_lbl, row, 1)
-                else:  # Detail: Base + green bonus
-                    base_lbl = QLabel(f"{base_v:,}{suffix}".replace(",", "."))
-                    base_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                    base_lbl.setStyleSheet(f"font-size: 12pt; color: {_theme.C['stat_val_color']}; {_mf}")
-                    bonus_lbl = QLabel(f"+{rune_art_v:,}{suffix}".replace(",", "."))
-                    bonus_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                    bonus_lbl.setStyleSheet(f"font-size: 12pt; color: {_theme.C['stat_bonus_color']}; {_mf}")
-                    self._stats_grid.addWidget(base_lbl, row, 1)
-                    self._stats_grid.addWidget(bonus_lbl, row, 2)
-
+                if mode == 0:
+                    _value(fmt(int(vals.get("total", 0))), c["stat_val_color"], 1)
+                elif mode == 1:
+                    battle = int(vals.get("battle", vals.get("total_leader", vals.get("total", 0))))
+                    _value(fmt(battle + relic_bonus.get(label, 0)), c["stat_ls_color"], 1)
+                else:
+                    _value(fmt(int(vals.get("base", 0))), c["stat_val_color"], 1)
+                    _value(fmt(int(vals.get("rune_art", 0)), "+"), c["stat_bonus_color"], 2)
                 row += 1
-            # spacer row between groups
             if group[0] == "HP":
-                spacer = QLabel("")
-                spacer.setFixedHeight(dp(6))
-                self._stats_grid.addWidget(spacer, row, 0)
+                self._stats_grid.setRowMinimumHeight(row, dp(6))
                 row += 1
 
     def _cycle_stats(self) -> None:
@@ -660,7 +744,7 @@ class TeamCard(QFrame):
     def __init__(
         self,
         team_index: int,
-        units: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]]]],
+        units: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]], Optional[Relic]]],
         assets_dir: Path,
         parent: QWidget | None = None,
         title: str | None = None,
@@ -676,7 +760,7 @@ class TeamCard(QFrame):
         row = QHBoxLayout()
         row.setSpacing(dp(8))
         column.addLayout(row)
-        for unit, name, element, icon, runes, artifacts, stats in units:
+        for unit, name, element, icon, runes, artifacts, stats, relic in units:
             card = MonsterCard(
                 unit,
                 name,
@@ -686,6 +770,7 @@ class TeamCard(QFrame):
                 stats,
                 assets_dir,
                 equipped_artifacts=artifacts,
+                relic=relic,
             )
             row.addWidget(card, 1)
 
@@ -871,7 +956,7 @@ class SiegeDefCardsWidget(QWidget):
             if team_leader and str(getattr(team_leader, "stat", "") or "").upper() == "SPD%":
                 speed_lead_pct = int(getattr(team_leader, "amount", 0) or 0)
 
-            unit_data: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]]]] = []
+            unit_data: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]], Optional[Relic]]] = []
             for uid in team:
                 u = account.units_by_id.get(uid)
                 if not u:
@@ -892,6 +977,7 @@ class SiegeDefCardsWidget(QWidget):
                     equipped,
                     speed_lead_pct,
                     int(account.sky_tribe_totem_spd_pct or 0),
+                    account.relic_stat_pct(uid),
                 )
                 leader_bonus = _leader_bonus_for_unit(u, team_leader)
                 stat_breakdown = _build_stat_breakdown(
@@ -901,7 +987,7 @@ class SiegeDefCardsWidget(QWidget):
                     leader_bonus=leader_bonus,
                     sky_tribe_totem_spd_pct=int(account.sky_tribe_totem_spd_pct or 0),
                 )
-                unit_data.append((u, name, element, icon, equipped, equipped_artifacts, stat_breakdown))
+                unit_data.append((u, name, element, icon, equipped, equipped_artifacts, stat_breakdown, account.unit_relics.get(uid)))
             if unit_data:
                 if team_titles and (ti - 1) < len(team_titles):
                     title = team_titles[ti - 1]
@@ -949,7 +1035,7 @@ class SiegeDefCardsWidget(QWidget):
         artifact_overrides = p["artifact_overrides"]
         speed_lead_pct = self._current_speed_lead_pct
 
-        all_units: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]], int]] = []
+        all_units: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]], int, Optional[Relic]]] = []
         for team in teams:
             for uid in team:
                 u = account.units_by_id.get(uid)
@@ -971,6 +1057,7 @@ class SiegeDefCardsWidget(QWidget):
                     equipped,
                     speed_lead_pct,
                     int(account.sky_tribe_totem_spd_pct or 0),
+                    account.relic_stat_pct(uid),
                 )
                 leader_bonus: Dict[str, int] = {}
                 if speed_lead_pct > 0:
@@ -982,18 +1069,18 @@ class SiegeDefCardsWidget(QWidget):
                     leader_bonus=leader_bonus,
                     sky_tribe_totem_spd_pct=int(account.sky_tribe_totem_spd_pct or 0),
                 )
-                all_units.append((u, name, element, icon, equipped, equipped_artifacts, stat_breakdown, int(stats.get("SPD", 0))))
+                all_units.append((u, name, element, icon, equipped, equipped_artifacts, stat_breakdown, int(stats.get("SPD", 0)), account.unit_relics.get(uid)))
 
         all_units.sort(key=lambda e: e[7], reverse=True)
 
         grid = QGridLayout()
         grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         grid.setSpacing(dp(6))
-        for idx, (unit, name, element, icon, runes, artifacts, stats, _spd) in enumerate(all_units):
+        for idx, (unit, name, element, icon, runes, artifacts, stats, _spd, relic) in enumerate(all_units):
             row, col = divmod(idx, int(self._rta_grid_columns))
             card = MonsterCard(
                 unit, name, element, icon, runes, stats, assets_dir,
-                equipped_artifacts=artifacts,
+                equipped_artifacts=artifacts, relic=relic,
             )
             card.setMaximumWidth(dp(420))
             grid.addWidget(card, row, col)
@@ -1031,9 +1118,9 @@ class SiegeDefCardsWidget(QWidget):
                 leads.setdefault(pct, []).append(name)
 
         btn_none = QPushButton(tr("rta.no_lead"))
+        btn_none.setProperty("chip", True)
         btn_none.setCheckable(True)
         btn_none.setChecked(True)
-        btn_none.setStyleSheet(self._lead_btn_style(checked=True))
         btn_none.clicked.connect(lambda: self._on_lead_clicked(0, btn_none))
         self._lead_bar.insertWidget(self._lead_bar.count() - 1, btn_none)
         self._lead_buttons.append(btn_none)
@@ -1042,10 +1129,10 @@ class SiegeDefCardsWidget(QWidget):
             names = leads[pct]
             label = ", ".join(sorted(set(names)))
             if len(label) > 30:
-                label = label[:27] + "..."
+                label = label[:29] + "…"
             btn = QPushButton(f"{label} ({pct}%)")
+            btn.setProperty("chip", True)
             btn.setCheckable(True)
-            btn.setStyleSheet(self._lead_btn_style(checked=False))
             btn.clicked.connect(lambda checked, p=pct, b=btn: self._on_lead_clicked(p, b))
             self._lead_bar.insertWidget(self._lead_bar.count() - 1, btn)
             self._lead_buttons.append(btn)
@@ -1055,21 +1142,8 @@ class SiegeDefCardsWidget(QWidget):
         for btn in self._lead_buttons:
             is_active = btn is clicked_btn
             btn.setChecked(is_active)
-            btn.setStyleSheet(self._lead_btn_style(checked=is_active))
         self._rebuild_flat_grid()
 
-    @staticmethod
-    def _lead_btn_style(checked: bool) -> str:
-        if checked:
-            return (
-                "QPushButton { background: #2980b9; color: #fff; border: 1px solid #3498db;"
-                " border-radius: 3px; padding: 4px 10px; font-weight: bold; }"
-            )
-        return (
-            "QPushButton { background: #3a3a3a; color: #ccc; border: 1px solid #666;"
-            " border-radius: 3px; padding: 4px 10px; }"
-            " QPushButton:hover { background: #505050; border-color: #888; }"
-        )
 
     def _equipped_artifacts_for(self, account: AccountData, unit_id: int, rune_mode: str) -> List[Artifact]:
         arts = account.equipped_artifacts_for(int(unit_id), rune_mode, fill_missing_from_pve=False)

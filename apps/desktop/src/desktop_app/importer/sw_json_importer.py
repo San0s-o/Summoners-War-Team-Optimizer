@@ -181,8 +181,8 @@ def _parse_relic(r: Dict[str, Any]) -> Relic | None:
         "durability": <0..3>,
         "locked": 0|1,
         "pri_effect": [main_stat_id, value],
-            main_stat_id: 100=ATK%, 101=DEF%, 102=HP%
-        "sec_effect": [unique_property_id, value, meta],
+            main_stat_id: 100=HP%, 101=ATK%, 102=DEF%
+        "sec_effect": [unique_property_id, threshold, amount_pct],
         "source": <int>,
       }
     """
@@ -203,14 +203,14 @@ def _parse_relic(r: Dict[str, Any]) -> Relic | None:
         unique_value = float(sec[1]) if len(sec) > 1 else 0.0
     except (TypeError, ValueError):
         unique_value = 0.0
-    unique_meta = _safe_int(sec[2]) if len(sec) > 2 else 0
+    unique_amount = _safe_int(sec[2]) if len(sec) > 2 else 0
     return Relic(
         relic_id=rid,
         main_property_type=main_type,
         main_property_value=main_value,
         unique_property_id=unique_id,
         unique_property_value=unique_value,
-        unique_property_meta=unique_meta,
+        unique_property_amount=unique_amount,
         level=_safe_int(r.get("upgrade_curr", 0)),
         durability=_safe_int(r.get("durability", 3)),
         source=_safe_int(r.get("source", 0)),
@@ -337,6 +337,9 @@ def _normalize_account_data(data: Dict[str, Any]) -> AccountData:
                 rid = _safe_int(rl.get("rid") or rl.get("relic_id"))
                 if rid > 0:
                     relic_engraved.setdefault(rid, set()).add(unit_id)
+                    unit_relic = _parse_relic(rl)
+                    if unit_relic:
+                        acc.unit_relics[unit_id] = unit_relic
 
     for r in (data.get("runes") or []):
         if not isinstance(r, dict):
@@ -506,7 +509,7 @@ def _normalize_account_data(data: Dict[str, Any]) -> AccountData:
                 main_property_value=relic.main_property_value,
                 unique_property_id=relic.unique_property_id,
                 unique_property_value=relic.unique_property_value,
-                unique_property_meta=relic.unique_property_meta,
+                unique_property_amount=relic.unique_property_amount,
                 level=relic.level,
                 durability=relic.durability,
                 source=relic.source,

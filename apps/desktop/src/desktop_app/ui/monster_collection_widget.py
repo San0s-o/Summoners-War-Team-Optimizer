@@ -1,21 +1,21 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QGraphicsDropShadowEffect
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
-    QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QPushButton,
     QScrollArea,
     QTabWidget,
     QVBoxLayout,
@@ -32,6 +32,8 @@ from desktop_app.ui import theme as _theme
 from desktop_app.ui.dpi import dp
 from desktop_app.ui.relic_overview_widget import _main_property_text, _unique_property_text, relic_icon
 from desktop_app.ui.siege_cards_widget import _artifact_quality_tier, _artifact_type_icon
+from desktop_app.ui.widgets import chips as chip_kit
+from desktop_app.ui.widgets.unit_slot_card import element_colour
 
 _PCT_KEYS = {"HP%", "ATK%", "DEF%", "CR", "CD", "RES", "ACC"}
 _QUALITY_BASE_NAME = {
@@ -202,7 +204,7 @@ class _MonsterDetailDialog(QDialog):
 
         # ── Header ────────────────────────────────────────────────────────────────────────
         element = str(info.element or "").lower()
-        elem_color = _ELEMENT_COLORS.get(element, _theme.C["accent"])
+        elem_color = element_colour(element).name()
 
         header_frame = QFrame()
         header_frame.setObjectName("detailHeader")
@@ -337,7 +339,7 @@ class _MonsterDetailDialog(QDialog):
             for relic in engraved_relics:
                 row = QHBoxLayout()
                 graphic = QLabel()
-                graphic.setPixmap(relic_icon().pixmap(dp(44), dp(44)))
+                graphic.setPixmap(relic_icon(relic).pixmap(dp(44), dp(44)))
                 row.addWidget(graphic)
                 detail = QLabel(
                     f"{_main_property_text(relic)}  ·  +{relic.level}\n{_unique_property_text(relic)}"
@@ -821,420 +823,355 @@ class _MonsterDetailDialog(QDialog):
                 labels.append(f"Arena Off T{idx + 1}")
         return labels
 
-_ELEMENT_COLORS: dict[str, str] = {
-    "fire": "#E74C3C",
-    "water": "#3498DB",
-    "wind": "#2ECC71",
-    "light": "#F1C40F",
-    "dark": "#8E44AD",
-}
+_ELEMENTS = ("fire", "water", "wind", "light", "dark")
+_ARCHETYPES = (("Attack", "ATK"), ("Defense", "DEF"), ("HP", "HP"), ("Support", "Support"))
+_SORTS = ("nat", "name", "element", "skillups", "newest")
 
 
-class _MonsterIcon(QWidget):
-    """Icon widget that renders a monster icon, a missing-skillup dot, and opens a detail dialog on click."""
+def _mix(a: QColor, b: QColor, t: float) -> QColor:
+    return QColor(
+        round(a.red() + (b.red() - a.red()) * t),
+        round(a.green() + (b.green() - a.green()) * t),
+        round(a.blue() + (b.blue() - a.blue()) * t),
+    )
 
-    def __init__(
-        self,
-        pixmap: Optional[QPixmap],
-        icon_px: int,
-        pad_px: int,
-        has_missing_skillups: bool = False,
-        skills: Tuple[Tuple[int, int], ...] = (),
-        skill_max_levels: Optional[Dict[int, int]] = None,
-        skill_icons: Optional[Dict[int, str]] = None,
-        skill_names: Optional[Dict[int, str]] = None,
-        skill_descriptions: Optional[Dict[int, str]] = None,
-        skill_upgrade_lines: Optional[Dict[int, Tuple[str, ...]]] = None,
-        skill_slots: Optional[Dict[int, int]] = None,
-        monster_db: Optional[MonsterDB] = None,
-        assets_dir: Optional[Path] = None,
-        monster_name: str = "",
-        info: Optional["MonsterInfo"] = None,
-        unit: Optional[Unit] = None,
-        account: Optional[AccountData] = None,
-    ):
-        super().__init__()
-        self._pixmap = pixmap
-        self._icon_px = icon_px
-        self._pad_px = pad_px
-        self._has_missing = has_missing_skillups
-        self._skills = skills
-        self._skill_max_levels = skill_max_levels or {}
-        self._skill_icons = skill_icons or {}
-        self._skill_names = skill_names or {}
-        self._skill_descriptions = skill_descriptions or {}
-        self._skill_upgrade_lines = skill_upgrade_lines or {}
-        self._skill_slots = skill_slots or {}
-        self._monster_db = monster_db
-        self._assets_dir = assets_dir
-        self._monster_name = monster_name
-        self._info = info
-        self._unit = unit
-        self._account = account
 
-        elem = (self._info.element or "").lower() if self._info else ""
-        self._elem_color = _ELEMENT_COLORS.get(elem, _theme.C["accent"])
+class _MonsterTile(QWidget):
+    """Portrait + name; hover fades in the element colour, click opens the detail dialog."""
 
-        self._hovered = False
-        size = icon_px + pad_px * 2
-        self.setFixedSize(size, size)
+    W, H = 92, 118
+
+    def __init__(self, owner: "MonsterCollectionWidget", info: MonsterInfo, unit: Unit,
+                 pixmap: Optional[QPixmap], missing: int, parent: QWidget):
+        super().__init__(parent)
+        self._owner = owner
+        self.info = info
+        self.unit = unit
+        self.missing = int(missing)
+        self.name = str(info.name or "")
+        self.element = str(info.element or "").lower()
+        self._elem = element_colour(self.element)
+        side = dp(self.W) - 2 * dp(8)
+        self._pix = pixmap.scaled(side * 2, side * 2, Qt.KeepAspectRatio, Qt.SmoothTransformation) if pixmap and not pixmap.isNull() else None
+        self._t = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(160)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._tick)
+        self.setFixedSize(dp(self.W), dp(self.H))
         self.setCursor(Qt.PointingHandCursor)
-        self.setMouseTracking(True)
+        tip = self.name
+        if self.missing:
+            tip += "\n" + tr("collection.missing_total", n=self.missing)
+        self.setToolTip(tip)
+        self.setProperty("hoverCard", True)
+        self.setProperty("glowColor", self._elem.name())
 
-        # Outer glow via drop-shadow (same as siege cards)
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(dp(6))
-        shadow.setOffset(0, 0)
-        shadow.setColor(QColor(0, 0, 0, 55))
-        self.setGraphicsEffect(shadow)
-        self._shadow = shadow
-
-        self._anim_shadow = QPropertyAnimation(shadow, b"blurRadius", self)
-        self._anim_shadow.setDuration(160)
-        self._anim_shadow.setEasingCurve(QEasingCurve.OutCubic)
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        accent = QColor(self._elem_color)
-        accent.setAlpha(180)
-        self._shadow.setColor(accent)
-        self._anim_shadow.stop()
-        self._anim_shadow.setStartValue(int(self._shadow.blurRadius()))
-        self._anim_shadow.setEndValue(dp(28))
-        self._anim_shadow.start()
+    def _tick(self, v) -> None:
+        self._t = float(v)
         self.update()
+
+    def _fade(self, to: float) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._t)
+        self._anim.setEndValue(to)
+        self._anim.start()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._fade(1.0)
         super().enterEvent(event)
 
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self._shadow.setColor(QColor(0, 0, 0, 55))
-        self._anim_shadow.stop()
-        self._anim_shadow.setStartValue(int(self._shadow.blurRadius()))
-        self._anim_shadow.setEndValue(dp(6))
-        self._anim_shadow.start()
-        self.update()
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._fade(0.0)
         super().leaveEvent(event)
 
-    def paintEvent(self, event) -> None:  # type: ignore[override]
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        c = _theme.C
+        t = self._t
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(_mix(QColor(c["card_border"]), self._elem, t), 1))
+        p.setBrush(_mix(QColor(c["card_bg"]), QColor(c["bg_mid"]), t))
+        p.drawRoundedRect(r, dp(10), dp(10))
 
-        radius = self._pad_px + 3
+        pad = dp(8)
+        side = self.width() - 2 * pad
+        port = QRectF(pad, pad, side, side)
+        path = QPainterPath()
+        path.addRoundedRect(port, dp(8), dp(8))
+        p.fillPath(path, QColor(c["bg_input"]))
+        if self._pix is not None:
+            grow = side * 0.06 * t
+            p.save()
+            p.setClipPath(path)
+            p.drawPixmap(port.adjusted(-grow, -grow, grow, grow), self._pix, QRectF(self._pix.rect()))
+            p.restore()
+        p.setPen(QPen(self._elem, dp(2)))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
 
-        # Background
-        p.fillRect(self.rect(), QColor("#1e1e2e"))
-        p.setPen(QColor("#3a3a5a"))
-        p.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), radius, radius)
+        small = QFont(self.font())
+        small.setPixelSize(dp(11))
+        small.setBold(True)
+        p.setFont(small)
+        if self.missing:
+            self._badge(p, QRectF(port.left() + dp(3), port.top() + dp(3), 0, dp(16)),
+                        f"+{self.missing}", QColor(c["orange"]), QColor("#1a1206"))
+        if int(self.info.awaken_level or 0) >= 2:
+            self._badge(p, QRectF(port.right() - dp(3), port.bottom() - dp(19), 0, dp(16)),
+                        "2A", QColor(c["purple"]), QColor("#ffffff"), right=True)
 
-        # Icon — slightly larger on hover (zoom effect)
-        if self._pixmap and not self._pixmap.isNull():
-            zoom_px = int(self._icon_px * 1.12) if self._hovered else self._icon_px
-            scaled = self._pixmap.scaled(
-                zoom_px, zoom_px,
-                Qt.KeepAspectRatio, Qt.SmoothTransformation,
-            )
-            x = (self.width() - scaled.width()) // 2
-            y = (self.height() - scaled.height()) // 2
-            p.drawPixmap(x, y, scaled)
-
-        # Missing skillup indicator dot (top-left corner)
-        if self._has_missing:
-            dot_r = max(4, self._icon_px // 9)
-            p.setBrush(QColor(_theme.C["orange"]))
-            p.setPen(Qt.NoPen)
-            p.drawEllipse(self._pad_px, self._pad_px, dot_r * 2, dot_r * 2)
-
+        name_font = QFont(self.font())
+        name_font.setPixelSize(dp(12))
+        name_font.setBold(t > 0.5)
+        p.setFont(name_font)
+        p.setPen(_mix(QColor(c["text_dim"]), QColor(c["text"]), t))
+        text_rect = QRectF(dp(4), port.bottom() + dp(4), self.width() - dp(8), self.height() - port.bottom() - dp(6))
+        p.drawText(text_rect, Qt.AlignHCenter | Qt.AlignTop,
+                   QFontMetrics(name_font).elidedText(self.name, Qt.ElideRight, int(text_rect.width())))
         p.end()
 
-    def mousePressEvent(self, event) -> None:
-        if (
-            event.button() == Qt.LeftButton
-            and self._info
-            and self._unit
-            and self._account
-            and self._assets_dir
-            and self._monster_db
-        ):
-            dlg = _MonsterDetailDialog(
-                info=self._info,
-                unit=self._unit,
-                account=self._account,
-                skill_max_levels=self._skill_max_levels,
-                skill_icons=self._skill_icons,
-                skill_names=self._skill_names,
-                skill_descriptions=self._skill_descriptions,
-                skill_upgrade_lines=self._skill_upgrade_lines,
-                skill_slots=self._skill_slots,
-                monster_db=self._monster_db,
-                assets_dir=self._assets_dir,
-                parent=self,
-            )
-            dlg.exec()
+    @staticmethod
+    def _badge(p: QPainter, anchor: QRectF, text: str, bg: QColor, fg: QColor, right: bool = False) -> None:
+        w = p.fontMetrics().horizontalAdvance(text) + dp(10)
+        x = anchor.left() - w if right else anchor.left()
+        box = QRectF(x, anchor.top(), w, anchor.height())
+        p.setPen(Qt.NoPen)
+        p.setBrush(bg)
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        p.setPen(fg)
+        p.drawText(box, Qt.AlignCenter, text)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton:
+            self._owner._open_detail(self)
         super().mousePressEvent(event)
 
 
-class MonsterCollectionWidget(QWidget):
-    """Small-icon collection overview for owned and missing awakened monsters."""
+class _TileGrid(QWidget):
+    """Lays the visible tiles out in as many columns as fit; hidden tiles stay parked."""
 
-    _ICON_SIZE = 80
-    _ICON_PAD = 1
-    _MAX_COLS = 18
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._tiles: List[_MonsterTile] = []
+
+    def set_tiles(self, tiles: List[_MonsterTile]) -> None:
+        self._tiles = tiles
+        self._relayout()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._relayout()
+
+    def _relayout(self) -> None:
+        if not self._tiles:
+            self.setMinimumHeight(0)
+            return
+        gap = dp(8)
+        tw, th = self._tiles[0].width(), self._tiles[0].height()
+        cols = max(1, (self.width() + gap) // (tw + gap))
+        step_x = (self.width() - tw) / (cols - 1) if cols > 1 else 0  # justify columns to the full width
+        for i, tile in enumerate(self._tiles):
+            tile.move(round((i % cols) * step_x), (i // cols) * (th + gap))
+        rows = (len(self._tiles) + cols - 1) // cols
+        self.setMinimumHeight(rows * (th + gap))
+
+
+class MonsterCollectionWidget(QWidget):
+    """Owned 6★ awakened monsters as a filterable tile grid."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._account: Optional[AccountData] = None
         self._monster_db: Optional[MonsterDB] = None
         self._assets_dir: Optional[Path] = None
-        self._missing_unit_ids: Set[int] = set()
+        self._tiles: List[_MonsterTile] = []
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(dp(8), dp(8), dp(8), dp(8))
-        outer.setSpacing(dp(8))
+        outer.setContentsMargins(dp(12), dp(12), dp(12), dp(8))
+        outer.setSpacing(dp(10))
 
-        # Filter bar: summary label left, checkbox right
-        filter_bar = QHBoxLayout()
-        filter_bar.setContentsMargins(0, 0, 0, 0)
-        filter_bar.setSpacing(dp(12))
+        top = QHBoxLayout()
+        top.setSpacing(dp(10))
+        self._search = QLineEdit()
+        self._search.setClearButtonEnabled(True)
+        self._search.setFixedWidth(dp(440))
+        self._search.textChanged.connect(self._apply_filters)
+        top.addWidget(self._search)
+        self._sort = QComboBox()
+        self._sort.currentIndexChanged.connect(self._apply_filters)
+        top.addWidget(self._sort)
+        top.addStretch(1)
+        self._count_label = QLabel("")
+        self._count_label.setStyleSheet(f"color: {_theme.C['text_dim']};")
+        top.addWidget(self._count_label)
+        outer.addLayout(top)
 
-        self._summary_label = QLabel("")
-        self._summary_label.setStyleSheet(f"color: {_theme.C['text_dim']};")
-        filter_bar.addWidget(self._summary_label)
-        filter_bar.addStretch()
+        chips = chip_kit.FlowLayout(spacing=dp(6))
+        self._elem_chips: Dict[str, QPushButton] = {}
+        for elem in _ELEMENTS:
+            self._elem_chips[elem] = chip_kit.chip(chips, "", self._apply_filters, chip_kit.dot_icon(element_colour(elem), dp(10)))
+        chip_kit.divider(chips)
+        self._nat_chips: Dict[int, QPushButton] = {}
+        for stars in (5, 4, 3, 2, 1):
+            self._nat_chips[stars] = chip_kit.chip(chips, f"{stars}★", self._apply_filters)
+        chip_kit.divider(chips)
+        self._arch_chips: Dict[str, QPushButton] = {}
+        for arch, label in _ARCHETYPES:
+            self._arch_chips[arch] = chip_kit.chip(chips, label, self._apply_filters)
+        chip_kit.divider(chips)
+        self._chip_2a = chip_kit.chip(chips, "2A", self._apply_filters)
+        self._chip_skillups = chip_kit.chip(chips, "", self._apply_filters)
+        self._reset_btn = chip_kit.chip(chips, "", self._reset_filters, checkable=False)
+        policy = self._reset_btn.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self._reset_btn.setSizePolicy(policy)
+        outer.addLayout(chips)
 
-        self._filter_missing_cb = QCheckBox()
-        self._filter_missing_cb.setChecked(False)
-        self._filter_missing_cb.toggled.connect(self._rebuild)
-        filter_bar.addWidget(self._filter_missing_cb)
-
-        outer.addLayout(filter_bar)
+        self._hint = QLabel("")
+        self._hint.setAlignment(Qt.AlignCenter)
+        self._hint.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: 12pt; padding: {dp(40)}px;")
+        outer.addWidget(self._hint)
 
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
-        self._scroll.setStyleSheet(
-            f"QScrollArea {{ border: 1px solid {_theme.C['card_border']}; border-radius: {dp(8)}px; background: {_theme.C['bg']}; }}"
-        )
+        self._scroll.setFrameShape(QFrame.NoFrame)
+        self._grid = _TileGrid()
+        self._scroll.setWidget(self._grid)
         outer.addWidget(self._scroll, 1)
 
-        self._container = QWidget()
-        self._container.setStyleSheet(f"background: {_theme.C['bg']};")
-        self._content = QVBoxLayout(self._container)
-        self._content.setContentsMargins(dp(8), dp(8), dp(8), dp(8))
-        self._content.setSpacing(dp(12))
-        self._scroll.setWidget(self._container)
+        self.retranslate()
 
-        self._rebuild()
-
+    # ── context / texts ──────────────────────────────────────
     def set_context(self, account: Optional[AccountData], monster_db: MonsterDB, assets_dir: Path) -> None:
         self._account = account
         self._monster_db = monster_db
         self._assets_dir = Path(assets_dir)
-        self._rebuild()
+        self._build_tiles()
+        self.retranslate()
 
     def retranslate(self) -> None:
-        self._rebuild()
+        self._search.setPlaceholderText(tr("collection.search"))
+        current = self._sort.currentIndex()
+        self._sort.blockSignals(True)
+        self._sort.clear()
+        for key in _SORTS:
+            self._sort.addItem(tr(f"collection.sort.{key}"), key)
+        self._sort.setCurrentIndex(max(0, current))
+        self._sort.blockSignals(False)
+        counts: Dict[str, int] = {}
+        for tile in self._tiles:
+            counts[tile.element] = counts.get(tile.element, 0) + 1
+        for elem, btn in self._elem_chips.items():
+            btn.setText(f"{tr(f'collection.elem.{elem}')}  {counts.get(elem, 0)}")
+        nats = {int(tile.info.natural_stars or 0) for tile in self._tiles}
+        for stars, btn in self._nat_chips.items():
+            btn.setVisible(not self._tiles or stars in nats)
+        self._chip_skillups.setText(tr("collection.filter_missing_skillups"))
+        self._reset_btn.setText(tr("collection.reset"))
+        self._apply_filters()
 
-    def _clear_content(self) -> None:
-        while self._content.count():
-            item = self._content.takeAt(0)
-            w = item.widget()
-            if w:
-                w.deleteLater()
-
-    def _rebuild(self) -> None:
-        self._filter_missing_cb.setText(tr("collection.filter_missing_skillups"))
-
-        self._clear_content()
-
+    # ── tiles ────────────────────────────────────────────────
+    def _build_tiles(self) -> None:
+        for tile in self._tiles:
+            tile.deleteLater()
+        self._tiles = []
         if not self._account or not self._monster_db:
-            self._summary_label.setText(tr("collection.no_import"))
-            hint = QLabel(tr("collection.no_import"))
-            hint.setStyleSheet(f"color: {_theme.C['text_dim']};")
-            hint.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-            self._content.addWidget(hint)
-            self._content.addStretch(1)
             return
-
-        # Merge skill max levels: MonsterDB (from skill_defs.json) + snapshot override
-        merged_skill_max: Dict[int, int] = {}
-        if self._monster_db:
-            merged_skill_max.update(self._monster_db.skill_max_levels)
-        merged_skill_max.update(self._account.skill_max_levels)
-        merged_skill_icons: Dict[int, str] = {}
-        if self._monster_db:
-            merged_skill_icons.update(self._monster_db.skill_icons)
-        merged_skill_icons.update(self._account.skill_icons)
-        merged_skill_names: Dict[int, str] = {}
-        if self._monster_db:
-            merged_skill_names.update(self._monster_db.skill_names)
-        merged_skill_descriptions: Dict[int, str] = {}
-        if self._monster_db:
-            merged_skill_descriptions.update(self._monster_db.skill_descriptions)
-        merged_skill_upgrades: Dict[int, Tuple[str, ...]] = {}
-        if self._monster_db:
-            merged_skill_upgrades.update(self._monster_db.skill_upgrade_lines)
-        merged_skill_slots: Dict[int, int] = {}
-        if self._monster_db:
-            merged_skill_slots.update(self._monster_db.skill_slots)
-        self._merged_skill_max = merged_skill_max
-        self._merged_skill_icons = merged_skill_icons
-        self._merged_skill_names = merged_skill_names
-        self._merged_skill_descriptions = merged_skill_descriptions
-        self._merged_skill_upgrades = merged_skill_upgrades
-        self._merged_skill_slots = merged_skill_slots
-
-        # Determine which unit IDs have missing skillups
-        self._missing_unit_ids = {
-            u.unit_id
-            for u in self._account.units_by_id.values()
-            if _unit_has_missing_skillups(u, merged_skill_max)
-        }
-
-        units = self._owned_6star_awakened_units()
-
-        # Apply filter
-        if self._filter_missing_cb.isChecked():
-            units = [(info, u) for info, u in units if u.unit_id in self._missing_unit_ids]
-
-        self._summary_label.setText(
-            tr("collection.summary_owned", owned=len(units))
-        )
-
-        self._add_icon_section(
-            title=tr("collection.section_owned"),
-            units=units,
-        )
-        self._content.addStretch(1)
-
-    def _owned_6star_awakened_units(self) -> List[Tuple[MonsterInfo, Unit]]:
-        if not self._account or not self._monster_db:
-            return []
-        result: List[Tuple[MonsterInfo, Unit]] = []
-        for unit in (self._account.units_by_id or {}).values():
-            if int(getattr(unit, "unit_class", 0) or 0) < 6:
+        db, acc = self._monster_db, self._account
+        self._skill_max = {**db.skill_max_levels, **acc.skill_max_levels}
+        self._skill_icons = {**db.skill_icons, **acc.skill_icons}
+        for unit in acc.units_by_id.values():
+            if int(unit.unit_class or 0) < 6:
                 continue
-            mid = int(getattr(unit, "unit_master_id", 0) or 0)
-            if mid <= 0:
+            info = db.get(int(unit.unit_master_id or 0))
+            if info is None or int(info.awaken_level or 0) <= 0 or int(info.natural_stars or 0) <= 0:
                 continue
-            info = self._monster_db.get(mid)
-            if info is None:
-                continue
-            if int(info.awaken_level or 0) <= 0:
-                continue
-            if int(info.natural_stars or 0) <= 0:
-                continue
-            result.append((info, unit))
-        _elem = self._ELEMENT_ORDER
-        return sorted(result, key=lambda x: (
-            -int(x[0].natural_stars or 0),
-            _elem.get(str(x[0].element or "").lower(), 99),
-            str(x[0].name or "").lower(),
-            int(x[0].com2us_id or 0),
-            int(x[1].unit_id or 0),
-        ))
+            tile = _MonsterTile(self, info, unit, self._monster_pixmap(info),
+                                _count_missing_skillups(unit, self._skill_max), self._grid)
+            tile.hide()
+            self._tiles.append(tile)
 
-    _ELEMENT_ORDER = {"fire": 0, "water": 1, "wind": 2, "light": 3, "dark": 4}
-
-    def _add_icon_section(
-        self,
-        *,
-        title: str,
-        units: List[Tuple[MonsterInfo, Unit]],
-    ) -> None:
-        section = QFrame()
-        section.setObjectName("CollectionSection")
-        section.setStyleSheet(
-            f"QFrame#CollectionSection {{ background: {_theme.C['card_bg']}; border: 1px solid {_theme.C['card_border']}; border-radius: {dp(8)}px; }}"
-        )
-        lay = QVBoxLayout(section)
-        lay.setContentsMargins(dp(10), dp(10), dp(10), dp(10))
-        lay.setSpacing(dp(8))
-
-        hdr = QLabel(title)
-        hdr.setStyleSheet(f"color: {_theme.C['text']}; font-weight: bold; background: transparent;")
-        lay.addWidget(hdr)
-
-        if not units:
-            empty = QLabel(tr("collection.none"))
-            empty.setStyleSheet(f"color: {_theme.C['text_dim']};")
-            lay.addWidget(empty)
-            self._content.addWidget(section)
+    def _apply_filters(self, *_args) -> None:
+        if not self._tiles:
+            self._grid.set_tiles([])
+            self._count_label.setText("")
+            self._hint.setText(tr("collection.no_import") if not self._account else tr("collection.none"))
+            self._hint.show()
+            self._reset_btn.setVisible(False)
             return
+        needle = self._search.text().strip().lower()
+        elems = chip_kit.checked(self._elem_chips)
+        nats = chip_kit.checked(self._nat_chips)
+        archs = chip_kit.checked(self._arch_chips)
+        only_2a = self._chip_2a.isChecked()
+        only_missing = self._chip_skillups.isChecked()
 
-        by_nat: Dict[int, List[Tuple[MonsterInfo, Unit]]] = {}
-        for info, unit in units:
-            nat = int(info.natural_stars or 0)
-            by_nat.setdefault(nat, []).append((info, unit))
+        def keep(t: _MonsterTile) -> bool:
+            return (
+                (not needle or needle in t.name.lower())
+                and (not elems or t.element in elems)
+                and (not nats or int(t.info.natural_stars or 0) in nats)
+                and (not archs or str(t.info.archetype or "") in archs)
+                and (not only_2a or int(t.info.awaken_level or 0) >= 2)
+                and (not only_missing or t.missing > 0)
+            )
 
-        skill_max = getattr(self, "_merged_skill_max", {})
+        order = {e: i for i, e in enumerate(_ELEMENTS)}
+        sort_key = {
+            "nat": lambda t: (-int(t.info.natural_stars or 0), order.get(t.element, 9), t.name.lower()),
+            "name": lambda t: (t.name.lower(), order.get(t.element, 9)),
+            "element": lambda t: (order.get(t.element, 9), -int(t.info.natural_stars or 0), t.name.lower()),
+            "skillups": lambda t: (-t.missing, -int(t.info.natural_stars or 0), t.name.lower()),
+            "newest": lambda t: -int(t.unit.unit_id or 0),
+        }[self._sort.currentData() or "nat"]
+        shown = sorted((t for t in self._tiles if keep(t)), key=sort_key)
+        shown_ids = {id(t) for t in shown}
+        for tile in self._tiles:
+            tile.setVisible(id(tile) in shown_ids)
+        self._grid.set_tiles(shown)
 
-        for nat in sorted(by_nat.keys(), reverse=True):
-            nat_units = by_nat[nat]
+        missing = sum(t.missing for t in shown)
+        text = tr("collection.count", shown=len(shown), total=len(self._tiles))
+        if missing:
+            text += "  ·  " + tr("collection.missing_total", n=missing)
+        self._count_label.setText(text)
+        self._hint.setText(tr("collection.no_match"))
+        self._hint.setVisible(not shown)
+        self._reset_btn.setVisible(bool(needle or elems or nats or archs or only_2a or only_missing))
 
-            missing_total = sum(_count_missing_skillups(u, skill_max) for _, u in nat_units)
+    def _reset_filters(self) -> None:
+        chip_kit.uncheck_all([*self._elem_chips.values(), *self._nat_chips.values(), *self._arch_chips.values(),
+                              self._chip_2a, self._chip_skillups])
+        self._search.blockSignals(True)
+        self._search.clear()
+        self._search.blockSignals(False)
+        self._apply_filters()
 
-            if missing_total > 0:
-                nat_text = tr("collection.nat_group_devilmons", stars=int(nat), count=missing_total)
-            else:
-                nat_text = tr("collection.nat_group", stars=int(nat))
-            row_label = QLabel(nat_text)
-            row_label.setStyleSheet(f"color: {_theme.C['text_dim']}; background: transparent;")
-            lay.addWidget(row_label)
-
-            grid_host = QWidget()
-            grid_host.setStyleSheet("background: transparent;")
-            grid = QGridLayout(grid_host)
-            grid.setContentsMargins(0, 0, 0, 0)
-            grid.setHorizontalSpacing(dp(1))
-            grid.setVerticalSpacing(dp(1))
-
-            for idx, (info, unit) in enumerate(by_nat[nat]):
-                r = idx // int(self._MAX_COLS)
-                c = idx % int(self._MAX_COLS)
-                grid.addWidget(self._icon_label_for(info, unit), r, c)
-            lay.addWidget(grid_host)
-
-        self._content.addWidget(section)
-
-    def _icon_label_for(self, info: MonsterInfo, unit: Unit) -> QWidget:
-        icon_px = dp(self._ICON_SIZE)
-        pad_px = dp(self._ICON_PAD)
-
-        has_missing = unit.unit_id in self._missing_unit_ids
-        skill_max_levels = getattr(self, "_merged_skill_max", {})
-        skill_icons = getattr(self, "_merged_skill_icons", {})
-        skill_names = getattr(self, "_merged_skill_names", {})
-        skill_descriptions = getattr(self, "_merged_skill_descriptions", {})
-        skill_upgrade_lines = getattr(self, "_merged_skill_upgrades", {})
-        skill_slots = getattr(self, "_merged_skill_slots", {})
-
-        return _MonsterIcon(
-            pixmap=self._monster_pixmap(info),
-            icon_px=icon_px,
-            pad_px=pad_px,
-            has_missing_skillups=has_missing,
-            skills=unit.skills,
-            skill_max_levels=skill_max_levels,
-            skill_icons=skill_icons,
-            skill_names=skill_names,
-            skill_descriptions=skill_descriptions,
-            skill_upgrade_lines=skill_upgrade_lines,
-            skill_slots=skill_slots,
-            monster_db=self._monster_db,
-            assets_dir=self._assets_dir,
-            monster_name=str(info.name or ""),
-            info=info,
-            unit=unit,
+    def _open_detail(self, tile: _MonsterTile) -> None:
+        if not (self._account and self._monster_db and self._assets_dir):
+            return
+        db = self._monster_db
+        _MonsterDetailDialog(
+            info=tile.info,
+            unit=tile.unit,
             account=self._account,
-        )
+            skill_max_levels=self._skill_max,
+            skill_icons=self._skill_icons,
+            skill_names=dict(db.skill_names),
+            skill_descriptions=dict(db.skill_descriptions),
+            skill_upgrade_lines=dict(db.skill_upgrade_lines),
+            skill_slots=dict(db.skill_slots),
+            monster_db=db,
+            assets_dir=self._assets_dir,
+            parent=self,
+        ).exec()
 
     def _monster_pixmap(self, info: MonsterInfo) -> Optional[QPixmap]:
-        if not self._assets_dir:
-            return None
         rel = str(info.icon or "").strip()
-        if not rel:
+        if not self._assets_dir or not rel:
             return None
-        p = (Path(self._assets_dir) / rel).resolve()
-        if not p.exists():
-            return None
-        return QPixmap(str(p))
-
+        p = Path(self._assets_dir) / rel
+        return QPixmap(str(p)) if p.exists() else None

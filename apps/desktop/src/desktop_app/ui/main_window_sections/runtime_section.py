@@ -83,6 +83,8 @@ def run_app(main_window_cls: Type):
         except Exception:
             pass
     apply_dark_palette(app)
+    from desktop_app.ui import motion
+    motion.install(app)
     app_icon = resolve_app_icon()
     if not app_icon.isNull():
         app.setWindowIcon(app_icon)

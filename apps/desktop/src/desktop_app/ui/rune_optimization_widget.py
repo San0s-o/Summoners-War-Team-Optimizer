@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QStandardItem, QStandardItemModel
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QComboBox,
     QLabel,
@@ -34,7 +34,7 @@ from desktop_app.ui.widgets.card_grid import (
     filter_bar,
     font,
 )
-from desktop_app.ui.widgets.selection_combos import _UnitSearchComboBox
+from desktop_app.ui.widgets import chips
 
 _QUALITY_BASE_NAME = {
     1: "Normal",
@@ -235,6 +235,10 @@ class _RuneCardDelegate(CardDelegate):
                   tr("rune_opt.card_max", v=f"{row.legend_max:.1f}"), font(base, -1.0), dim, Qt.AlignRight | Qt.AlignVCenter)
 
 
+_MAIN_CHIPS = ("SPD", "HP%", "ATK%", "DEF%", "CR", "CD", "RES", "ACC")
+_QUALITY_CHIPS = ("Legend", "Hero", "Rare", "Magic", "Normal")
+
+
 class RuneOptimizationWidget(QWidget):
     def __init__(
         self,
@@ -247,7 +251,6 @@ class RuneOptimizationWidget(QWidget):
         self._account: Optional[AccountData] = None
         self._rune_set_icon_fn = rune_set_icon_fn
         self._monster_name_fn = monster_name_fn
-        self._updating_filters = False
         self._search_text: str = ""
         self._rows: List[_RuneRow] = []  # all +12 runes, built once per account
 
@@ -259,46 +262,38 @@ class RuneOptimizationWidget(QWidget):
         self._search_box.textChanged.connect(self._on_search_changed)
         filter_frame, search_row, fb = filter_bar(self._search_box)
 
-        def _dim_label() -> QLabel:
-            lbl = QLabel("")
-            fb.addWidget(lbl)
-            return lbl
-
-        self.lbl_filter_set = _dim_label()
-        self.combo_filter_set = QComboBox()
-        self.combo_filter_set.setIconSize(QSize(dp(30), dp(30)))
-        self.combo_filter_set.setMinimumWidth(dp(130))
-        self.combo_filter_set.currentIndexChanged.connect(self._on_filters_changed)
-        fb.addWidget(self.combo_filter_set)
-
-        self.lbl_filter_slot = _dim_label()
-        self.combo_filter_slot = QComboBox()
-        self.combo_filter_slot.setMinimumWidth(dp(72))
-        self.combo_filter_slot.currentIndexChanged.connect(self._on_filters_changed)
-        fb.addWidget(self.combo_filter_slot)
-
-        self.lbl_filter_monster = _dim_label()
-        self.combo_filter_monster = _UnitSearchComboBox()
-        self.combo_filter_monster.setMinimumWidth(dp(160))
-        self.combo_filter_monster.currentIndexChanged.connect(self._on_filters_changed)
-        fb.addWidget(self.combo_filter_monster)
-
-        self.lbl_sort = _dim_label()
+        self.lbl_sort = QLabel("")
+        search_row.addWidget(self.lbl_sort)
         self.combo_sort = QComboBox()
-        self.combo_sort.setMinimumWidth(dp(140))
-        self.combo_sort.currentIndexChanged.connect(self._on_filters_changed)
-        fb.addWidget(self.combo_sort)
-
-        self.btn_reset_filters = QPushButton("")
-        self.btn_reset_filters.setProperty("ghost", True)
-        self.btn_reset_filters.clicked.connect(self._on_reset_filters)
-        search_row.addWidget(self.btn_reset_filters)
-
-        fb.addStretch(1)
-
+        self.combo_sort.setMinimumWidth(dp(160))
+        self.combo_sort.currentIndexChanged.connect(self.refresh)
+        search_row.addWidget(self.combo_sort)
         search_row.addStretch(1)
         self.lbl_info = QLabel("")
         search_row.addWidget(self.lbl_info)
+        self.btn_reset_filters = chips.chip(search_row, on_toggle=self._on_reset_filters, checkable=False)
+        policy = self.btn_reset_filters.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.btn_reset_filters.setSizePolicy(policy)
+
+        flow = chips.FlowLayout(spacing=dp(6))
+        fb.addLayout(flow, 1)
+        fb = flow
+        self.lbl_slot = QLabel("")
+        fb.addWidget(self.lbl_slot)
+        self._slot_chips = {n: chips.chip(fb, str(n), self.refresh) for n in range(1, 7)}
+        chips.divider(fb)
+        self._quality_chips = {q: chips.chip(fb, q, self.refresh) for q in _QUALITY_CHIPS}
+        self._ancient_chip = chips.chip(fb, "Ancient", self.refresh)
+        chips.divider(fb)
+        self._main_chips = {k: chips.chip(fb, _main_label(k), self.refresh) for k in _MAIN_CHIPS}
+        chips.divider(fb)
+        self._inventory_chip = chips.chip(fb, "", self.refresh)
+
+        # set icons get their own row: there are ~20 of them
+        self._set_row = chips.FlowLayout(spacing=dp(6))
+        filter_frame.layout().addLayout(self._set_row)
+        self._set_chips: dict[int, QPushButton] = {}
 
         layout.addWidget(filter_frame)
 
@@ -311,10 +306,9 @@ class RuneOptimizationWidget(QWidget):
         self.retranslate()
 
     def retranslate(self) -> None:
-        self.lbl_filter_set.setText(tr("rune_opt.filter_set"))
-        self.lbl_filter_slot.setText(tr("rune_opt.filter_slot"))
-        self.lbl_filter_monster.setText(tr("rune_opt.filter_monster"))
         self.lbl_sort.setText(tr("rune_opt.sort_label"))
+        self.lbl_slot.setText(tr("ui.slot"))
+        self._inventory_chip.setText(tr("rune_opt.filter_inventory"))
         self.btn_reset_filters.setText(tr("rune_opt.filter_reset"))
         self._search_box.setPlaceholderText(tr("rune_opt.search_placeholder"))
         current_sort = max(0, self.combo_sort.currentIndex())
@@ -337,80 +331,50 @@ class RuneOptimizationWidget(QWidget):
         self._populate_filters()
         self.refresh()
 
-    def _on_filters_changed(self, _index: int) -> None:
-        if self._updating_filters:
-            return
-        self.refresh()
+    def _populate_filters(self) -> None:
+        """Set chips for the sets present (icon + count); hide quality/main chips nobody has."""
+        kept = chips.checked(self._set_chips)
+        while self._set_row.count():
+            item = self._set_row.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self._set_chips = {}
+        counts: dict[int, int] = {}
+        for r in self._rows:
+            sid = int(r.rune.set_id or 0)
+            if sid > 0:
+                counts[sid] = counts.get(sid, 0) + 1
+        for sid in sorted(counts, key=lambda s: (-counts[s], str(SET_NAMES.get(s, s)))):  # most-used sets first
+            icon = self._rune_set_icon_fn(sid) if self._rune_set_icon_fn else QIcon()
+            btn = chips.chip(self._set_row, str(counts[sid]), icon=icon)
+            btn.setIconSize(QSize(dp(22), dp(22)))
+            btn.setToolTip(str(SET_NAMES.get(sid, f"Set {sid}")))
+            btn.setChecked(sid in kept)
+            btn.toggled.connect(self.refresh)
+            self._set_chips[sid] = btn
+
+        qualities = {_QUALITY_BASE_NAME.get(_quality_class_id(r.rune), "") for r in self._rows}
+        for q, btn in self._quality_chips.items():
+            btn.setHidden(bool(self._rows) and q not in qualities)
+        mains = {_main_key(r.rune) for r in self._rows}
+        for k, btn in self._main_chips.items():
+            btn.setHidden(bool(self._rows) and k not in mains)
+
+    def _all_chips(self) -> List[QPushButton]:
+        return [*self._set_chips.values(), *self._slot_chips.values(), *self._quality_chips.values(),
+                *self._main_chips.values(), self._ancient_chip, self._inventory_chip]
 
     def _on_reset_filters(self) -> None:
-        self._updating_filters = True
-        self.combo_filter_set.blockSignals(True)
-        self.combo_filter_slot.blockSignals(True)
-        self.combo_filter_monster.blockSignals(True)
-        try:
-            self.combo_filter_set.setCurrentIndex(0)
-            self.combo_filter_slot.setCurrentIndex(0)
-            self.combo_filter_monster.set_filter_suspended(True)
-            self.combo_filter_monster.setCurrentIndex(0)
-            self.combo_filter_monster.set_filter_suspended(False)
-            self.combo_filter_monster._reset_search_field()
-        finally:
-            self.combo_filter_set.blockSignals(False)
-            self.combo_filter_slot.blockSignals(False)
-            self.combo_filter_monster.blockSignals(False)
-            self._updating_filters = False
+        chips.uncheck_all(self._all_chips())
+        self._search_box.blockSignals(True)
+        self._search_box.clear()
+        self._search_box.blockSignals(False)
+        self._search_text = ""
         self.refresh()
 
-    def _populate_filters(self) -> None:
-        current_set = int(self.combo_filter_set.currentData() or 0)
-        current_slot = int(self.combo_filter_slot.currentData() or 0)
-        current_monster_uid = int(self.combo_filter_monster.currentData(Qt.UserRole) or 0)
-        set_ids = sorted({int(r.rune.set_id or 0) for r in self._rows if int(r.rune.set_id or 0) > 0},
-                         key=lambda sid: str(SET_NAMES.get(sid, sid)))
-        slot_nos = sorted({int(r.rune.slot_no or 0) for r in self._rows if int(r.rune.slot_no or 0) > 0})
-
-        monster_model = QStandardItemModel()
-        all_item = QStandardItem(tr("rune_opt.filter_all"))
-        all_item.setData(0, Qt.UserRole)
-        monster_model.appendRow(all_item)
-        for uid, name in sorted({(r.monster_uid, r.monster) for r in self._rows if r.monster_uid}, key=lambda x: x[1]):
-            item = QStandardItem(name)
-            item.setData(uid, Qt.UserRole)
-            monster_model.appendRow(item)
-
-        self._updating_filters = True
-        self.combo_filter_set.blockSignals(True)
-        self.combo_filter_slot.blockSignals(True)
-        self.combo_filter_monster.blockSignals(True)
-        try:
-            self.combo_filter_set.clear()
-            self.combo_filter_set.addItem(tr("rune_opt.filter_all"), 0)
-            for sid in set_ids:
-                icon = self._rune_set_icon_fn(sid) if self._rune_set_icon_fn else QIcon()
-                self.combo_filter_set.addItem(icon, str(SET_NAMES.get(sid, f"Set {sid}")), sid)
-            idx_set = self.combo_filter_set.findData(current_set)
-            self.combo_filter_set.setCurrentIndex(idx_set if idx_set >= 0 else 0)
-
-            self.combo_filter_slot.clear()
-            self.combo_filter_slot.addItem(tr("rune_opt.filter_all"), 0)
-            for slot in slot_nos:
-                self.combo_filter_slot.addItem(str(slot), slot)
-            idx_slot = self.combo_filter_slot.findData(current_slot)
-            self.combo_filter_slot.setCurrentIndex(idx_slot if idx_slot >= 0 else 0)
-
-            self.combo_filter_monster.set_filter_suspended(True)
-            self.combo_filter_monster.set_source_model(monster_model)
-            idx_monster = self.combo_filter_monster.findData(current_monster_uid, role=Qt.UserRole)
-            self.combo_filter_monster.setCurrentIndex(idx_monster if idx_monster >= 0 else 0)
-            self.combo_filter_monster.set_filter_suspended(False)
-            self.combo_filter_monster._sync_line_edit_to_current()
-        finally:
-            self.combo_filter_set.blockSignals(False)
-            self.combo_filter_slot.blockSignals(False)
-            self.combo_filter_monster.blockSignals(False)
-            self._updating_filters = False
-
-    def refresh(self) -> None:
+    def refresh(self, *_args) -> None:
+        active = bool(self._search_text) or any(b.isChecked() for b in self._all_chips())
+        self.btn_reset_filters.setVisible(active)
         if not self._account:
             self.lbl_info.setText(tr("rune_opt.hint_no_import"))
             self.model.set_rows([])
@@ -420,15 +384,21 @@ class RuneOptimizationWidget(QWidget):
             self.model.set_rows([])
             return
 
-        selected_set = int(self.combo_filter_set.currentData() or 0)
-        selected_slot = int(self.combo_filter_slot.currentData() or 0)
-        selected_uid = int(self.combo_filter_monster.currentData(Qt.UserRole) or 0)
+        sets = chips.checked(self._set_chips)
+        slots = chips.checked(self._slot_chips)
+        qualities = chips.checked(self._quality_chips)
+        mains = chips.checked(self._main_chips)
+        ancient = self._ancient_chip.isChecked()
+        inventory = self._inventory_chip.isChecked()
         needle = self._search_text
         rows = [
             r for r in self._rows
-            if (selected_set <= 0 or int(r.rune.set_id or 0) == selected_set)
-            and (selected_slot <= 0 or int(r.rune.slot_no or 0) == selected_slot)
-            and (selected_uid <= 0 or r.monster_uid == selected_uid)
+            if (not sets or int(r.rune.set_id or 0) in sets)
+            and (not slots or int(r.rune.slot_no or 0) in slots)
+            and (not qualities or _QUALITY_BASE_NAME.get(_quality_class_id(r.rune), "") in qualities)
+            and (not ancient or _quality_class_id(r.rune) in _ANCIENT_CLASS_IDS)
+            and (not mains or _main_key(r.rune) in mains)
+            and (not inventory or not r.monster_uid)
             and (not needle or needle in r.search)
         ]
         _key, key_fn, descending = _SORTS[max(0, self.combo_sort.currentIndex())]
@@ -444,3 +414,14 @@ class RuneOptimizationWidget(QWidget):
     def _on_search_changed(self, text: str) -> None:
         self._search_text = text.strip().lower()
         self.refresh()
+
+
+def _main_key(rune: Rune) -> str:
+    return EFFECT_ID_TO_MAINSTAT_KEY.get(int(rune.pri_eff[0] or 0), "") if rune.pri_eff else ""
+
+
+def _main_label(key: str) -> str:
+    if key.endswith("%"):
+        return key
+    translated = tr("card_stat." + key)
+    return key if translated.startswith("card_stat.") else translated

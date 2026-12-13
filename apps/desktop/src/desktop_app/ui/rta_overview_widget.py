@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QGridLayout, QPushButton,
 )
 
-from desktop_app.domain.models import AccountData, Unit, Rune, Artifact, compute_unit_stats
+from desktop_app.domain.models import AccountData, Unit, Rune, Artifact, Relic, compute_unit_stats
 from desktop_app.domain.monster_db import MonsterDB
 from desktop_app.ui.siege_cards_widget import MonsterCard, _icon_for, _build_stat_breakdown
 from desktop_app.i18n import tr
@@ -121,9 +121,9 @@ class RtaOverviewWidget(QWidget):
         # "Kein Lead" button always first
         btn_none = QPushButton(tr("rta.no_lead"))
         active = self._current_speed_lead_pct == 0
+        btn_none.setProperty("chip", True)
         btn_none.setCheckable(True)
         btn_none.setChecked(active)
-        btn_none.setStyleSheet(self._lead_btn_style(checked=active))
         btn_none.clicked.connect(lambda: self._on_lead_clicked(0, btn_none))
         # Insert before the stretch
         self._lead_bar.insertWidget(self._lead_bar.count() - 1, btn_none)
@@ -134,12 +134,12 @@ class RtaOverviewWidget(QWidget):
             names = leads[pct]
             label = ", ".join(sorted(set(names)))
             if len(label) > 30:
-                label = label[:27] + "..."
+                label = label[:29] + "…"
             btn = QPushButton(f"{label} ({pct}%)")
             active = self._current_speed_lead_pct == pct
+            btn.setProperty("chip", True)
             btn.setCheckable(True)
             btn.setChecked(active)
-            btn.setStyleSheet(self._lead_btn_style(checked=active))
             btn.clicked.connect(lambda checked, p=pct, b=btn: self._on_lead_clicked(p, b))
             self._lead_bar.insertWidget(self._lead_bar.count() - 1, btn)
             self._lead_buttons.append(btn)
@@ -149,21 +149,8 @@ class RtaOverviewWidget(QWidget):
         for btn in self._lead_buttons:
             is_active = btn is clicked_btn
             btn.setChecked(is_active)
-            btn.setStyleSheet(self._lead_btn_style(checked=is_active))
         self._render_grid()
 
-    @staticmethod
-    def _lead_btn_style(checked: bool) -> str:
-        if checked:
-            return (
-                "QPushButton { background: #2980b9; color: #fff; border: 1px solid #3498db;"
-                " border-radius: 3px; padding: 4px 10px; font-weight: bold; }"
-            )
-        return (
-            "QPushButton { background: #3a3a3a; color: #ccc; border: 1px solid #666;"
-            " border-radius: 3px; padding: 4px 10px; }"
-            " QPushButton:hover { background: #505050; border-color: #888; }"
-        )
 
     # ── grid rendering ───────────────────────────────────────
     def _render_grid(self) -> None:
@@ -182,7 +169,7 @@ class RtaOverviewWidget(QWidget):
         active_uids = self._account.rta_active_unit_ids()
 
         # Build (unit, name, element, icon, runes, artifacts, stats) tuples
-        entries: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]], int]] = []
+        entries: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]], int, Optional[Relic]]] = []
         for uid in active_uids:
             unit = self._account.units_by_id.get(uid)
             if not unit:
@@ -196,7 +183,8 @@ class RtaOverviewWidget(QWidget):
                 unit,
                 runes,
                 self._current_speed_lead_pct,
-                int(self._account.sky_tribe_totem_spd_pct or 0),
+                0,  # buildings (SPD totem) don't apply in RTA
+                self._account.relic_stat_pct(uid),
             )
             leader_bonus: Dict[str, int] = {}
             if int(self._current_speed_lead_pct or 0) > 0:
@@ -206,9 +194,8 @@ class RtaOverviewWidget(QWidget):
                 artifacts=artifacts,
                 total_with_tower_and_leader=stats,
                 leader_bonus=leader_bonus,
-                sky_tribe_totem_spd_pct=int(self._account.sky_tribe_totem_spd_pct or 0),
             )
-            entries.append((unit, name, element, icon, runes, artifacts, breakdown, int(stats.get("SPD", 0))))
+            entries.append((unit, name, element, icon, runes, artifacts, breakdown, int(stats.get("SPD", 0)), self._account.unit_relics.get(uid)))
 
         # Sort by SPD descending (turn order: fastest first)
         entries.sort(key=lambda e: int(e[7]), reverse=True)
@@ -216,7 +203,7 @@ class RtaOverviewWidget(QWidget):
             self._grid.addWidget(QLabel(tr("card.no_rta_team")), 0, 0)
 
         # Place into adjustable grid
-        for idx, (unit, name, element, icon, runes, artifacts, stats, _spd) in enumerate(entries):
+        for idx, (unit, name, element, icon, runes, artifacts, stats, _spd, relic) in enumerate(entries):
             row, col = divmod(idx, int(self._columns))
             card = MonsterCard(
                 unit,
@@ -227,6 +214,7 @@ class RtaOverviewWidget(QWidget):
                 stats,
                 self._assets_dir,
                 equipped_artifacts=artifacts,
+                relic=relic,
             )
             card.setMaximumWidth(dp(420))
             self._grid.addWidget(card, row, col)

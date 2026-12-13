@@ -16,8 +16,7 @@ from desktop_app.domain.speed_ticks import max_spd_for_tick, min_spd_for_tick
 if TYPE_CHECKING:
     from desktop_app.services.cloud_learning_service import BuildPreferenceTrend
 
-_MIN_BASE_STATS = ("SPD", "HP", "ATK", "DEF")
-_MIN_BASE_AWARE_STATS = ("SPD", "HP", "ATK", "DEF", "CR", "CD", "RES", "ACC")
+_MIN_STATS = ("SPD", "HP", "ATK", "DEF", "CR", "CD", "RES", "ACC")
 
 
 def unit_master_id_for_unit(account: AccountData | None, unit_id: int) -> int:
@@ -50,24 +49,16 @@ def unit_base_stats_for_min(account: AccountData | None, unit_id: int) -> Dict[s
     }
 
 
-def min_mode_for_build(min_cfg: Dict[str, int]) -> str:
-    for key in _MIN_BASE_STATS:
-        if int(min_cfg.get(f"{key}_NO_BASE", 0) or 0) > 0:
-            return "without_base"
-    if not any(int(v or 0) > 0 for v in dict(min_cfg or {}).values()):
-        return "without_base"
-    return "with_base"
-
-
-def min_value_for_build(min_cfg: Dict[str, int], key: str, mode: str, base_stats: Dict[str, int]) -> int:
-    stat_key = str(key).upper()
-    if str(mode) == "without_base" and stat_key in _MIN_BASE_STATS:
-        return int(min_cfg.get(f"{stat_key}_NO_BASE", 0) or 0)
-    if str(mode) == "with_base" and stat_key in _MIN_BASE_AWARE_STATS:
-        raw_total = int(min_cfg.get(stat_key, 0) or 0)
-        base_val = int(base_stats.get(stat_key, 0) or 0)
-        return max(0, raw_total - base_val)
-    return int(min_cfg.get(stat_key, 0) or 0)
+def min_totals_for_build(min_cfg: Dict[str, int], base_stats: Dict[str, int]) -> Dict[str, int]:
+    """Minimum total per stat; a legacy *_NO_BASE entry is the rune bonus on top of the base value."""
+    out: Dict[str, int] = {}
+    for key in _MIN_STATS:
+        total = int(min_cfg.get(key, 0) or 0)
+        bonus = int(min_cfg.get(f"{key}_NO_BASE", 0) or 0)
+        if bonus > 0:
+            total = max(total, int(base_stats.get(key, 0) or 0) + bonus)
+        out[key] = total
+    return out
 
 
 def element_name_for_master_id(master_id: int) -> str:
@@ -594,9 +585,6 @@ def set_id_combos_to_names(normalized_options: List[List[int]]) -> List[List[str
     return result
 
 
-_NO_BASE_STATS = frozenset(("SPD", "HP", "ATK", "DEF"))
-
-
 def normalize_set_id_groups(groups: List[List[int]]) -> List[List[int]]:
     """Cartesian product of set-ID option groups, filtered to valid combos (≤6 total pieces, deduped)."""
     if not groups:
@@ -616,22 +604,6 @@ def normalize_set_id_groups(groups: List[List[int]]) -> List[List[int]]:
         seen.add(key)
         normalized.append(cleaned)
     return normalized
-
-
-def build_min_stats(min_mode: str, base_stats: Dict[str, int], raw_bonus: Dict[str, int]) -> Dict[str, int]:
-    """Convert per-stat bonus spin values into the final min_stats dict, applying base offsets."""
-    without_base = str(min_mode or "with_base") == "without_base"
-    result: Dict[str, int] = {}
-    for stat, bonus in (raw_bonus or {}).items():
-        b = int(bonus or 0)
-        if b <= 0:
-            continue
-        base = int((base_stats or {}).get(str(stat), 0) or 0)
-        if str(stat) in _NO_BASE_STATS:
-            result[f"{stat}_NO_BASE" if without_base else str(stat)] = b if without_base else base + b
-        else:
-            result[str(stat)] = b if without_base else base + b
-    return result
 
 
 def slot_ids_from_equipped_runes(equipped: List[Any]) -> Tuple[List[int], List[int], List[int]]:

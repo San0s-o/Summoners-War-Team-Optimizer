@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from typing import List
 
-from PySide6.QtCore import Qt, QSize, QRect
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtCore import Qt, QSize
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
@@ -30,6 +29,7 @@ from desktop_app.ui.dpi import dp
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.siege_cards_widget import SiegeDefCardsWidget
 from desktop_app.ui.widgets.selection_combos import _UnitSearchComboBox
+from desktop_app.ui.widgets.close_button import CloseButton, close_icon
 from desktop_app.ui.widgets.unit_slot_card import UnitSlotCard
 from desktop_app.ui.main_window_sections.off_optimizer_actions import (
     on_edit_presets as _off_on_edit_presets,
@@ -45,33 +45,10 @@ def _clear_combo(cmb: _UnitSearchComboBox) -> None:
     cmb._sync_line_edit_to_current()
 
 
-_CLEAR_ICON: QIcon | None = None
-
-
-def _get_clear_icon() -> QIcon:
-    """Lazily create a small × icon for inline combo clear actions."""
-    global _CLEAR_ICON
-    if _CLEAR_ICON is None:
-        size = 14
-        pix = QPixmap(size, size)
-        pix.fill(QColor(0, 0, 0, 0))
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QColor(140, 140, 140))
-        font = p.font()
-        font.setPixelSize(13)
-        font.setBold(True)
-        p.setFont(font)
-        p.drawText(QRect(0, 0, size, size), Qt.AlignCenter, "×")
-        p.end()
-        _CLEAR_ICON = QIcon(pix)
-    return _CLEAR_ICON
-
-
 def _add_clear_action(cmb: _UnitSearchComboBox) -> None:
     le = cmb.lineEdit()
     if le is not None:
-        act = le.addAction(_get_clear_icon(), QLineEdit.TrailingPosition)
+        act = le.addAction(close_icon(), QLineEdit.TrailingPosition)
         act.setToolTip(tr("tooltip.clear_slot"))
         act.triggered.connect(lambda checked=False, c=cmb: _clear_combo(c))
 
@@ -83,15 +60,6 @@ def _grid_with_bottom_slack(parent: QWidget) -> QGridLayout:
     box.addLayout(grid, 1)
     box.addStretch(0)
     return grid
-
-
-def _row_clear_style() -> str:
-    c = _theme.C
-    return (
-        f"QPushButton {{ background: transparent; color: {c['text_dim']}; border: 1px solid {c['border']}; "
-        "border-radius: 7px; font-size: 11pt; padding: 2px 6px; min-width: 0; }"
-        f"QPushButton:hover {{ background: {c['red']}; color: #fff; border-color: {c['red']}; }}"
-    )
 
 
 # ── shared toolbar styles ────────────────────────────────────
@@ -256,12 +224,9 @@ def init_siege_builder_ui(window) -> None:
                 _add_clear_action(cmb)
                 grid.addWidget(UnitSlotCard(cmb), t + 1, 2 + s)
                 row.append(cmb)
-            row_btn = QPushButton("✕")
-            row_btn.setFixedSize(dp(28), dp(26))
-            row_btn.setToolTip(tr("tooltip.clear_defense"))
-            row_btn.setStyleSheet(_row_clear_style())
+            row_btn = CloseButton(tr("tooltip.clear_defense"), 28)
             row_btn.clicked.connect(lambda checked=False, r=row: [_clear_combo(c) for c in r])
-            grid.addWidget(row_btn, t + 1, 5)
+            grid.addWidget(row_btn, t + 1, 5, Qt.AlignCenter)
             grid.setRowStretch(t + 1, 1)  # rows share the tab height (cards cap their own size)
             window.siege_team_combos.append(row)
     finally:
@@ -372,12 +337,9 @@ def init_wgb_builder_ui(window) -> None:
                 _add_clear_action(cmb)
                 grid.addWidget(UnitSlotCard(cmb), t + 1, 1 + s)
                 row.append(cmb)
-            row_btn = QPushButton("✕")
-            row_btn.setFixedSize(dp(28), dp(26))
-            row_btn.setToolTip(tr("tooltip.clear_defense"))
-            row_btn.setStyleSheet(_row_clear_style())
+            row_btn = CloseButton(tr("tooltip.clear_defense"), 28)
             row_btn.clicked.connect(lambda checked=False, r=row: [_clear_combo(c) for c in r])
-            grid.addWidget(row_btn, t + 1, 4)
+            grid.addWidget(row_btn, t + 1, 4, Qt.AlignCenter)
             grid.setRowStretch(t + 1, 1)
             window.wgb_team_combos.append(row)
     finally:

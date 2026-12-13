@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from functools import lru_cache
+from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
@@ -22,58 +23,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from desktop_app.domain.models import AccountData, Relic
+from desktop_app.domain.models import RELIC_UNIQUE, AccountData, Relic
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui.widgets.card_grid import filter_bar
 
-
-# Short textual labels for the 16 known unique properties.
-# Das offizielle Mapping ist noch nicht öffentlich dokumentiert, daher
-# dienen diese Labels als Platzhalter. sec_effect[1] enthält den
-# thresholdabhängigen Wert (z.B. 2500 ATK → "+1% DMG per 2500 ATK").
-# Key = unique_property_id (entspricht dem "type" Feld im JSON).
-_RELIC_GROUP_BY_ID: dict[int, str] = {
-    11: "conquest",
-    12: "resolute",
-    13: "valiant",
-    14: "timeless",
-    15: "primal",
-    16: "restore",
-}
-
-_DEPENDENCY_STAT_BY_META: dict[int, str] = {
-    1: "atk",
-    2: "def",
-    3: "hp",
-    4: "spd",
-    100: "atk",
-    101: "def",
-    102: "hp",
-    103: "spd",
-}
-
-# Empirically derived from live exports/UI:
-# 16 unique properties are encoded as fixed ID variants.
-# Format: unique_property_id -> (group, dependency stat).
-_UNIQUE_PATTERN_BY_ID: dict[int, tuple[str, str]] = {
-    1: ("conquest", "atk"),
-    2: ("conquest", "def"),
-    3: ("conquest", "hp"),
-    4: ("resolute", "atk"),
-    5: ("resolute", "def"),
-    6: ("resolute", "hp"),
-    7: ("valiant", "spd"),
-    8: ("valiant", "def"),
-    9: ("valiant", "hp"),
-    10: ("timeless", "atk"),
-    11: ("timeless", "spd"),
-    12: ("timeless", "hp"),
-    13: ("primal", "atk"),
-    14: ("primal", "spd"),
-    15: ("primal", "def"),
-    16: ("restore", "hp"),
-}
 
 _ELEMENT_ORDER: dict[int, int] = {
     1: 0,  # Water
@@ -111,9 +65,26 @@ _MAIN_PROP_LABEL_KEYS: dict[int, str] = {
 }
 
 
+_RELIC_ASSETS = Path(__file__).resolve().parents[1] / "assets" / "relics"
+
+
+@lru_cache(maxsize=None)
+def _relic_asset_icon(group: str, tier: str) -> QIcon:
+    path = _RELIC_ASSETS / f"{group}_{tier}.png"
+    return QIcon(str(path)) if path.exists() else QIcon()
+
+
+def relic_icon(relic: Relic | None = None) -> QIcon:
+    """In-game relic icon (shape = group, colour = tier); drawn crystal as fallback."""
+    if relic is not None:
+        icon = _relic_asset_icon(relic.group, relic.tier)
+        if not icon.isNull():
+            return icon
+    return _fallback_relic_icon()
+
+
 @lru_cache(maxsize=1)
-def relic_icon() -> QIcon:
-    """Original crystal mark used for the SWTO relic views."""
+def _fallback_relic_icon() -> QIcon:
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
@@ -139,48 +110,25 @@ def _main_property_text(relic: Relic) -> str:
     val = float(relic.main_property_value or 0.0)
     if val > 0:
         val_str = str(int(val)) if abs(val - int(val)) < 1e-9 else f"{val:.1f}"
-        return f"{label} +{val_str}"
+        return f"{label.rstrip('%')} +{val_str}%"
     return label
 
 
 def _unique_property_text(relic: Relic) -> str:
     pid = int(relic.unique_property_id or 0)
-    fixed = _UNIQUE_PATTERN_BY_ID.get(pid)
-    if fixed:
-        group, dep = fixed
-    else:
-        group = _RELIC_GROUP_BY_ID.get(pid)
-        if not group:
-            return f"Property {pid}" if pid > 0 else ""
-        dep = _DEPENDENCY_STAT_BY_META.get(int(relic.unique_property_meta or 0))
-
-    base_label = tr(f"relic_opt.group.{group}")
-    val = float(relic.unique_property_value or 0.0)
-    n = int(round(val)) if val > 0 else 0
-
-    # Some exports appear to store MAX HP thresholds in shortened form.
-    if dep == "hp" and 0 < n < 1000:
-        n *= 100
-
+    pattern = RELIC_UNIQUE.get(pid)
+    if not pattern:
+        return f"Property {pid}" if pid > 0 else ""
+    group, _effect, per_stat = pattern
+    n = int(relic.unique_property_value or 0)
     if n <= 0:
-        return base_label
-
-    n_str = f"{n:,}"
-    dep_label = tr(f"relic_opt.dep.{dep}") if dep else tr("relic_opt.dep.unknown")
-
-    if group == "conquest":
-        return tr("relic_opt.unique.conquest", n=n_str, dep=dep_label)
-    if group == "resolute":
-        return tr("relic_opt.unique.resolute", n=n_str, dep=dep_label)
-    if group == "valiant":
-        return tr("relic_opt.unique.valiant", n=n_str, dep=dep_label)
-    if group == "timeless":
-        return tr("relic_opt.unique.timeless", n=n_str, dep=dep_label)
-    if group == "primal":
-        return tr("relic_opt.unique.primal", n=n_str, dep=dep_label)
-    if group == "restore":
-        return tr("relic_opt.unique.restore", n=n_str)
-    return f"{base_label} ({n_str})"
+        return tr(f"relic_opt.group.{group}")
+    return tr(
+        f"relic_opt.unique.{group}",
+        amount=int(relic.unique_property_amount or 0),
+        n=f"{n:,}".replace(",", "."),
+        dep=tr(f"relic_opt.dep.{per_stat.lower()}"),
+    )
 
 
 class RelicOverviewWidget(QWidget):
@@ -407,9 +355,8 @@ class RelicOverviewWidget(QWidget):
         try:
             self.combo_filter_main.clear()
             self.combo_filter_main.addItem(tr("relic_opt.filter_all"), 0)
-            self.combo_filter_main.addItem(tr("relic_opt.main.atk"), 100)
-            self.combo_filter_main.addItem(tr("relic_opt.main.def"), 101)
-            self.combo_filter_main.addItem(tr("relic_opt.main.hp"), 102)
+            for main_type in sorted(_MAIN_PROP_LABEL_KEYS):
+                self.combo_filter_main.addItem(tr(_MAIN_PROP_LABEL_KEYS[main_type]), main_type)
             # Restore previous selection
             for i in range(self.combo_filter_main.count()):
                 if int(self.combo_filter_main.itemData(i) or 0) == current_type:
@@ -468,7 +415,7 @@ class RelicOverviewWidget(QWidget):
         self.table.setRowCount(len(filtered))
         for row, relic in enumerate(filtered):
             self.table.setRowHeight(row, self.table.verticalHeader().defaultSectionSize())
-            self.table.setItem(row, 0, QTableWidgetItem(relic_icon(), _main_property_text(relic)))
+            self.table.setItem(row, 0, QTableWidgetItem(relic_icon(relic), _main_property_text(relic)))
             self.table.setItem(row, 1, QTableWidgetItem(_unique_property_text(relic)))
             self.table.setItem(row, 2, _int_item(int(relic.level or 0)))
 

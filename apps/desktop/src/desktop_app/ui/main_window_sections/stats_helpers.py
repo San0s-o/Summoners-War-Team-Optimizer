@@ -189,6 +189,10 @@ def unit_final_stats_values(
 
     for sid, (eff_id, bonus) in SET_STAT_BONUS.items():
         _acc_stat(int(eff_id), int(bonus) * (rune_set_ids.count(int(sid)) // int(SET_SIZES.get(int(sid), 2))))
+    relic_pct = window.account.relic_stat_pct(unit_id)
+    pct_hp += relic_pct.get("HP", 0)
+    pct_atk += relic_pct.get("ATK", 0)
+    pct_def += relic_pct.get("DEF", 0)
 
     swift_sets = rune_set_ids.count(3) // 4
     spd_from_swift = int(base_spd * (25 * swift_sets) / 100)

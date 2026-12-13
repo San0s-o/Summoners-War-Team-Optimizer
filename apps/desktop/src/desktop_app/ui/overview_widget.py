@@ -112,6 +112,7 @@ class _SummaryCard(QFrame):
         if accent is None:
             accent = _theme.C["overview_accent"]
         self.setObjectName("SummaryCard")
+        self.setProperty("hoverCard", True)
         self.setFrameShape(QFrame.NoFrame)
 
         c = _theme.C
@@ -119,8 +120,10 @@ class _SummaryCard(QFrame):
         self.setStyleSheet(f"""
             QFrame#SummaryCard {{
                 background: {c['card_bg']};
-                border-radius: {dp(4)}px;
+                border: 1px solid transparent;
+                border-radius: {dp(8)}px;
             }}
+            QFrame#SummaryCard:hover {{ border-color: {c['border_hover']}; }}
         """)
 
         layout = QVBoxLayout(self)

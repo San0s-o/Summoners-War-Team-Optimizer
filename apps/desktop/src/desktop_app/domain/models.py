@@ -51,20 +51,63 @@ class Artifact:
     sec_effects: List[List] = field(default_factory=list)  # [[eff_id, value, upgrades, ...], ...]
     json_score: float = 0.0   # Vorberechneter Score aus dem JSON-Export (0.0 = nicht vorhanden)
 
+# Relic ids, checked against swcalc.cz (2026-12) and real exports.
+# pri_effect[0] -> stat raised by main_property_value percent of the base stat
+RELIC_MAIN_STAT: Dict[int, str] = {100: "HP", 101: "ATK", 102: "DEF"}
+# unique_property_id -> (group, boosted effect, stat that scales it)
+RELIC_UNIQUE: Dict[int, Tuple[str, str, str]] = {
+    1: ("conquest", "DMG", "ATK"), 2: ("conquest", "DMG", "DEF"), 3: ("conquest", "DMG", "HP"),
+    4: ("resolute", "DMG_TAKEN", "ATK"), 5: ("resolute", "DMG_TAKEN", "DEF"), 6: ("resolute", "DMG_TAKEN", "HP"),
+    7: ("valiant", "ATK", "SPD"), 8: ("valiant", "ATK", "DEF"), 9: ("valiant", "ATK", "HP"),
+    10: ("timeless", "DEF", "ATK"), 11: ("timeless", "DEF", "SPD"), 12: ("timeless", "DEF", "HP"),
+    13: ("primal", "HP", "ATK"), 14: ("primal", "HP", "SPD"), 15: ("primal", "HP", "DEF"),
+    16: ("restore", "HEAL", "HP"),
+}
+
+
 @dataclass(frozen=True)
 class Relic:
     relic_id: int                    # pri "rid" im JSON-Export
-    main_property_type: int          # pri_effect[0]: 100=ATK%, 101=DEF%, 102=HP%
+    main_property_type: int          # pri_effect[0]: 100=HP%, 101=ATK%, 102=DEF%
     main_property_value: float       # pri_effect[1]
-    unique_property_id: int          # "type" bzw. sec_effect[0] (1..N)
-    unique_property_value: float     # sec_effect[1]
-    unique_property_meta: int = 0    # sec_effect[2] (Bedeutung noch unklar)
+    unique_property_id: int          # "type" bzw. sec_effect[0] (1..16, s. RELIC_UNIQUE)
+    unique_property_value: float     # sec_effect[1]: Schwelle ("je N SPD")
+    unique_property_amount: int = 0  # sec_effect[2]: Bonus in % je Schwelle
     level: int = 0                   # upgrade_curr 0..15
     durability: int = 3              # 3 = voll, 0 = erschöpft
     source: int = 0                  # Herkunft (z.B. 10001/10002)
     locked: bool = False
     # unit_ids auf denen das Relic graviert ist (abgeleitet aus unit_list[*].relics)
     engraved_units: Tuple[int, ...] = ()
+
+    @property
+    def main_stat(self) -> str:
+        return RELIC_MAIN_STAT.get(int(self.main_property_type or 0), "")
+
+    @property
+    def tier(self) -> str:
+        """Quality frame shown in game; it rises every 3 levels."""
+        return ("normal", "magic", "rare", "hero", "legend")[min(4, max(0, int(self.level or 0)) // 3)]
+
+    @property
+    def group(self) -> str:
+        return RELIC_UNIQUE.get(int(self.unique_property_id or 0), ("", "", ""))[0]
+
+    def unique_bonus_pct(self, stats: Dict[str, int]) -> int:
+        """Bonus of the unique property at battle start for the given final stats."""
+        # ponytail: no in-game cap known; add one here if Com2uS documents it
+        _group, _effect, per_stat = RELIC_UNIQUE.get(int(self.unique_property_id or 0), ("", "", ""))
+        threshold = int(self.unique_property_value or 0)
+        if not per_stat or threshold <= 0:
+            return 0
+        return int(self.unique_property_amount or 0) * (int(stats.get(per_stat, 0)) // threshold)
+
+    def unique_stat_bonus(self, base: Dict[str, int], stats: Dict[str, int]) -> Dict[str, int]:
+        """Flat stat the unique property adds at battle start (HP/ATK/DEF effects only): pct of the base stat."""
+        effect = RELIC_UNIQUE.get(int(self.unique_property_id or 0), ("", "", ""))[1]
+        if effect not in ("HP", "ATK", "DEF"):
+            return {}
+        return {effect: int(base.get(effect, 0)) * self.unique_bonus_pct(stats) // 100}
 
 @dataclass
 class AccountData:
@@ -73,6 +116,8 @@ class AccountData:
     runes: List[Rune] = field(default_factory=list)
     artifacts: List[Artifact] = field(default_factory=list)
     relics: List[Relic] = field(default_factory=list)
+    # unit_id -> its engraved relic (the unit's own copy from unit_list[*].relics)
+    unit_relics: Dict[int, Relic] = field(default_factory=dict)
     server_id: int = field(default=0, kw_only=True)
 
     # Raw defense lists
@@ -137,6 +182,13 @@ class AccountData:
                 if len(self.rta_artifact_equip.get(uid, [])) >= 2:
                     result.append(uid)
         return result
+
+    def relic_stat_pct(self, unit_id: int) -> Dict[str, int]:
+        """{"HP"|"ATK"|"DEF": percent} from the main property of the unit's engraved relic."""
+        relic = self.unit_relics.get(int(unit_id))
+        if relic is None or not relic.main_stat:
+            return {}
+        return {relic.main_stat: int(relic.main_property_value or 0)}
 
     def runes_by_id(self) -> Dict[int, Rune]:
         """Fast lookup: rune_id -> Rune."""
@@ -209,12 +261,14 @@ class AccountData:
 # ============================================================
 def compute_unit_stats(unit: Unit, equipped_runes: List[Rune],
                        speed_lead_pct: int = 0,
-                       sky_tribe_totem_spd_pct: int = 0) -> Dict[str, int]:
+                       sky_tribe_totem_spd_pct: int = 0,
+                       relic_pct: Dict[str, int] | None = None) -> Dict[str, int]:
     """Compute total stats for a unit including all rune bonuses and set bonuses.
 
     *equipped_runes* must already be filtered to the runes on this unit.
     *speed_lead_pct* is the best speed-lead percentage in the team (0 if none).
     *sky_tribe_totem_spd_pct* is the account-wide SPD building bonus in percent.
+    *relic_pct* is AccountData.relic_stat_pct(unit_id) (engraved relic main property).
     """
     base_hp  = int((unit.base_con or 0) * 15)
     base_atk = int(unit.base_atk or 0)
@@ -272,6 +326,10 @@ def compute_unit_stats(unit: Unit, equipped_runes: List[Rune],
     # set bonuses
     for sid, (eff_id, bonus) in SET_STAT_BONUS.items():
         _acc(int(eff_id), int(bonus) * (rune_set_ids.count(int(sid)) // int(SET_SIZES.get(int(sid), 2))))
+    relic_pct = relic_pct or {}
+    pct_hp += int(relic_pct.get("HP", 0))
+    pct_atk += int(relic_pct.get("ATK", 0))
+    pct_def += int(relic_pct.get("DEF", 0))
     swift_sets = rune_set_ids.count(3) // 4
     spd_from_swift = int(base_spd * (25 * swift_sets) / 100)
     spd_from_lead = int(base_spd * speed_lead_pct / 100)

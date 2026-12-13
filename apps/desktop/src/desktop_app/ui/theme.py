@@ -265,6 +265,13 @@ def apply_dark_palette(app: QApplication) -> None:
         QPushButton[ghost="true"] {{
             background-color: transparent;
         }}
+        QPushButton[chip="true"] {{
+            background-color: transparent; color: {c['text_dim']};
+            border: 1px solid {c['border']}; border-radius: {dp(14)}px;
+            padding: {dp(3)}px {dp(12)}px; min-height: {dp(22)}px; font-weight: 600;
+        }}
+        QPushButton[chip="true"]:hover {{ background-color: {c['bg_mid']}; color: {c['text']}; border-color: {c['border_hover']}; }}
+        QPushButton[chip="true"]:checked {{ background-color: {c['highlight_bg']}; color: {c['accent']}; border-color: {c['accent']}; }}
         {primary_btn}
 
         QLineEdit, QComboBox {{
