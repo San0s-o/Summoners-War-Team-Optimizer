@@ -11,6 +11,7 @@ def test_shared_rune_statistics_flow_between_installations(tmp_path, monkeypatch
     sender = tmp_path / "sender"
     recipient = tmp_path / "recipient"
     source = sender / "swex-inbox" / "rune-stats" / "31214.json"
+    collab_id = 30614  # Light Nobara Kugisaki, the counterpart of Light Aya.
     source.parent.mkdir(parents=True)
     aggregate = {
         "monster_id": 31214,
@@ -31,7 +32,7 @@ def test_shared_rune_statistics_flow_between_installations(tmp_path, monkeypatch
             uploads.append(data["p_stats"])
             return True
         assert name == "get_rune_stat_catalog"
-        assert data == {"p_monster_ids": (31214,), "p_server_id": 6}
+        assert data == {"p_monster_ids": (collab_id, 31214), "p_server_id": 6}
         return uploads[-1:]
 
     monkeypatch.setattr(sync, "_rpc", rpc)
@@ -41,8 +42,8 @@ def test_shared_rune_statistics_flow_between_installations(tmp_path, monkeypatch
     sync.sync_rune_stats(sender, (), 6, share=True, download=False)
     assert uploads == [aggregate]
 
-    assert sync.sync_rune_stats(recipient, (31214,), 6, share=False, download=True)
-    assert available_stats(recipient, 6, 31214) == aggregate
+    assert sync.sync_rune_stats(recipient, (collab_id,), 6, share=False, download=True)
+    assert available_stats(recipient, 6, collab_id) == aggregate
     assert not (recipient / "swex-inbox").exists()
 
     updated = {**aggregate, "observed_at": aggregate["observed_at"] + 100,
@@ -50,12 +51,12 @@ def test_shared_rune_statistics_flow_between_installations(tmp_path, monkeypatch
     source.write_text(json.dumps(updated), encoding="utf-8")
     sync.sync_rune_stats(sender, (), 6, share=True, download=False)
     assert uploads == [aggregate, updated]
-    sync.sync_rune_stats(recipient, (31214,), 6, share=False, download=True)
-    assert available_stats(recipient, 6, 31214) == updated
+    sync.sync_rune_stats(recipient, (collab_id,), 6, share=False, download=True)
+    assert available_stats(recipient, 6, collab_id) == updated
 
     def offline(*_args):
         raise requests.ConnectionError
 
     monkeypatch.setattr(sync, "_rpc", offline)
-    assert not sync.sync_rune_stats(recipient, (31214,), 6, share=False, download=True)
-    assert available_stats(recipient, 6, 31214) == updated
+    assert not sync.sync_rune_stats(recipient, (collab_id,), 6, share=False, download=True)
+    assert available_stats(recipient, 6, collab_id) == updated

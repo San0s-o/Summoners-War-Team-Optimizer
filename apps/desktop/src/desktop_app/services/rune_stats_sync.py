@@ -6,7 +6,9 @@ from typing import Any
 
 import requests
 
+from desktop_app.domain.monster_equivalents import equivalent_monster_ids
 from desktop_app.domain.rune_stats import cloud_stats_path, read_stats, write_stats_file
+from desktop_app.domain.swex_inbox import swex_inbox_dir
 from desktop_app.services.license_service import _load_online_config, load_local_license_session
 
 
@@ -22,6 +24,7 @@ def _rpc(config: dict[str, str], name: str, data: dict[str, Any]) -> Any:
 
 
 def _download(config: dict[str, str], data_dir: Path, monster_ids: tuple[int, ...], server_id: int) -> None:
+    monster_ids = tuple(sorted({mid for owned in monster_ids for mid in equivalent_monster_ids(data_dir, owned)}))
     for offset in range(0, len(monster_ids), 200):
         batch = monster_ids[offset:offset + 200]
         rows = _rpc(config, "get_rune_stat_catalog", {"p_monster_ids": batch, "p_server_id": server_id})
@@ -39,7 +42,7 @@ def _download(config: dict[str, str], data_dir: Path, monster_ids: tuple[int, ..
 
 
 def _upload(config: dict[str, str], data_dir: Path, session_token: str) -> None:
-    inbox = data_dir / "swex-inbox" / "rune-stats"
+    inbox = swex_inbox_dir(data_dir) / "rune-stats"
     receipts = data_dir / "cloud-rune-stats" / "sent"
     attempted = 0
     for path in sorted(inbox.glob("*.json")):

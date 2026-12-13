@@ -10,6 +10,7 @@ from typing import Any
 
 import requests
 
+from desktop_app.domain.monster_equivalents import build_equivalent_groups
 from desktop_app.tools.update_monster_db import fetch_all_monsters, fetch_all_skills, monster_record
 
 
@@ -43,6 +44,7 @@ def build_catalog(session: requests.Session, previous: dict[str, Any] | None = N
         "schema": 1,
         "monsters": [records[mid] for mid in sorted(records)],
         "skills": {str(skill_id): skill for skill_id, skill in skill_defs.items()},
+        "equivalent_monsters": build_equivalent_groups(records.values()),
     }
 
 

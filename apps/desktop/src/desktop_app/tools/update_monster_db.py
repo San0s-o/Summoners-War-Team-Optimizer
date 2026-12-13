@@ -394,7 +394,9 @@ def fetch_all_monsters(session: requests.Session, *, verify_complete: bool = Fal
             metadata={
                 key: row[key]
                 for key in ("base_stars", "natural_stars", "awaken_level", "can_awaken",
-                            "obtainable", "family_id", "homunculus")
+                            "obtainable", "family_id", "homunculus", "skill_group_id",
+                            "max_lvl_hp", "max_lvl_attack", "max_lvl_defense", "speed",
+                            "crit_rate", "crit_damage", "resistance", "accuracy")
                 if key in row
             },
         ))

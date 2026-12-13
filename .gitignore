@@ -68,6 +68,7 @@ tests/
 !/tests/test_auto_rune_sets.py
 !/tests/test_build_dialog.py
 !/tests/test_rune_stats_sync.py
+!/tests/test_swex_auto_import.py
 tools/
 !apps/desktop/src/desktop_app/tools/
 /apps/desktop/src/desktop_app/tools/*

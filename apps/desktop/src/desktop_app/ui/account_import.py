@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, QThreadPool, QTimer, Slot
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from desktop_app.domain.models import AccountData
+from desktop_app.domain.swex_inbox import swex_inbox_dir
 from desktop_app.i18n import tr
 from desktop_app.importer.sw_json_importer import load_account_from_data
 from desktop_app.ui.async_worker import _TaskWorker
@@ -23,8 +24,9 @@ class AccountImport(QObject):
         super().__init__(window)
         self.window = window
         self.persistence = window.account_persistence
-        self.inbox = self.persistence.data_dir / "swex-inbox" / "account.json"
-        self.receipt = self.inbox.with_name("last-imported")
+        data_dir = self.persistence.data_dir
+        self.inbox = swex_inbox_dir(data_dir) / "account.json"
+        self.receipt = data_dir / "swex-inbox" / "last-imported"
         try:
             self.last_seen = self.receipt.read_text(encoding="ascii")
         except (OSError, UnicodeError):
@@ -74,6 +76,7 @@ class AccountImport(QObject):
             self.persistence.save(raw, source_name=source)
             if imported_signature is not None:
                 try:
+                    self.receipt.parent.mkdir(parents=True, exist_ok=True)
                     self.receipt.write_text(imported_signature, encoding="ascii")
                 except OSError:
                     pass
@@ -92,6 +95,7 @@ class AccountImport(QObject):
         except OSError:
             try:
                 self.last_seen = _signature(self.inbox.stat())
+                self.receipt.parent.mkdir(parents=True, exist_ok=True)
                 self.receipt.write_text(self.last_seen, encoding="ascii")
             except OSError:
                 pass

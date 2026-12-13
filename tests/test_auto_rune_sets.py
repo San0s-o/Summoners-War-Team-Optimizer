@@ -65,6 +65,8 @@ def test_imported_rune_statistics_influence_automatic_sets_without_a_restart(tmp
     }), encoding="utf-8")
     after = greedy._automatic_rune_set_weights(account, 1, "siege", "attack", [Build()])
     assert greedy._local_rune_stat_sets(monster_id) == [13, 15, 14]
+    assert greedy._local_rune_stat_sets(30614) == [13, 15, 14]
+    assert greedy._local_rune_stat_sets(30613) == []
     assert after[13] > before[13] and after[15] > before[15]
     assert after[10] == before[10]
     assert greedy._automatic_rune_set_weights(account, 1, "siege", "attack", [Build(set_options=[["Energy"]])]) == {}

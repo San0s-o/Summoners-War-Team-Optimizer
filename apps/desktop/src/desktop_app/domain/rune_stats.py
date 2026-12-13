@@ -5,6 +5,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
+from desktop_app.domain.monster_equivalents import equivalent_monster_ids
+from desktop_app.domain.swex_inbox import swex_inbox_dir
+
 
 def read_stats(path: Path, monster_id: int) -> dict[str, Any]:
     try:
@@ -35,11 +38,18 @@ def cloud_stats_path(data_dir: Path, server_id: int, monster_id: int) -> Path:
 
 
 def available_stats(data_dir: Path, server_id: int, monster_id: int) -> dict[str, Any]:
-    local = read_stats(data_dir / "swex-inbox" / "rune-stats" / f"{monster_id}.json", monster_id)
-    cloud = read_stats(cloud_stats_path(data_dir, server_id, monster_id), monster_id)
+    inbox = swex_inbox_dir(data_dir) / "rune-stats"
 
-    def priority(stats: dict[str, Any]) -> tuple[bool, int]:
+    def priority(stats: dict[str, Any]) -> tuple[bool, int, bool]:
         observed_at = stats.get("observed_at")
-        return bool(server_id and stats.get("server_id") == server_id), observed_at if type(observed_at) is int else 0
+        return (bool(server_id and stats.get("server_id") == server_id),
+                observed_at if type(observed_at) is int else 0,
+                stats.get("monster_id") == monster_id)
 
-    return max((local, cloud), key=priority)
+    choices = (
+        stats
+        for mid in equivalent_monster_ids(data_dir, monster_id)
+        for path in (inbox / f"{mid}.json", cloud_stats_path(data_dir, server_id, mid))
+        if (stats := read_stats(path, mid))
+    )
+    return max(choices, key=priority, default={})
