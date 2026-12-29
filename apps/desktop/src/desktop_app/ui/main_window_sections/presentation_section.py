@@ -181,9 +181,11 @@ def retranslate_ui(window) -> None:
     window.lbl_saved_siege.setText(tr("label.saved_opt"))
     window.lbl_saved_wgb.setText(tr("label.saved_opt"))
     window.lbl_saved_rta.setText(tr("label.saved_opt"))
+    window.lbl_saved_off_optimizer.setText(tr("label.saved_opt"))
     window.btn_delete_saved_siege.setText(tr("btn.delete"))
     window.btn_delete_saved_wgb.setText(tr("btn.delete"))
     window.btn_delete_saved_rta.setText(tr("btn.delete"))
+    window.btn_delete_saved_off_optimizer.setText(tr("btn.delete"))
 
     window.siege_board.retranslate()  # also the action bar's summary and button
     window.btn_take_current_siege.setText(tr("btn.take_siege"))

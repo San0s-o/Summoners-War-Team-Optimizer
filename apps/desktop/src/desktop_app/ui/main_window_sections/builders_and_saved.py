@@ -24,6 +24,7 @@ from desktop_app.ui.dpi import dp
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.siege_cards_widget import SiegeDefCardsWidget
 from desktop_app.ui.widgets.def_board import ActionBar, DefBoard, DefCard, ToggleSwitch
+from desktop_app.ui.widgets.saved_optimization_combo import SavedOptimizationCombo
 from desktop_app.ui.widgets.selection_combos import _NoScrollComboBox, _UnitSearchComboBox
 from desktop_app.ui.widgets.rta_order_grid import RtaOrderGrid
 from desktop_app.ui.widgets.unit_build_editor_widget import SegmentedChoice
@@ -84,15 +85,19 @@ def _init_saved_tab(window, mode: str, page: QWidget) -> None:
     layout.setSpacing(dp(8))
     toolbar = QFrame()
     toolbar.setObjectName("SavedToolbar")
+    compact = mode == "off_optimizer"
+    c = _theme.C
+    border = f"border: 1px solid {c['border']};" if compact else ""
+    radius = dp(12 if compact else 4)
     toolbar.setStyleSheet(
-        f"QFrame#SavedToolbar {{ background: {_theme.C['bg_mid']}; border-radius: {dp(4)}px; }}"
+        f"QFrame#SavedToolbar {{ background: {c['bg_mid']}; border-radius: {radius}px; {border} }}"
     )
     row = QHBoxLayout(toolbar)
     row.setContentsMargins(dp(10), dp(6), dp(10), dp(6))
     label = QLabel(tr("label.saved_opt"))
     label.setStyleSheet("font-weight: 600;")
     row.addWidget(label)
-    combo = QComboBox()
+    combo = SavedOptimizationCombo() if compact else QComboBox()
     combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     combo.setMinimumContentsLength(18)
     label.setBuddy(combo)
@@ -102,6 +107,8 @@ def _init_saved_tab(window, mode: str, page: QWidget) -> None:
     delete.setProperty("danger", True)
     delete.clicked.connect(lambda: window._on_delete_saved_opt(mode))
     row.addWidget(delete)
+    if compact:
+        row.addStretch()
     layout.addWidget(toolbar)
     cards = SiegeDefCardsWidget(battle=True)  # same values as in the result window
     layout.addWidget(cards, 1)
@@ -445,17 +452,21 @@ def saved_opt_widgets(window, mode: str):
     return window.saved_wgb_combo, window.saved_wgb_cards
 
 
-def _saved_opt_label(window, opt) -> str:
-    """"Racuni · Riley · Xing Zhe – 29.12.2026 09:07"; the tab already says the game mode."""
+def _saved_opt_label_parts(window, opt) -> tuple[str, str]:
     try:
         when = datetime.strptime(opt.timestamp, "%Y-%m-%d %H:%M:%S").strftime("%d.%m.%Y %H:%M")
     except ValueError:
-        return str(opt.name)
+        return str(opt.name), ""
     units = window.account.units_by_id if window.account else {}
     if len(opt.teams) != 1 or not all(uid in units for uid in opt.teams[0]):
-        return f"{len(opt.teams)} {tr('label.team')}{'s' if len(opt.teams) != 1 else ''} – {when}"
+        return f"{len(opt.teams)} {tr('label.team')}{'s' if len(opt.teams) != 1 else ''}", when
     names = [window.monster_db.name_for(units[uid].unit_master_id) for uid in opt.teams[0]]
-    return f"{' · '.join(names)} – {when}"
+    return " · ".join(names), when
+
+
+def _saved_opt_label(window, opt) -> str:
+    team, saved_at = _saved_opt_label_parts(window, opt)
+    return f"{team} – {saved_at}" if saved_at else team
 
 
 def refresh_saved_opt_combo(window, mode: str) -> None:
@@ -465,12 +476,19 @@ def refresh_saved_opt_combo(window, mode: str) -> None:
     combo.clear()
     items = window.opt_store.get_by_mode(mode)
     for opt in items:
-        combo.addItem(_saved_opt_label(window, opt), opt.id)
+        if isinstance(combo, SavedOptimizationCombo):
+            team, saved_at = _saved_opt_label_parts(window, opt)
+            combo.add_optimization(team, saved_at, opt.id)
+        else:
+            combo.addItem(_saved_opt_label(window, opt), opt.id)
     if current_id:
         idx = combo.findData(current_id)
         if idx >= 0:
             combo.setCurrentIndex(idx)
     combo.blockSignals(False)
+    if isinstance(combo, SavedOptimizationCombo):
+        combo.setAccessibleName(tr("label.saved_opt"))
+        combo.setToolTip(combo.currentText())
     combo.setEnabled(bool(items))
     getattr(window, f"btn_delete_saved_{mode}").setEnabled(bool(items))
     window._on_saved_opt_changed(mode)
