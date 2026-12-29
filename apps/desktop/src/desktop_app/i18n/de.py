@@ -142,6 +142,7 @@ STRINGS: dict[str, str] = {
     "tooltip.siege_optimize_check": "An: Diese Def wird optimiert. Aus: Sie bleibt, wie sie ist.",
     "tooltip.clear_slot": "Diesen Slot leeren",
     "tooltip.clear_defense": "Gesamte Verteidigung leeren",
+    "tooltip.clear_team": "Ganzes Team leeren",
     "tooltip.builds": "Build-Presets bearbeiten (Runen-Sets, Mainstats, Substats)",
     "tooltip.siege_block_excluded": "Runen und Artefakte von Monstern in pausierten Defs bleiben, wo sie sind, und stehen dem Optimizer nicht zur Verfügung.",
     "chk.siege_block_excluded": "Ausrüstung pausierter Defs sperren",
@@ -219,7 +220,6 @@ STRINGS: dict[str, str] = {
     "rune_opt.col.legend_max_eff": "Max. Eff. (Legend)",
     "rune_opt.col.hero_potential": "Potenzial (Hero)",
     "rune_opt.col.legend_potential": "Potenzial (Legend)",
-    "rune_opt.gem_grind_status": "Gems: {gems} | Grinds: {grinds}",
     "rune_opt.quality_ancient": "{quality} (Ancient)",
     "rune_opt.filter_reset": "Zurücksetzen",
     "rune_opt.filter_inventory": "Nur Inventar",
@@ -403,8 +403,7 @@ STRINGS: dict[str, str] = {
     "card.relic_name": "+{level} {group}-Relikt",
     "card.no_relic": "Kein Relikt graviert",
     "card.leader": "Sein Leader-Skill gilt für dieses Team.",
-    "card.relic_battle_start": "Wirkt zu Kampfbeginn; aktuell erreicht: {pct}%",
-    "card.relic_level": "{tier} · Haltbarkeit {cur}/3",
+    "card.relic_battle_start": "Zu Kampfbeginn",
     "card.bonus": "Bonus",
     "card.sub_line": "{mains}  ·  Ø Eff. {eff}",
     "card.stats_breakdown": "Basis + Boni",
@@ -485,7 +484,6 @@ STRINGS: dict[str, str] = {
     "card_stat.ACC": "ACC",
 
     # -- Card labels ---------------------------------------------
-    "card.focus": "Fokus:",
     "card.defense": "Def {n}",
 
     # -- Artifact labels -----------------------------------------
@@ -498,7 +496,6 @@ STRINGS: dict[str, str] = {
     "ui.artifact": "Artefakt",
     "ui.artifacts_title": "Artefakte",
     "ui.rune_id": "Rune ID",
-    "ui.artifact_id": "Artefakt ID",
     "ui.focus": "Fokus",
     "ui.current_on": "aktuell auf: {owner}",
     "ui.slot": "Slot",
@@ -507,8 +504,6 @@ STRINGS: dict[str, str] = {
     "picker.clear": "Auswahl leeren",
     "picker.remove": "{name} entfernen",
     "ui.prefix": "Prefix",
-    "ui.subs": "Subs",
-    "ui.rolls": "Rolls {n}",
     "ui.class_short": "Kl.",
 
     # -- Update dialog -------------------------------------------
@@ -806,9 +801,6 @@ STRINGS: dict[str, str] = {
     "overview.hero_max": "Hero max (Grind/Gem): {eff}%",
     "overview.legend_max": "Legend max (Grind/Gem): {eff}%",
     "tooltip.ancient": "Antik",
-    "overview.slot_left": "Links",
-    "overview.slot_right": "Rechts",
-    "overview.mainstat": "Mainstat:",
 
     # -- Monster collection --------------------------------------
     "collection.no_import": "Bitte zuerst einen Account importieren.",
@@ -831,13 +823,6 @@ STRINGS: dict[str, str] = {
     "collection.filter_missing_skillups": "Fehlende Skill-Ups",
     "collection.skill_level": "{current} / {max}",
     "collection.skill_max": "MAX",
-    "collection.detail_skills": "Skills",
-    "collection.detail_runes": "Runen",
-    "collection.detail_tab_pve": "PvE",
-    "collection.detail_tab_siege": "Siege",
-    "collection.detail_tab_rta": "RTA",
-    "collection.detail_slot": "S{n}",
-    "collection.detail_rune_empty": "leer",
     "collection.detail_team_memberships": "Teams",
     "collection.detail_form_title": "Form {index}",
 

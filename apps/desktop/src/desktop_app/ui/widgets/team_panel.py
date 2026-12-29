@@ -37,6 +37,53 @@ def _label(text: str, name: str = "", align: Qt.AlignmentFlag = Qt.AlignLeft) ->
     return label
 
 
+STATS = ("HP", "ATK", "DEF", "SPD", "CR", "CD", "RES", "ACC")
+
+
+def label_style() -> str:
+    """Texts, set chips and stat tiles as in the team panels."""
+    c = _theme.C
+    return (
+        f"QLabel#panelTitle {{ font-size: 14pt; font-weight: 700; }}"
+        f"QLabel#monsterName {{ font-size: 13.5pt; font-weight: 700; }}"
+        f"QLabel#bigValue {{ font-size: 13.5pt; font-weight: 700; }}"
+        f"QLabel#dim {{ color: {c['text_dim']}; }}"
+        f"QLabel#dimSmall {{ color: {c['text_dim']}; font-size: 9.5pt; }}"
+        f"QLabel#bold {{ font-weight: 700; }}"
+        f"QFrame#setChip {{ background: transparent; border: none; }}"
+        f"QFrame#setChip QLabel {{ font-weight: 600; font-size: 10.5pt; }}"
+        f"QFrame#setChip[active=\"false\"] QLabel {{ color: {c['text_disabled']}; }}"
+        f"QLabel#mainChip {{ background: {c['bg_input']}; border-radius: {dp(6)}px; padding: {dp(2)}px {dp(8)}px;"
+        f" font-weight: 600; font-size: 10.5pt; }}"
+        f"QFrame#statTile {{ background: {c['bg_input']}; border: 1px solid {c['bg_input']}; border-radius: {dp(8)}px; }}"
+        f"QFrame#spdTile {{ background: {c['accent_bg']}; border: 1px solid {c['accent']}; border-radius: {dp(8)}px; }}"
+        f"QLabel#statKey {{ color: {c['stat_key_color']}; font-size: 9.5pt; }}"
+        f"QLabel#statTotal {{ font-size: 13pt; font-weight: 700; }}"
+        f"QLabel#statBonus {{ color: {c['stat_bonus_color']}; font-size: 9.5pt; }}"
+    )
+
+
+class StatTile(QFrame):
+    """One stat: total, and what runes and artifacts add to the base value."""
+
+    def __init__(self, stat: str):
+        super().__init__()
+        self._stat = stat
+        self.setObjectName("spdTile" if stat == "SPD" else "statTile")
+        grid = QGridLayout(self)
+        grid.setContentsMargins(dp(7), dp(5), dp(7), dp(5))
+        grid.setHorizontalSpacing(dp(4))
+        grid.setVerticalSpacing(0)
+        self._total, self._bonus = _label("", "statTotal"), _label("", "statBonus", Qt.AlignRight)
+        grid.addWidget(_label(_card_stat_label(stat), "statKey"), 0, 0)
+        grid.addWidget(self._bonus, 0, 1)
+        grid.addWidget(self._total, 1, 0, 1, 2)
+
+    def set_value(self, total: int, base: int) -> None:
+        self._total.setText(_number(self._stat, total))
+        self._bonus.setText(_number(self._stat, total - base, "+"))
+
+
 class _MonsterColumn(QFrame):
     def __init__(self, data: tuple, assets_dir: Path, skills: list, leader: bool):
         super().__init__()
@@ -84,9 +131,8 @@ class _MonsterColumn(QFrame):
         for stat in ("SPD", "HP"):
             self._compact_values[stat].setText(_number(stat, self.value(stat)))
         if self._detail is not None:
-            for stat, (total, bonus) in self._tile_values.items():
-                total.setText(_number(stat, self.value(stat)))
-                bonus.setText(_number(stat, self.value(stat) - int(self._stats.get(stat, {}).get("base", 0)), "+"))
+            for stat, tile in zip(STATS, self._tiles):
+                tile.set_value(self.value(stat), int(self._stats.get(stat, {}).get("base", 0)))
 
     def _sets(self) -> List[QFrame]:
         chips = _set_chips(self.runes, self._assets_dir)
@@ -209,21 +255,7 @@ class _MonsterColumn(QFrame):
         info.addStretch(1)
         col.addLayout(self._top)
 
-        self._tiles: List[QFrame] = []
-        self._tile_values: Dict[str, Tuple[QLabel, QLabel]] = {}
-        for stat in ("HP", "ATK", "DEF", "SPD", "CR", "CD", "RES", "ACC"):
-            tile = QFrame()
-            tile.setObjectName("spdTile" if stat == "SPD" else "statTile")
-            grid = QGridLayout(tile)
-            grid.setContentsMargins(dp(7), dp(5), dp(7), dp(5))
-            grid.setHorizontalSpacing(dp(4))
-            grid.setVerticalSpacing(0)
-            total, bonus = _label("", "statTotal"), _label("", "statBonus", Qt.AlignRight)
-            grid.addWidget(_label(_card_stat_label(stat), "statKey"), 0, 0)
-            grid.addWidget(bonus, 0, 1)
-            grid.addWidget(total, 1, 0, 1, 2)
-            self._tiles.append(tile)
-            self._tile_values[stat] = (total, bonus)
+        self._tiles = [StatTile(stat) for stat in STATS]
         self._tile_grid = QGridLayout()
         self._tile_grid.setSpacing(dp(6))
         col.addLayout(self._tile_grid)
@@ -285,22 +317,7 @@ class TeamPanel(QFrame):
         c = _theme.C
         self.setStyleSheet(
             f"QFrame#teamPanel {{ background: {c['bg_mid']}; border: 1px solid {c['border']}; border-radius: {dp(13)}px; }}"
-            f"QLabel#panelTitle {{ font-size: 14pt; font-weight: 700; }}"
-            f"QLabel#monsterName {{ font-size: 13.5pt; font-weight: 700; }}"
-            f"QLabel#bigValue {{ font-size: 13.5pt; font-weight: 700; }}"
-            f"QLabel#dim {{ color: {c['text_dim']}; }}"
-            f"QLabel#dimSmall {{ color: {c['text_dim']}; font-size: 9.5pt; }}"
-            f"QLabel#bold {{ font-weight: 700; }}"
-            f"QFrame#setChip {{ background: transparent; border: none; }}"
-            f"QFrame#setChip QLabel {{ font-weight: 600; font-size: 10.5pt; }}"
-            f"QFrame#setChip[active=\"false\"] QLabel {{ color: {c['text_disabled']}; }}"
-            f"QLabel#mainChip {{ background: {c['bg_input']}; border-radius: {dp(6)}px; padding: {dp(2)}px {dp(8)}px;"
-            f" font-weight: 600; font-size: 10.5pt; }}"
-            f"QFrame#statTile {{ background: {c['bg_input']}; border: 1px solid {c['bg_input']}; border-radius: {dp(8)}px; }}"
-            f"QFrame#spdTile {{ background: {c['accent_bg']}; border: 1px solid {c['accent']}; border-radius: {dp(8)}px; }}"
-            f"QLabel#statKey {{ color: {c['stat_key_color']}; font-size: 9.5pt; }}"
-            f"QLabel#statTotal {{ font-size: 13pt; font-weight: 700; }}"
-            f"QLabel#statBonus {{ color: {c['stat_bonus_color']}; font-size: 9.5pt; }}"
+            + label_style() +
             f"QPushButton#fold {{ background: transparent; border: none; color: {c['text_dim']}; padding: 0; font-size: 13pt;"
             f" min-width: {dp(28)}px; min-height: {dp(28)}px; border-radius: {dp(14)}px; }}"
             f"QPushButton#fold:hover, QPushButton#fold:focus {{ background: {c['card_bg']}; color: {c['text']}; }}"

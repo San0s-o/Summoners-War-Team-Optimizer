@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -22,26 +21,14 @@ from PySide6.QtWidgets import (
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui import theme as _theme
-from desktop_app.ui.siege_cards_widget import SiegeDefCardsWidget, lead_text
-from desktop_app.ui.widgets.def_board import ActionBar, DefBoard, ToggleSwitch
-from desktop_app.ui.widgets.selection_combos import _UnitSearchComboBox
-from desktop_app.ui.widgets.close_button import close_icon
+from desktop_app.ui.siege_cards_widget import SiegeDefCardsWidget
+from desktop_app.ui.widgets.def_board import ActionBar, DefBoard, DefCard, ToggleSwitch
+from desktop_app.ui.widgets.selection_combos import _NoScrollComboBox, _UnitSearchComboBox
 from desktop_app.ui.widgets.rta_order_grid import RtaOrderGrid
 from desktop_app.ui.widgets.unit_build_editor_widget import SegmentedChoice
-from desktop_app.ui.widgets.unit_slot_card import UnitSlotCard
-from desktop_app.ui.main_window_sections.off_optimizer_actions import (
-    on_edit_presets as _off_on_edit_presets,
-    on_optimize as _off_on_optimize,
-)
+from desktop_app.ui.main_window_sections import off_optimizer_actions as off
+from desktop_app.ui.main_window_sections.optimizer_context import lead_pill_text
 from desktop_app.services.cloud_learning_service import delete_saved_optimization
-
-
-def _add_clear_action(cmb: _UnitSearchComboBox) -> None:
-    le = cmb.lineEdit()
-    if le is not None:
-        act = le.addAction(close_icon(), QLineEdit.TrailingPosition)
-        act.setToolTip(tr("tooltip.clear_slot"))
-        act.triggered.connect(lambda checked=False, c=cmb: c.clear_selection())
 
 
 # ── shared toolbar styles ────────────────────────────────────
@@ -161,14 +148,6 @@ def new_unit_search_combo(window, min_width: int = 300) -> _UnitSearchComboBox:
     return cmb
 
 
-def _guild_lead_text(window, uid: int) -> str:
-    unit = window.account.units_by_id.get(int(uid)) if window.account else None
-    lead = window.monster_db.leader_skill_for(unit.unit_master_id) if unit else None
-    if lead is None or lead.area not in ("General", "Guild"):
-        return ""
-    return lead_text(lead)
-
-
 def _master_id(window, uid: int) -> int:
     unit = window.account.units_by_id.get(int(uid)) if window.account else None
     return int(unit.unit_master_id) if unit else 0
@@ -203,7 +182,7 @@ def _init_def_builder(window, mode: str, page: QWidget, count: int, with_checks:
     setattr(window, f"{mode}_team_combos", rows)
     # In a guild war def the same monster may not appear twice at all, in siege only the same copy is a clash.
     board = DefBoard(
-        rows, checks, lead_fn=lambda uid: _guild_lead_text(window, uid),
+        rows, checks, lead_fn=lambda uid: lead_pill_text(window, uid, "siege"),
         twin_key=(lambda uid: uid) if mode == "siege" else (lambda uid: _master_id(window, uid)),
         name_fn=lambda uid: window.monster_db.name_for(_master_id(window, uid)),
     )
@@ -383,76 +362,57 @@ def init_rta_builder_ui(window) -> None:
 
 
 def init_off_optimizer_builder_ui(window) -> None:
-    from desktop_app.ui.main_window_sections.off_optimizer_actions import restore_state
-
     v = QVBoxLayout(window.tab_off_optimizer_builder)
     v.setContentsMargins(dp(16), dp(14), dp(16), dp(12))
-    v.setSpacing(dp(10))
+    v.setSpacing(dp(12))
     window.off_optimizer_turn_effects = {}
     window.off_optimizer_speed_lead_uid = 0
     window.off_optimizer_speed_lead_pct = 0
 
-    select_layout = QHBoxLayout()
-    select_layout.setSpacing(dp(12))
-    v.addLayout(select_layout)
-    window.off_optimizer_combos = []
     window._unit_combo_registration_tab = "off_optimizer"
     try:
-        for s in range(4):
-            cmb = new_unit_search_combo(window)
-            _add_clear_action(cmb)
-            card = UnitSlotCard(cmb)
-            card.setFixedHeight(dp(68))
-            card.setMaximumWidth(dp(380))
-            select_layout.addWidget(card, 1)
-            window.off_optimizer_combos.append(cmb)
+        window.off_optimizer_combos = [new_unit_search_combo(window, min_width=0) for _ in range(4)]
     finally:
         window._unit_combo_registration_tab = ""
-    select_layout.addStretch(0)
-    btn_row = QHBoxLayout()
-    btn_row.setSpacing(dp(8))
-    v.addLayout(btn_row)
+    v.addWidget(off.init_deck_picker(window))
+    window.off_team = DefCard(0, window.off_optimizer_combos, None, vertical=False)
+    window.off_team.removed.connect(lambda: off.set_units(window, []))
+    for cmb in window.off_optimizer_combos:
+        cmb.field_synced.connect(lambda: off.refresh_team(window))
+    v.addWidget(window.off_team)
+
+    window.lbl_off_optimizer_validate = QLabel("—")
+    window.lbl_off_optimizer_validate.setStyleSheet(_status_lbl_style())
+    window.lbl_off_optimizer_validate.setWordWrap(True)
 
     window.btn_edit_presets_off_optimizer = QPushButton(tr("btn.builds"))
     window.btn_edit_presets_off_optimizer.setEnabled(False)
-    window.btn_edit_presets_off_optimizer.clicked.connect(lambda: _off_on_edit_presets(window))
-    btn_row.addWidget(window.btn_edit_presets_off_optimizer)
+    window.btn_edit_presets_off_optimizer.setToolTip(tr("tooltip.builds"))
+    window.btn_edit_presets_off_optimizer.clicked.connect(lambda: off.on_edit_presets(window))
 
-    btn_row.addWidget(_vsep())
-
-    window.btn_optimize_off_optimizer = QPushButton(tr("btn.optimize"))
-    window.btn_optimize_off_optimizer.setEnabled(False)
-    window.btn_optimize_off_optimizer.setProperty("primary", True)
-    window.btn_optimize_off_optimizer.clicked.connect(lambda: _off_on_optimize(window))
-    btn_row.addWidget(window.btn_optimize_off_optimizer)
-
-    window.combo_off_optimizer_strategy = QComboBox()
+    window.combo_off_optimizer_strategy = _NoScrollComboBox()
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_first_turn"), "first_turn")
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_boosted"), "boosted_damage")
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_second_turn"), "second_turn")
     window.combo_workers_off_optimizer = QComboBox()
     window.lbl_off_optimizer_workers = QLabel(tr("label.workers"))  # hidden with its combo outside "Maximum"
     window._populate_worker_combo(window.combo_workers_off_optimizer)
-    window.combo_quality_profile_off_optimizer = QComboBox()
-    window.combo_quality_profile_off_optimizer.addItem(tr("profile.smart"), "gpu_combo")
-    window.combo_quality_profile_off_optimizer.addItem(tr("profile.maximum"), "max_quality")
-    idx_gpu = window.combo_quality_profile_off_optimizer.findData("gpu_combo")
-    window.combo_quality_profile_off_optimizer.setCurrentIndex(idx_gpu if idx_gpu >= 0 else 0)
+    window.combo_quality_profile_off_optimizer = SegmentedChoice(
+        [(tr("profile.smart"), "gpu_combo"), (tr("profile.maximum"), "max_quality")])
     window.combo_quality_profile_off_optimizer.currentIndexChanged.connect(window._sync_worker_controls)
-    v.insertWidget(0, _make_settings_frame(
-        tr("off.label_strategy"), window.combo_off_optimizer_strategy,
-        tr("label.mode"), window.combo_quality_profile_off_optimizer,
-        window.lbl_off_optimizer_workers, window.combo_workers_off_optimizer,
-    ), 0, Qt.AlignLeft)
-    from desktop_app.ui.main_window_sections.off_optimizer_actions import init_deck_picker
-    v.insertWidget(0, init_deck_picker(window))
-    window._sync_worker_controls()
 
-    btn_row.addStretch(1)
-    window.lbl_off_optimizer_validate = QLabel("—")
-    window.lbl_off_optimizer_validate.setStyleSheet(_status_lbl_style())
-    window.lbl_off_optimizer_validate.setWordWrap(True)
-    v.addWidget(window.lbl_off_optimizer_validate)
+    window.btn_optimize_off_optimizer = QPushButton(tr("btn.optimize"))
+    window.btn_optimize_off_optimizer.setEnabled(False)
+    window.btn_optimize_off_optimizer.setProperty("primary", True)
+    window.btn_optimize_off_optimizer.setStyleSheet(f"font-size: 13pt; padding: {dp(9)}px {dp(22)}px;")
+    window.btn_optimize_off_optimizer.clicked.connect(lambda: off.on_optimize(window))
+    window._sync_worker_controls()
+    v.addWidget(ActionBar(window.lbl_off_optimizer_validate, [
+        _make_settings_frame(tr("off.label_strategy"), window.combo_off_optimizer_strategy),
+        window.btn_edit_presets_off_optimizer,
+        _make_settings_frame(window.lbl_off_optimizer_workers, window.combo_workers_off_optimizer,
+                             tr("label.mode"), window.combo_quality_profile_off_optimizer),
+    ], window.btn_optimize_off_optimizer))
 
     window.off_optimizer_tune = None
     window.off_optimizer_opening = QLabel()
@@ -468,7 +428,7 @@ def init_off_optimizer_builder_ui(window) -> None:
     # Shows the last optimization result right in the builder tab.
     window.off_optimizer_result_cards = SiegeDefCardsWidget()
     v.addWidget(window.off_optimizer_result_cards, 1)
-    restore_state(window)
+    off.restore_state(window)
 
 
 def saved_opt_widgets(window, mode: str):

@@ -79,7 +79,7 @@ def test_loading_a_deck_folds_the_list_and_keeps_the_content(app, tmp_path):
 
 def test_four_monsters_switch_to_arena_but_keep_an_arena_defense(app, tmp_path):
     w = _window(tmp_path)
-    off._set_units(w, [1, 2, 3, 4])
+    off.set_units(w, [1, 2, 3, 4])
     off._units_for_action(w)
     assert w.off_content == "arena_off"
     off.set_content(w, "arena_def")

@@ -69,14 +69,15 @@ class ToggleSwitch(QCheckBox):
 class DefCard(QFrame):
     removed = Signal()
 
-    def __init__(self, number: int, combos: List[_UnitSearchComboBox], check: Optional[QCheckBox]):
+    def __init__(self, number: int, combos: List[_UnitSearchComboBox], check: Optional[QCheckBox], vertical: bool = True):
+        """*number* 0 is the single team of the off optimizer."""
         super().__init__()
         self.setObjectName("defCard")
         self.number = number
         self.combos = combos
         self.check = check
         self.opened = False  # added by the user, stays visible while it is still empty
-        self.slots = [UnitSlotCard(cmb, vertical=True) for cmb in combos]
+        self.slots = [UnitSlotCard(cmb, vertical=vertical) for cmb in combos]
 
         root = QVBoxLayout(self)
         root.setContentsMargins(dp(12), dp(9), dp(12), dp(12))
@@ -114,9 +115,9 @@ class DefCard(QFrame):
         return self.check is None or self.check.isChecked()
 
     def retranslate(self) -> None:
-        self.title.setText(tr("label.defense", n=self.number))
+        self.title.setText(tr("label.defense", n=self.number) if self.number else tr("label.team"))
         self.paused.setText(tr("builder.paused"))
-        self.remove_button.setToolTip(tr("tooltip.clear_defense"))
+        self.remove_button.setToolTip(tr("tooltip.clear_defense" if self.number else "tooltip.clear_team"))
         self.combos[0].setToolTip(tr("tooltip.team_slot_leader"))
         if self.check is not None:
             self.check.setToolTip(tr("tooltip.siege_optimize_check"))

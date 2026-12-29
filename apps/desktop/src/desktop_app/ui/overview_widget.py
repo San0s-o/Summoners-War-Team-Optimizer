@@ -16,11 +16,6 @@ from PySide6.QtCharts import (
 
 from desktop_app.domain.models import AccountData, Rune, Artifact
 from desktop_app.domain.presets import SET_NAMES, EFFECT_ID_TO_MAINSTAT_KEY
-from desktop_app.domain.artifact_effects import (
-    artifact_rank_label,
-    artifact_effect_text,
-    ARTIFACT_MAIN_FOCUS_BY_EFFECT_ID,
-)
 from desktop_app.domain.rune_quality import (
     relevant_runes,
 )
@@ -33,7 +28,7 @@ from desktop_app.services.overview_analytics import (
 )
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
-from desktop_app.ui.siege_cards_widget import _ASSETS, _rune_rich_tooltip, _rune_set_icon_cached
+from desktop_app.ui.siege_cards_widget import _ASSETS, _artifact_rich_tooltip, _rune_rich_tooltip, _rune_set_icon_cached
 
 # -- colours (from active theme) -----------------------------
 from desktop_app.ui import theme as _theme
@@ -313,63 +308,6 @@ def _mainstat_key(eff_id: int) -> str:
     return EFFECT_ID_TO_MAINSTAT_KEY.get(int(eff_id or 0), f"Eff {int(eff_id or 0)}")
 
 
-def _artifact_mainstat_label(eff_id: int, value: Any) -> str:
-    focus = ARTIFACT_MAIN_FOCUS_BY_EFFECT_ID.get(int(eff_id or 0))
-    if focus:
-        try:
-            v = float(value)
-            val = str(int(v)) if abs(v - int(v)) < 1e-9 else f"{v:.2f}".rstrip("0").rstrip(".")
-        except Exception:
-            val = str(value)
-        return f"{focus} +{val}"
-    return artifact_effect_text(int(eff_id or 0), value, fallback_prefix="Effekt")
-
-
-
-_GEM_COLOR = "#1abc9c"  # teal for gem-swapped subs
-
-
-def _artifact_detail_text(art: Artifact, idx: int, eff: float) -> str:
-    slot_name = tr("overview.slot_left") if int(art.slot or 0) == 1 else tr("overview.slot_right") if int(art.slot or 0) == 2 else f"Slot {int(art.slot or 0)}"
-    type_name = (
-        tr("art_opt.type_attribute") if int(art.type_ or 0) == 1
-        else tr("art_opt.type_type") if int(art.type_ or 0) == 2
-        else f"{tr('artifact.type')} {int(art.type_ or 0)}"
-    )
-    base_rank = int(getattr(art, "original_rank", 0) or 0)
-    if base_rank <= 0:
-        base_rank = int(art.rank or 0)
-    quality = artifact_rank_label(base_rank, fallback_prefix="Rank")
-    lines = [
-        f"{tr('overview.rank', idx=idx + 1)} | {tr('overview.efficiency')} {eff:.2f}%",
-        f"{tr('ui.artifact_id')}: {int(art.artifact_id or 0)}",
-        f"{tr('overview.quality')} {quality} | +{int(art.level or 0)}",
-    ]
-    if art.pri_effect and len(art.pri_effect) >= 2:
-        lines.append(f"{tr('overview.mainstat')} {_artifact_mainstat_label(int(art.pri_effect[0] or 0), art.pri_effect[1])}")
-    if art.sec_effects:
-        lines.append(f"<b>{tr('ui.subs')}:</b>")
-        for sec in art.sec_effects:
-            if not sec:
-                continue
-            eff_id = int(sec[0] or 0)
-            val = sec[1] if len(sec) > 1 else 0
-            upgrades = int(sec[2] or 0) if len(sec) > 2 else 0
-            # Artifact export payload keeps conversion metadata in trailing fields.
-            # Non-zero values indicate a transformed/changed substat and should be highlighted
-            # analogous to rune gem-swaps.
-            converted_flag = (
-                (int(sec[3] or 0) > 0 if len(sec) > 3 else False)
-                or (int(sec[4] or 0) > 0 if len(sec) > 4 else False)
-            )
-            text = f"{artifact_effect_text(eff_id, val, fallback_prefix='Effekt')} ({tr('ui.rolls', n=upgrades)})"
-            if converted_flag:
-                lines.append(f'<span style="color:{_GEM_COLOR}">&nbsp;&bull;&nbsp;{text}</span>')
-            else:
-                lines.append(f"&nbsp;&bull;&nbsp;{text}")
-    return "<br>".join(lines)
-
-
 def _rune_curve_tooltip(item: Tuple[float, Any], idx: int, series_name: str) -> str:
     _eff, payload = item
     rune, eff_curr, eff_hero, eff_legend = payload
@@ -394,7 +332,11 @@ def _rune_curve_tooltip(item: Tuple[float, Any], idx: int, series_name: str) -> 
 
 def _artifact_curve_tooltip(item: Tuple[float, Any], idx: int, series_name: str) -> str:
     eff, art = item
-    return f"<b>{series_name}</b><br>{_artifact_detail_text(art, idx, eff)}"
+    footer = (
+        f"<span style='color:{_theme.C['text_dim']}; font-size:9pt'>{tr('overview.rank', idx=idx + 1)}"
+        f" · {tr('overview.efficiency')}</span><br><span style='font-size:12pt; font-weight:700'>{eff:.1f}%</span>"
+    )
+    return _artifact_rich_tooltip(art, footer)
 
 
 class _IndexedLineChartView(QChartView):

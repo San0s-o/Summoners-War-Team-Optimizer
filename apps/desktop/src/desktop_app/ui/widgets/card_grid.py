@@ -172,20 +172,6 @@ def draw_card_frame(p: QPainter, rect: QRect, accent: QColor, hovered: bool) -> 
     return r.adjusted(pad + dp(4), pad, -pad, -pad)
 
 
-def draw_badge(p: QPainter, rect: QRectF, icon: QIcon, ring: QColor, icon_scale: float = 0.66) -> None:
-    """Rounded square with a coloured ring and a centred icon (rune set glyph / artifact)."""
-    c = _theme.C
-    path = QPainterPath()
-    path.addRoundedRect(rect, dp(8), dp(8))
-    p.fillPath(path, QColor(c["bg_input"]))
-    if not icon.isNull():
-        side = rect.width() * icon_scale
-        target = QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side)
-        p.drawPixmap(target.toRect(), icon.pixmap(QSize(int(side * 2), int(side * 2))))
-    p.setPen(QPen(ring, 1.5))
-    p.drawPath(path)
-
-
 def draw_portrait(p: QPainter, rect: QRectF, icon: QIcon) -> None:
     path = QPainterPath()
     path.addRoundedRect(rect, dp(5), dp(5))
@@ -204,7 +190,7 @@ def draw_text(p: QPainter, rect: QRectF, text: str, f: QFont, colour: QColor,
     p.setPen(colour)
     fm = QFontMetrics(f)
     shown = fm.elidedText(text, Qt.ElideRight, int(rect.width()))
-    p.drawText(rect, int(align), shown)
+    p.drawText(rect, int(align) | Qt.TextDontClip.value, shown)  # rows are lower than the font, keep the descenders
     return float(fm.horizontalAdvance(shown))
 
 

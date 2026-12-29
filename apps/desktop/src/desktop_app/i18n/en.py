@@ -142,6 +142,7 @@ STRINGS: dict[str, str] = {
     "tooltip.siege_optimize_check": "On: this def gets optimized. Off: it stays as it is.",
     "tooltip.clear_slot": "Clear this slot",
     "tooltip.clear_defense": "Clear entire defense",
+    "tooltip.clear_team": "Clear the whole team",
     "tooltip.builds": "Edit build presets (rune sets, main stats, sub stats)",
     "tooltip.siege_block_excluded": "Runes and artifacts of monsters in paused defs stay where they are and are not available to the optimizer.",
     "chk.siege_block_excluded": "Lock gear of paused defs",
@@ -219,7 +220,6 @@ STRINGS: dict[str, str] = {
     "rune_opt.col.legend_max_eff": "Max eff (Legend)",
     "rune_opt.col.hero_potential": "Hero Potential",
     "rune_opt.col.legend_potential": "Legend Potential",
-    "rune_opt.gem_grind_status": "Gems: {gems} | Grinds: {grinds}",
     "rune_opt.quality_ancient": "{quality} (Ancient)",
     "rune_opt.filter_reset": "Reset",
     "rune_opt.filter_inventory": "Inventory only",
@@ -403,8 +403,7 @@ STRINGS: dict[str, str] = {
     "card.relic_name": "+{level} {group} relic",
     "card.no_relic": "No relic engraved",
     "card.leader": "Their leader skill applies to this team.",
-    "card.relic_battle_start": "Applies at battle start; currently reached: {pct}%",
-    "card.relic_level": "{tier} · durability {cur}/3",
+    "card.relic_battle_start": "At battle start",
     "card.bonus": "Bonus",
     "card.sub_line": "{mains}  ·  Avg eff {eff}",
     "card.stats_breakdown": "Base + bonuses",
@@ -494,7 +493,6 @@ STRINGS: dict[str, str] = {
     "ui.artifact": "Artifact",
     "ui.artifacts_title": "Artifacts",
     "ui.rune_id": "Rune ID",
-    "ui.artifact_id": "Artifact ID",
     "ui.focus": "Focus",
     "ui.current_on": "currently on: {owner}",
     "ui.slot": "Slot",
@@ -503,8 +501,6 @@ STRINGS: dict[str, str] = {
     "picker.clear": "Clear selection",
     "picker.remove": "Remove {name}",
     "ui.prefix": "Prefix",
-    "ui.subs": "Subs",
-    "ui.rolls": "Rolls {n}",
     "ui.class_short": "Cls.",
 
     # -- Update dialog -------------------------------------------
@@ -799,9 +795,6 @@ STRINGS: dict[str, str] = {
     "overview.hero_max": "Hero max (Grind/Gem): {eff}%",
     "overview.legend_max": "Legend max (Grind/Gem): {eff}%",
     "tooltip.ancient": "Ancient",
-    "overview.slot_left": "Left",
-    "overview.slot_right": "Right",
-    "overview.mainstat": "Main stat:",
 
     # -- Monster collection --------------------------------------
     "collection.no_import": "Please import an account first.",
@@ -824,13 +817,6 @@ STRINGS: dict[str, str] = {
     "collection.filter_missing_skillups": "Missing skill-ups",
     "collection.skill_level": "{current} / {max}",
     "collection.skill_max": "MAX",
-    "collection.detail_skills": "Skills",
-    "collection.detail_runes": "Runes",
-    "collection.detail_tab_pve": "PvE",
-    "collection.detail_tab_siege": "Siege",
-    "collection.detail_tab_rta": "RTA",
-    "collection.detail_slot": "S{n}",
-    "collection.detail_rune_empty": "empty",
     "collection.detail_team_memberships": "Teams",
     "collection.detail_form_title": "Form {index}",
 
@@ -839,7 +825,6 @@ STRINGS: dict[str, str] = {
     "rta.no_lead": "No lead",
 
     # -- Siege cards ---------------------------------------------
-    "card.focus": "Focus:",
     "card.defense": "Def {n}",
 
     # -- RTA validation messages ---------------------------------

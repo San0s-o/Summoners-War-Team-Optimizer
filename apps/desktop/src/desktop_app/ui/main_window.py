@@ -436,7 +436,7 @@ class MainWindow(QMainWindow):
         self.lbl_status = QLabel()
         self.lbl_status.setObjectName("workspaceStatus")
         self.lbl_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.lbl_status.setMaximumWidth(dp(275))
+        self.lbl_status.setMaximumWidth(dp(340))
         self._set_workspace_account_source(None)
         header.addWidget(self.lbl_status)
         self.btn_import = QPushButton(tr("main.import_btn"))

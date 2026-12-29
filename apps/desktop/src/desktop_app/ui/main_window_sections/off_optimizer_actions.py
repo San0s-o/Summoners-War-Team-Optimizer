@@ -211,7 +211,7 @@ def restore_state(window) -> None:
         if not path.exists():
             return
         raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-        _set_units(window, [int(uid) for uid in list(raw.get("unit_ids") or [])[:4] if int(uid or 0) > 0])
+        set_units(window, [int(uid) for uid in list(raw.get("unit_ids") or [])[:4] if int(uid or 0) > 0])
         # Files written before the content tiles only know the pool.
         pool = str(raw.get("pool_mode") or "siege")
         set_content(window, str(raw.get("content") or f"{pool}_off"))
@@ -227,11 +227,12 @@ def restore_state(window) -> None:
             if ui > 0 and isinstance(cfg, dict):
                 effects[int(ui)] = dict(cfg)
         window.off_optimizer_turn_effects = effects
+        refresh_team(window)
     except Exception:
         return
 
 
-def _set_units(window, ids: List[int]) -> None:
+def set_units(window, ids: List[int]) -> None:
     for idx, cmb in enumerate(list(getattr(window, "off_optimizer_combos", []) or [])[:4]):
         uid = int(ids[idx]) if idx < len(ids) else 0
         pos = cmb.findData(uid)
@@ -307,6 +308,19 @@ def init_deck_picker(window) -> QWidget:
     return box
 
 
+def refresh_team(window) -> None:
+    """Header of the team card: the leader skill that counts for the chosen content."""
+    card = getattr(window, "off_team", None)
+    if card is None:  # the content is chosen before the card exists
+        return
+    ids = card.unit_ids()
+    leader, pct = window.off_optimizer_speed_lead_uid, window.off_optimizer_speed_lead_pct
+    if leader not in ids:
+        leader, pct = (ids[0] if ids else 0), 0
+    lead = tr("builder.lead", stat=tr("card_stat.SPD"), n=pct) if pct else ctx.lead_pill_text(window, leader, window.off_pool_mode)
+    card.refresh(lead, "")
+
+
 def set_content(window, content: str) -> None:
     """Choose the content tile; it decides which equipment and leader skills count."""
     window.off_content = content if content in _POOL_BY_CONTENT else _DEFAULT_CONTENT
@@ -318,6 +332,7 @@ def set_content(window, content: str) -> None:
         cmb.rune_mode = window.off_pool_mode
         if id(cmb) in filled:  # keeps the monster, refreshes the speed shown for it
             window._populate_combo_with_units(cmb)
+    refresh_team(window)
 
 
 def _on_content_tile(window, content: str) -> None:
@@ -382,7 +397,7 @@ def _deck_icon(window, ids: List[int]) -> Tuple[QIcon, QSize]:
 
 
 def _load_deck(window, seq: int, ids: List[int]) -> None:
-    _set_units(window, ids)
+    set_units(window, ids)
     window.lbl_off_optimizer_validate.setText(
         tr("off.deck_loaded", n=seq, names=", ".join(_short_name(window, u) for u in ids)))
     window.off_decks_open = False  # fold the list away so the results get the room
@@ -440,6 +455,7 @@ def on_edit_presets(window) -> None:
     window.off_optimizer_speed_lead_pct = int(lead_pcts[0]) if lead_pcts else 0
     effect_lists = dlg.team_turn_effects_by_lists()
     window.off_optimizer_turn_effects = dict(effect_lists[0]) if effect_lists else {}
+    refresh_team(window)
     save_state(window)
     show_toast(window, tr("dlg.builds_saved_title"), "success")
 

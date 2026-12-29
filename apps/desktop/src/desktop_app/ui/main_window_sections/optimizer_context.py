@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Set, Tuple
 
 from desktop_app.domain.artifact_effects import artifact_effect_is_legacy
 from desktop_app.i18n import tr
+from desktop_app.ui.siege_cards_widget import lead_text
 
 
 _ARTIFACT_HINT_CACHE_VERSION = "2026-02-19.2"
@@ -327,6 +328,13 @@ def effect_capabilities_by_unit(window, unit_ids: List[int]) -> Dict[int, Dict[s
 def lead_areas_for_pool(pool_mode: str) -> Tuple[str, ...]:
     """Leader-skill areas active in a pool: Arena leads only work in Arena, Guild leads in Siege/WGB."""
     return ("Arena", "General") if str(pool_mode or "").strip().lower() == "arena" else ("Guild", "General")
+
+
+def lead_pill_text(window, uid: int, pool_mode: str) -> str:
+    """"Lead SPD +24 %" for the team's leader, empty if the skill does nothing in this pool."""
+    unit = window.account.units_by_id.get(int(uid)) if window.account else None
+    lead = window.monster_db.leader_skill_for(unit.unit_master_id) if unit else None
+    return lead_text(lead) if lead is not None and lead.area in lead_areas_for_pool(pool_mode) else ""
 
 
 def speed_leader_bonus_map(

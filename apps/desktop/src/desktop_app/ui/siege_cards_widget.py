@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import math
+import re
 import weakref
 from functools import lru_cache
 from pathlib import Path
 from typing import ClassVar, List, Dict, Optional, Tuple, Any
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame,
@@ -20,7 +21,6 @@ from desktop_app.domain.presets import EFFECT_ID_TO_MAINSTAT_KEY, INTANGIBLE_SET
 from desktop_app.domain.artifact_effects import (
     ARTIFACT_MAIN_FOCUS_BY_EFFECT_ID,
     artifact_effect_text,
-    artifact_rank_label,
 )
 from desktop_app.domain.rune_quality import rune_quality_class, rune_quality_tier_key
 from desktop_app.engine.efficiency import rune_efficiency
@@ -94,8 +94,32 @@ def _rune_stat_parts(eff_id: int, value: int) -> Tuple[str, str]:
     return (name if not name.startswith("card_stat.") else key.rstrip("%")), f"+{value}{'%' if key in _PCT_KEYS else ''}"
 
 
+@lru_cache(maxsize=256)
+def _icon_html(icon: QIcon, px: int) -> str:
+    """The icon as an <img>, rich text can't show a QIcon."""
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.WriteOnly)
+    icon.pixmap(px * 2, px * 2).save(buffer, "PNG")
+    return f"<img src='data:image/png;base64,{bytes(data.toBase64()).decode()}' width='{px}' height='{px}'>"
+
+
+def _tooltip_head(img: str, title: str, sub: str, tier_text: str, colour: str, level: int, main: str) -> str:
+    """Same head for runes, artifacts and relics: icon, name and quality, level on the right, big main stat."""
+    return (
+        "<table cellspacing='0' cellpadding='0' width='100%'><tr>"
+        f"<td valign='middle' width='1' style='padding-right:8px'>{img}</td>"
+        f"<td valign='middle'><span style='font-size:12pt; font-weight:700'>{title}</span>"
+        f"<span style='color:{_theme.C['text_dim']}'>&nbsp; {sub}</span><br>"
+        f"<span style='color:{colour}; font-weight:600'>{tier_text}</span></td>"
+        f"<td valign='top' align='right' style='padding-left:18px; color:{colour}; font-size:12pt; font-weight:700'>"
+        f"+{level}</td></tr></table>"
+        f"<p style='margin-top:6px; margin-bottom:2px; font-size:13pt; font-weight:700'>{main}</p>"
+    )
+
+
 def _rune_rich_tooltip(rune: Rune, footer: str = "") -> str:
-    """Rune as a small card like in game: set icon + quality header, big main stat, subs table."""
+    """Rune as a small card like in game: rune + quality header, big main stat, subs table."""
     c = _theme.C
     dim = c["text_dim"]
     set_id = int(rune.set_id or 0)
@@ -104,18 +128,10 @@ def _rune_rich_tooltip(rune: Rune, footer: str = "") -> str:
     quality = _RUNE_QUALITY_BORDER.get(cls, dim)
     tier = {2: "magic", 3: "rare", 4: "hero", 5: "legend", 6: "legend"}.get(cls % 10, "normal")
     tier_text = tr(f"overview.quality_{tier}") + (" · " + tr("tooltip.ancient") if cls > 10 else "")
-    icon = _ASSETS / "runes" / "sets" / f"{set_id}_{set_name.lower().replace(' ', '_')}.png"
-    img = f"<img src='{icon.as_posix()}' width='34' height='34'>" if icon.exists() else ""
     main_name, main_val = _rune_stat_parts(int(rune.pri_eff[0] or 0), int(rune.pri_eff[1] or 0))
     html = [
-        "<table cellspacing='0' cellpadding='0'><tr>"
-        f"<td valign='middle' style='padding-right:8px'>{img}</td>"
-        f"<td valign='middle'><span style='font-size:12pt; font-weight:700'>{set_name}</span>"
-        f"<span style='color:{dim}'>&nbsp; {tr('ui.slot')} {int(rune.slot_no or 0)}</span><br>"
-        f"<span style='color:{quality}; font-weight:600'>{tier_text}</span></td>"
-        f"<td valign='top' align='right' style='padding-left:18px; color:{quality}; font-size:12pt; font-weight:700'>"
-        f"+{int(rune.upgrade_curr or 0)}</td></tr></table>",
-        f"<p style='margin-top:6px; margin-bottom:2px; font-size:13pt; font-weight:700'>{main_name} {main_val}</p>",
+        _tooltip_head(_icon_html(rune_icon(rune), 46), set_name, f"{tr('ui.slot')} {int(rune.slot_no or 0)}", tier_text, quality,
+                      int(rune.upgrade_curr or 0), f"{main_name} {main_val}"),
     ]
     if rune.prefix_eff and int(rune.prefix_eff[0] or 0) != 0:
         name, val = _rune_stat_parts(int(rune.prefix_eff[0] or 0), int(rune.prefix_eff[1] or 0))
@@ -234,30 +250,31 @@ def _artifact_effect_text(effect_id: int, value: int | float | str) -> str:
     return artifact_effect_text(effect_id, value, fallback_prefix="Eff")
 
 
-def _artifact_rich_tooltip(art: Artifact) -> str:
-    kind = _artifact_kind_label(int(art.type_ or 0))
-    focus = _artifact_focus(art) or "—"
-    base_rank = int(getattr(art, "original_rank", 0) or 0)
-    if base_rank <= 0:
-        base_rank = int(art.rank or 0)
-    quality = artifact_rank_label(base_rank, fallback_prefix="Rank")
-    lines = [
-        f"<b>{kind} {tr('ui.artifact')}</b> &nbsp; ID {int(art.artifact_id or 0)}",
-        f"{tr('card.focus')} <b>{focus}</b> &nbsp; {tr('overview.quality')} {quality} &nbsp; +{int(art.level or 0)}",
-    ]
-    if art.sec_effects:
-        lines.append(f"<b>{tr('ui.subs')}:</b>")
-        for sec in art.sec_effects:
-            if not sec:
-                continue
-            try:
-                eff_id = int(sec[0] or 0)
-            except Exception:
-                continue
-            val = sec[1] if len(sec) > 1 else 0
-            rolls = int(sec[2] or 0) if len(sec) > 2 else 0
-            lines.append(f"&nbsp;&bull;&nbsp;{_artifact_effect_text(eff_id, val)} [{tr('ui.rolls', n=rolls)}]")
-    return "<br>".join(lines)
+def _artifact_rich_tooltip(art: Artifact, footer: str = "") -> str:
+    """Artifact as a card like the rune one; each dot is one upgrade that went into the effect."""
+    c = _theme.C
+    tier = _artifact_quality_tier(art)
+    main = f"{_artifact_focus(art)} +{int(art.pri_effect[1])}" if len(art.pri_effect) > 1 else ""
+    rows = []
+    for sec in art.sec_effects or []:
+        if not sec:
+            continue
+        text = _artifact_effect_text(int(sec[0] or 0), sec[1] if len(sec) > 1 else 0)
+        text = re.sub(r"[+-]?[0-9.]+%", r"<b>\g<0></b>", text)
+        converted = any(int(flag or 0) for flag in sec[3:5])
+        rows.append(
+            f"<tr><td style='color:{'#1abc9c' if converted else c['text']}; padding-right:14px'>"
+            f"{text}{' ◆' if converted else ''}</td>"
+            f"<td align='right' style='color:{c['accent']}'>{'●' * int(sec[2] or 0) if len(sec) > 2 else ''}</td></tr>"
+        )
+    return (
+        _tooltip_head(
+            _icon_html(_artifact_type_icon(int(art.type_ or 0), tier, art), 42), tr("ui.artifact"),
+            _artifact_kind_label(int(art.type_ or 0)), tr(f"overview.quality_{tier}"),
+            _RUNE_QUALITY_BORDER[{"rare": 3, "hero": 4, "legend": 5}[tier]], int(art.level or 0), main)
+        + f"<table cellspacing='0' cellpadding='1' width='100%' style='margin-top:6px'>{''.join(rows)}</table>"
+        + (f"<p style='margin-top:6px'>{footer}</p>" if footer else "")
+    )
 
 
 def _unit_base_stats(unit: Unit) -> Dict[str, int]:
@@ -437,13 +454,26 @@ def _relic_tier_colour(relic: Relic) -> str:
     return _RUNE_QUALITY_BORDER[tier_class] if tier_class else _theme.C["text_dim"]
 
 
+def _relic_bonus_text(relic: Relic, stats: Dict[str, int]) -> str:
+    return f"{'-' if relic.group == 'resolute' else '+'}{relic.unique_bonus_pct(stats)}%"  # resolute: less damage taken
+
+
 def _relic_tooltip(relic: Relic, stats: Dict[str, int]) -> str:
+    c = _theme.C
+    left = int(relic.durability or 0)
+    row = "<tr><td style='color:{dim}; padding-right:14px'>{label}</td><td align='right' style='color:{colour}'>{value}</td></tr>"
     return (
-        f"<b>{_relic_name(relic)}</b> &nbsp; {_main_property_text(relic)}<br>"
-        f"{_unique_property_text(relic)}<br>"
-        f"<span style='color:{_theme.C['text_dim']}'>"
-        f"{tr('card.relic_battle_start', pct=relic.unique_bonus_pct(stats))}<br>"
-        f"{tr('card.relic_level', tier=relic.tier.capitalize(), cur=int(relic.durability or 0))}</span>"
+        _tooltip_head(
+            _icon_html(relic_icon(relic), 42), tr(f"relic_opt.group.{relic.group}") if relic.group else "",
+            tr("card.relic"), tr(f"overview.quality_{relic.tier}"), _relic_tier_colour(relic), int(relic.level or 0),
+            _main_property_text(relic))
+        + f"<p style='margin:0'>{_unique_property_text(relic)}</p>"
+        "<table cellspacing='0' cellpadding='1' width='100%' style='margin-top:6px'>"
+        + row.format(dim=c["text_dim"], label=tr("card.relic_battle_start"), colour=c["accent"],
+                     value=f"<b>{_relic_bonus_text(relic, stats)}</b>")
+        + row.format(dim=c["text_dim"], label=tr("relic_opt.col.durability"), colour=c["accent"] if left else c["red"],
+                     value="●" * left + "○" * (3 - left))
+        + "</table>"
     )
 
 
@@ -457,7 +487,7 @@ def _relic_label(relic: Relic | None, battle_stats: Dict[str, int]) -> QLabel:
         f"&nbsp;&nbsp;<span style='color:{_theme.C['stat_key_color']}; font-weight:600'>"
         f"{_main_property_text(relic)}</span><br>"
         f"{_unique_property_text(relic)}"
-        f" <span style='color:{_theme.C['stat_bonus_color']}'>(+{relic.unique_bonus_pct(battle_stats)}%)</span>"
+        f" <span style='color:{_theme.C['stat_bonus_color']}'>({_relic_bonus_text(relic, battle_stats)})</span>"
     )
     label.setTextFormat(Qt.RichText)
     label.setWordWrap(True)
@@ -469,6 +499,7 @@ def _relic_label(relic: Relic | None, battle_stats: Dict[str, int]) -> QLabel:
 _STAR_W, _STAR_H = 232, 248
 _STAR_SLOTS = ((116, 54), (175, 93), (175, 155), (116, 194), (57, 155), (57, 93))
 _STONE_SCALE = 1.5  # the stone graphics are smaller than the slots they fill
+_RUNE_SIDE = 80  # square that holds the stone of every slot
 # The set sign carries the quality, the stone is always grey. The game colours by current quality, so every +12 rune
 # is orange there; the original quality used here (and in the tooltip) still tells Hero from Legend.
 _SIGN_COLOUR = {"magic": "#6be45a", "rare": "#5ccfff", "hero": "#e685ff", "legend": "#ffb040"}
@@ -495,15 +526,46 @@ def _set_sign(assets_dir: str, set_id: int, quality: str) -> QPixmap:
     return sign
 
 
+@lru_cache(maxsize=None)
+def _rune_icon_cached(assets_dir: str, slot: int, set_id: int, quality: str) -> QIcon:
+    side = _RUNE_SIDE * 2
+    pix = QPixmap(side, side)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.scale(2, 2)
+    stone = _star_image(assets_dir, f"stone{slot}")
+    sign = _set_sign(assets_dir, set_id, quality)
+    mid = _RUNE_SIDE / 2
+    x, y = _STAR_SLOTS[slot - 1] if 1 <= slot <= 6 else (_STAR_W / 2, _STAR_H / 2)
+    for image, cx, cy, w, h in (
+        (stone, mid, mid, stone.width() * _STONE_SCALE, stone.height() * _STONE_SCALE),
+        # the sign sits a little towards the middle of the star
+        (sign, mid + (_STAR_W / 2 - x) * 0.07, mid + (_STAR_H / 2 - y) * 0.07, 46, 46),
+    ):
+        p.drawPixmap(QRectF(cx - w / 2, cy - h / 2, w, h), image, QRectF(image.rect()))
+    p.end()
+    return QIcon(pix)
+
+
+def rune_icon(rune: Rune, assets_dir: str = str(_ASSETS)) -> QIcon:
+    """The rune as in the game: the stone points to its slot, the set sign carries the quality."""
+    return _rune_icon_cached(assets_dir, int(rune.slot_no or 0), int(rune.set_id or 0), rune_quality_tier_key(rune))
+
+
 class RuneStar(QWidget):
     """The six runes of a monster as the game shows them; each slot has its rune's values as tooltip."""
 
     def __init__(self, assets_dir: Path, rune_by_slot: Dict[int, Rune], width_dp: int, rta: bool = False):
         super().__init__()
         self._assets_dir = str(assets_dir)
+        self.set_runes(rune_by_slot, rta)
+        self.setFixedSize(dp(width_dp), round(dp(width_dp) * _STAR_H / _STAR_W))
+
+    def set_runes(self, rune_by_slot: Dict[int, Rune], rta: bool = False) -> None:
         self._runes = rune_by_slot
         self._frame = "frame_rta" if rta else "frame"
-        self.setFixedSize(dp(width_dp), round(dp(width_dp) * _STAR_H / _STAR_W))
+        self.update()
 
     def slot_at(self, pos: QPoint) -> int:
         """Slot under the mouse, 0 in the middle."""
@@ -533,13 +595,9 @@ class RuneStar(QWidget):
             rune = self._runes.get(slot)
             if rune is None:
                 continue  # the frame shows the slot number there
-            stone = _star_image(self._assets_dir, f"stone{slot}")
-            sign = _set_sign(self._assets_dir, int(rune.set_id or 0), rune_quality_tier_key(rune))
-            for pix, cx, cy, w, h in (
-                (stone, x, y, stone.width() * _STONE_SCALE, stone.height() * _STONE_SCALE),
-                (sign, x + (_STAR_W / 2 - x) * 0.07, y + (_STAR_H / 2 - y) * 0.07, 46, 46),
-            ):
-                p.drawPixmap(QRectF(cx - w / 2, cy - h / 2, w, h), pix, QRectF(pix.rect()))
+            pix = rune_icon(rune, self._assets_dir).pixmap(_RUNE_SIDE * 2, _RUNE_SIDE * 2)
+            half = _RUNE_SIDE / 2
+            p.drawPixmap(QRectF(x - half, y - half, _RUNE_SIDE, _RUNE_SIDE), pix, QRectF(pix.rect()))
 
 
 def _skill_tile(icon: QIcon, name: str, level: int, max_level: int) -> QLabel:

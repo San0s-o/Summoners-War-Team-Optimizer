@@ -132,7 +132,7 @@ def _build_row(art: Artifact, monster_name: str) -> _ArtRow:
 
 
 def _row_tooltip(row: _ArtRow) -> str:
-    return _artifact_rich_tooltip(row.art) + f"<br><br>{tr('art_opt.col.efficiency')}: <b>{row.eff:.2f}%</b>"
+    return _artifact_rich_tooltip(row.art, f"{tr('art_opt.col.efficiency')}: <b>{row.eff:.2f}%</b>")
 
 
 class _ArtifactCardDelegate(CardDelegate):

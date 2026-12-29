@@ -20,12 +20,11 @@ from desktop_app.engine.efficiency import SubUpgrade, rune_efficiency, rune_effi
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui import theme as _theme
-from desktop_app.ui.siege_cards_widget import _RUNE_QUALITY_BORDER, _rune_rich_tooltip
+from desktop_app.ui.siege_cards_widget import _RUNE_QUALITY_BORDER, _rune_rich_tooltip, rune_icon
 from desktop_app.ui.widgets.card_grid import (
     CardDelegate,
     CardGridView,
     CardListModel,
-    draw_badge,
     draw_card_frame,
     draw_eff_bar,
     draw_portrait,
@@ -202,9 +201,8 @@ def _row_tooltip(row: _RuneRow) -> str:
 
 
 class _RuneCardDelegate(CardDelegate):
-    def __init__(self, view: CardGridView, set_icon_fn, monster_icon_fn):
+    def __init__(self, view: CardGridView, monster_icon_fn):
         super().__init__(view)
-        self._set_icon_fn = set_icon_fn
         self._monster_icon_fn = monster_icon_fn
         self.tier = "legend"  # whose gems/grinds the cards show
 
@@ -214,10 +212,11 @@ class _RuneCardDelegate(CardDelegate):
         r = draw_card_frame(p, rect, row.quality_colour, hovered)
         x, y, w = r.left(), r.top(), r.width()
 
-        # header: set badge, set + quality, level + slot
+        # header: rune in the shape of its slot, set + quality, level + slot
         badge = dp(50)
-        icon = self._set_icon_fn(int(row.rune.set_id or 0)) if self._set_icon_fn else QIcon()
-        draw_badge(p, QRectF(x, y, badge, badge), icon, row.quality_colour, icon_scale=0.84)
+        side = dp(64)  # the stone reaches a little over the header's height
+        shift = (badge - side) / 2
+        p.drawPixmap(QRectF(x + shift, y + shift, side, side).toRect(), rune_icon(row.rune).pixmap(side * 2, side * 2))
         tx = x + badge + dp(10)
         right_w = dp(64)
         draw_text(p, QRectF(tx, y, w - badge - dp(10) - right_w, badge / 2), row.set_name, font(base, 1.5, True), text)
@@ -338,7 +337,7 @@ class RuneOptimizationWidget(QWidget):
         self.view = CardGridView(min_card_width=dp(300), card_height=dp(244))
         self.model = CardListModel(_row_tooltip, self.view)
         self.view.setModel(self.model)
-        self._delegate = _RuneCardDelegate(self.view, rune_set_icon_fn, monster_icon_fn)
+        self._delegate = _RuneCardDelegate(self.view, monster_icon_fn)
         self.view.setItemDelegate(self._delegate)
         layout.addWidget(self.view, 1)
 
