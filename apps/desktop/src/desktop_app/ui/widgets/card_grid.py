@@ -211,6 +211,21 @@ def draw_portrait(p: QPainter, rect: QRectF, icon: QIcon) -> None:
     p.restore()
 
 
+def draw_wearer(p: QPainter, rect: QRectF, base: QFont, name: str, change: float | None, icon: QIcon | None) -> None:
+    """Who wears the item, and the efficiency it gains over the one it replaces."""
+    c = _theme.C
+    if icon is not None:
+        draw_portrait(p, QRectF(rect.left(), rect.top(), rect.height(), rect.height()), icon)
+        rect = rect.adjusted(rect.height() + dp(8), 0, 0, 0)
+    if change is not None:
+        line = QRectF(rect.left(), rect.center().y(), rect.width(), rect.height() / 2)
+        draw_text(p, line if icon is not None else rect, f"{'▲' if change >= 0 else '▼'} {abs(change):.1f}%", font(base, -1.5, True),
+                  QColor(c["green"] if change >= 0 else c["red"]))
+        rect = QRectF(rect.left(), rect.top(), rect.width(), rect.height() / 2)
+    if icon is not None:
+        draw_text(p, rect, name, font(base), QColor(c["text"]))
+
+
 def draw_text(p: QPainter, rect: QRectF, text: str, f: QFont, colour: QColor,
               align=Qt.AlignLeft | Qt.AlignVCenter) -> float:
     """Draw elided single-line text; returns the drawn width."""

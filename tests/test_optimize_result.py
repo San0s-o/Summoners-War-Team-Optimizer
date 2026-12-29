@@ -76,13 +76,18 @@ def test_result_is_compared_with_the_gear_of_the_loaded_deck(shown):
 
 def test_cards_say_what_stays_and_whom_to_take_the_rest_from(shown):
     dlg, _app = shown
-    stays, change = dlg._runes.model()._rows  # slots 2 and 4
-    assert stays.kept and stays.new.monster_uid == 1 and stays.new.monster == dialog.tr("result.stays")
-    assert change.old.rune.rune_id == 12 and not change.kept
-    swapped = change.new
+    old, new = (panel._runes.model()._rows for panel in (dlg._old_gear, dlg._new_gear))
+    assert len(old) == len(new) == 6  # every slot at the same place on both sides, empty ones too
+    assert old[0].card is None and new[0].card is None
+    assert old[1].kept and new[1].kept and new[1].card.change is None
+    assert (new[1].card.monster_uid, new[1].card.monster) == (1, dialog.tr("result.stays"))
+    swapped = new[3].card
+    assert old[3].card.rune.rune_id == 12 and not old[3].kept and not new[3].kept
+    assert swapped.change == swapped.eff - old[3].card.eff
     assert (swapped.monster_uid, swapped.monster, swapped.level) == (2, "M2", "+12→15")
     dlg.members.setCurrentIndex(dlg.members.model().index(1, 0))
     assert dlg._sheet.isHidden() and "keine passenden Runen" in dlg._error.text()
     dlg.members.setCurrentIndex(dlg.members.model().index(2, 0))
-    [only] = dlg._runes.model()._rows
-    assert not dlg._sheet.isHidden() and only.old is None and only.new.rune.rune_id == 12
+    assert not dlg._sheet.isHidden() and not any(slot.card for slot in dlg._old_gear._runes.model()._rows)
+    only = dlg._new_gear._runes.model()._rows[3].card
+    assert only.rune.rune_id == 12 and only.change is None

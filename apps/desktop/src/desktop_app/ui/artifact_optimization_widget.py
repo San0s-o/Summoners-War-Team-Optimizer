@@ -39,8 +39,8 @@ from desktop_app.ui.widgets.card_grid import (
     CardListModel,
     draw_card_frame,
     draw_eff_bar,
-    draw_portrait,
     draw_text,
+    draw_wearer,
     eff_colour,
     filter_bar,
     font,
@@ -93,6 +93,7 @@ class _ArtRow:
     subs: List[Tuple[str, int, bool]] = field(default_factory=list)  # (text, rolls, swapped)
     monster_uid: int = 0
     monster: str = ""
+    change: Optional[float] = None  # efficiency gained over the item it replaces
     search: str = ""
 
 
@@ -183,9 +184,8 @@ class _ArtifactCardDelegate(CardDelegate):
         foot_h = dp(36)
         fy = r.bottom() - bar_h - dp(6) - foot_h
         eff_w = dp(76)
-        if row.monster_uid and self._monster_icon_fn:
-            draw_portrait(p, QRectF(x, fy, foot_h, foot_h), self._monster_icon_fn(row.monster_uid))
-            draw_text(p, QRectF(x + foot_h + dp(8), fy, w - foot_h - dp(8) - eff_w, foot_h), row.monster, font(base), text)
+        draw_wearer(p, QRectF(x, fy, w - eff_w, foot_h), base, row.monster, row.change,
+                    self._monster_icon_fn(row.monster_uid) if row.monster_uid and self._monster_icon_fn else None)
         draw_text(p, QRectF(r.right() - eff_w, fy, eff_w, foot_h), f"{row.eff:.1f}%", font(base, 3.0, True),
                   eff_colour(row.eff, ARTIFACT_TIERS), Qt.AlignRight | Qt.AlignVCenter)
         draw_eff_bar(p, QRectF(x, r.bottom() - bar_h, w, bar_h), row.eff, tiers=ARTIFACT_TIERS)
