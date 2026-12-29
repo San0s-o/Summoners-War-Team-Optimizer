@@ -2,26 +2,25 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from desktop_app.domain.models import Rune
-from desktop_app.domain.presets import SET_NAMES
 from desktop_app.engine.efficiency import rune_efficiency
 from desktop_app.i18n import tr
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.dpi import dp
 from desktop_app.ui.siege_cards_widget import (
     _artifact_quality_tier, _artifact_rich_tooltip, _artifact_type_icon, _card_stat_label, _leader_badge,
-    _main_stat_key, _relic_tooltip, _rune_stat_parts, _set_chips, _skill_tile, _tile, RuneStar, relic_icon, rune_icon,
+    _main_stat_key, _relic_tooltip, _set_chips, _skill_tile, _tile, RuneStar, relic_icon,
 )
 from desktop_app.ui.widgets.card_grid import eff_colour
 from desktop_app.ui.widgets.chips import FlowLayout
 from desktop_app.ui.widgets.close_button import _mix
 from desktop_app.ui.widgets.def_board import pill_style
+from desktop_app.ui.widgets.gear_cards import Slot, gear_strips
 from desktop_app.ui.widgets.unit_slot_card import _Portrait, element_colour
 
 _PERCENT = {"CR", "CD", "RES", "ACC"}
@@ -107,12 +106,13 @@ def _shown_values(stats: Dict[str, Dict[str, int]], relic) -> Dict[bool, Dict[st
 
 class _MonsterColumn(QFrame):
     def __init__(self, data: tuple, assets_dir: Path, skills: list, leader: bool,
-                 before: Optional[Dict[int, Dict[str, Dict[str, int]]]] = None, *, show_runes: bool = False):
+                 before: Optional[Dict[int, Dict[str, Dict[str, int]]]] = None, *,
+                 gear: Optional[Tuple[List[Slot], List[Slot]]] = None, icon_fn: Optional[Callable[[int], QIcon]] = None):
         super().__init__()
         self.unit, self.name, element, self.icon, self.runes, self.artifacts, self._stats, self.relic = data
         self.accent = element_colour(element)
         self._assets_dir, self._skills, self._leader = assets_dir, skills, leader
-        self._show_runes = show_runes
+        self._gear, self._icon_fn = gear, icon_fn
         self._battle = False
         self._shape: Optional[tuple] = None
         self._width = 0
@@ -287,40 +287,11 @@ class _MonsterColumn(QFrame):
         self._tile_grid.setSpacing(dp(6))
         col.addLayout(self._tile_grid)
 
-        if self._show_runes and rune_by_slot:
-            col.addWidget(self._rune_list(rune_by_slot))
+        if self._gear:
+            for strip, slots in zip(gear_strips(self._icon_fn), self._gear):
+                strip.set_rows(slots)
+                col.addWidget(strip)
         col.addStretch(1)
-        return box
-
-    def _rune_list(self, runes: dict[int, Rune]) -> QWidget:
-        c = _theme.C
-        box = QWidget()
-        box.setObjectName("monsterRunes")
-        box.setStyleSheet(
-            f"QPushButton#runeSlot {{ background: {c['bg_input']}; font-size: 10pt;"
-            f" min-height: {dp(34)}px; padding: {dp(4)}px {dp(7)}px; text-align: left; }}"
-            f"QPushButton#runeSlot:hover, QPushButton#runeSlot:focus {{"
-            f" background: {c['bg_mid']}; border-color: {c['accent']}; }}"
-        )
-        stack = QVBoxLayout(box)
-        stack.setContentsMargins(0, 0, 0, 0)
-        stack.setSpacing(dp(5))
-        stack.addWidget(_label(tr("header.runes"), "dimSmall"))
-        row = FlowLayout(spacing=dp(6))
-        stack.addLayout(row)
-        for slot, rune in sorted(runes.items()):
-            set_name = SET_NAMES.get(rune.set_id, "?")
-            stat, value = _rune_stat_parts(*rune.pri_eff)
-            button = QPushButton(f"{slot} · {set_name}\n{stat} {value}")
-            button.setObjectName("runeSlot")
-            button.setAccessibleName(f"{tr('ui.slot')} {slot}, {set_name}, {stat} {value}")
-            button.setIcon(rune_icon(rune, str(self._assets_dir)))
-            button.setIconSize(QSize(dp(26), dp(26)))
-            button.setCursor(Qt.PointingHandCursor)
-            button.clicked.connect(
-                lambda _checked=False, s=slot, b=button: self._star.show_rune_details(s, b.mapToGlobal(b.rect().bottomLeft()))
-            )
-            row.addWidget(button)
         return box
 
     def _equipment(self) -> QHBoxLayout:
@@ -371,7 +342,9 @@ class TeamPanel(QFrame):
 
     def __init__(self, title: str, units: List[tuple], assets_dir: Path, lead: str = "", leader_uid: int = 0,
                  skills_by_uid: Optional[Dict[int, list]] = None, expanded: bool = False, battle: bool = False,
-                 before: Optional[Dict[int, Dict[str, Dict[str, int]]]] = None, *, show_runes: bool = False):
+                 before: Optional[Dict[int, Dict[str, Dict[str, int]]]] = None, *,
+                 gear: Optional[Dict[int, Tuple[List[Slot], List[Slot]]]] = None,
+                 icon_fn: Optional[Callable[[int], QIcon]] = None):
         super().__init__()
         self.setObjectName("teamPanel")
         self.expanded = False
@@ -403,7 +376,8 @@ class TeamPanel(QFrame):
         head.addStretch(1)
         self.columns = [
             _MonsterColumn(data, assets_dir, (skills_by_uid or {}).get(int(data[0].unit_id)) or [],
-                           bool(leader_uid) and int(data[0].unit_id) == int(leader_uid), before, show_runes=show_runes)
+                           bool(leader_uid) and int(data[0].unit_id) == int(leader_uid), before,
+                           gear=(gear or {}).get(int(data[0].unit_id)), icon_fn=icon_fn)
             for data in units
         ]
         worn = [col.efficiency for col in self.columns if col.runes]

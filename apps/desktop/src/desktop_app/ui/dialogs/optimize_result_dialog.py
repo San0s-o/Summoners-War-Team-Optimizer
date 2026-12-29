@@ -12,12 +12,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from desktop_app.domain.models import Artifact, Rune, projected_mainstat_value
+from desktop_app.domain.models import Artifact, Rune
 from desktop_app.engine.efficiency import rune_efficiency
 from desktop_app.engine.greedy_optimizer import GreedyUnitResult
 from desktop_app.i18n import tr
-from desktop_app.ui import artifact_optimization_widget as artifact_cards
-from desktop_app.ui import rune_optimization_widget as rune_cards
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.dialogs.monster_detail_dialog import header_style
 from desktop_app.ui.dpi import dp
@@ -25,10 +23,11 @@ from desktop_app.ui.siege_cards_widget import (
     RuneStar, _artifact_stat_bonus, _card_stat_label, _main_stat_key, _relic_tooltip, _set_chips, _tile, lead_text,
     relic_icon,
 )
-from desktop_app.ui.widgets.card_grid import CardDelegate, CardGridView, CardStrip, draw_portrait, draw_text, eff_colour, font
+from desktop_app.ui.widgets.card_grid import CardDelegate, CardStrip, draw_portrait, draw_text, eff_colour, font
 from desktop_app.ui.widgets.chips import FlowLayout
 from desktop_app.ui.widgets.close_button import _mix
 from desktop_app.ui.widgets.def_board import pill_style
+from desktop_app.ui.widgets.gear_cards import Slot, compare_gear, gear_strips
 from desktop_app.ui.widgets.team_panel import STATS, _label, _number, label_style
 from desktop_app.ui.widgets.unit_slot_card import element_colour
 
@@ -132,30 +131,6 @@ class _MemberDelegate(CardDelegate):
                       QColor(c["green"] if change > 0 else c["red"]))
 
 
-@dataclass
-class _Slot:
-    """One rune slot or artifact type of one side."""
-    card: object = None  # empty slot without
-    kept: bool = False
-
-
-class _SlotDelegate(CardDelegate):
-    """The known rune and artifact cards; what stays as it is steps back on both sides."""
-
-    def __init__(self, view: CardGridView, card: CardDelegate, empty: str):
-        super().__init__(view)
-        self._card, self._empty = card, empty
-
-    def paint_card(self, p: QPainter, rect, row: _Slot, hovered: bool, base: QFont) -> None:
-        if row.card is not None:
-            p.setOpacity(0.45 if row.kept and not hovered else 1.0)
-            self._card.paint_card(p, rect, row.card, hovered, base)
-            return
-        p.setPen(QPen(QColor(_theme.C["border"]), 1, Qt.DashLine))
-        p.drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), dp(10), dp(10))
-        draw_text(p, QRectF(rect), self._empty, font(base), QColor(_theme.C["text_dim"]), Qt.AlignCenter)
-
-
 class _GearPanel(QFrame):
     """All runes and artifacts of one side; both sides have every slot at the same place."""
 
@@ -181,14 +156,8 @@ class _GearPanel(QFrame):
         self._head = FlowLayout(head, spacing=dp(6))
         self._head.addWidget(name)
         col.addWidget(head, 1)  # takes what the other side needs more, so that the slots stay level
-        self._runes = CardStrip((3, 2, 1), dp(285), dp(244), lambda slot: _rune_tooltip(slot.card) if slot.card else "")
-        self._runes.setItemDelegate(_SlotDelegate(
-            self._runes, rune_cards._RuneCardDelegate(self._runes, icon_fn), tr("artifact.no_rune")))
+        self._runes, self._artifacts = gear_strips(icon_fn)
         col.addWidget(self._runes)
-        self._artifacts = CardStrip(
-            (2, 1), dp(285), dp(248), lambda slot: artifact_cards._row_tooltip(slot.card) if slot.card else "")
-        self._artifacts.setItemDelegate(_SlotDelegate(
-            self._artifacts, artifact_cards._ArtifactCardDelegate(self._artifacts, icon_fn), tr("artifact.no_artifact")))
         col.addWidget(self._artifacts)
 
     def show_gear(self, runes: Dict[int, Rune], efficiency: float, note: str, relic: Optional[QLabel]) -> None:
@@ -210,25 +179,9 @@ class _GearPanel(QFrame):
         if relic is not None:
             self._head.addWidget(relic)
 
-    def set_slots(self, runes: List[_Slot], artifacts: List[_Slot]) -> None:
+    def set_slots(self, runes: List[Slot], artifacts: List[Slot]) -> None:
         self._runes.set_rows(runes)
         self._artifacts.set_rows(artifacts)
-
-
-def _rune_card(rune: Rune) -> rune_cards._RuneRow:
-    card = rune_cards._build_row(rune, "")
-    if 12 <= int(rune.upgrade_curr or 0) < 15:  # counts as +15
-        card.level = f"+{rune.upgrade_curr}→15"
-        card.main = rune_cards._stat_text(rune.pri_eff[0], projected_mainstat_value(rune))
-    return card
-
-
-def _rune_tooltip(card: rune_cards._RuneRow) -> str:
-    html = rune_cards._row_tooltip(card)
-    if card.level:
-        level, now = card.rune.upgrade_curr, rune_cards._stat_text(*card.rune.pri_eff[:2])
-        html += f"<p>{tr('result.rune_projected', level=level, projected=card.main, current=now)}</p>"
-    return html
 
 
 class _StatTable(QFrame):
@@ -504,29 +457,11 @@ class OptimizeResultDialog(QDialog):
                 f"<tr><td style='padding-right:14px'>{label}</td><td align='right'>{_number(stat, value, '+' if i else '')}</td></tr>"
                 for i, (label, value) in enumerate(shares) if value) + "</table>")
 
-        rune_slots = [self._compare(old_runes.get(slot), runes.get(slot), _rune_card, uid, self._rune_owner) for slot in range(1, 7)]
-        artifact_slots = [
-            self._compare(old_artifacts.get(kind), artifacts.get(kind), lambda art: artifact_cards._build_row(art, ""),
-                          uid, self._artifact_owner)
-            for kind in (1, 2)]
+        name_of = self._window._monster_name_for_unit_id
+        rune_sides = compare_gear(old_runes, runes, range(1, 7), uid, self._rune_owner, name_of)
+        artifact_sides = compare_gear(old_artifacts, artifacts, range(1, 3), uid, self._artifact_owner, name_of)
         for side, panel in enumerate((self._old_gear, self._new_gear)):
-            panel.set_slots([pair[side] for pair in rune_slots], [pair[side] for pair in artifact_slots])
-
-    def _compare(self, old_item, new_item, build: Callable, uid: int, owner_of: Dict[int, int]) -> Tuple[_Slot, _Slot]:
-        """The same slot before and after. The new card says whom to take the item from and what it gains."""
-        old, new = (build(item) if item is not None else None for item in (old_item, new_item))
-        kept = new is not None and new_item == old_item
-        if new is not None:
-            item_id = new_item.rune_id if isinstance(new_item, Rune) else new_item.artifact_id
-            owner = owner_of.get(item_id) or new.monster_uid
-            new.monster_uid = uid if kept else owner
-            new.monster = tr("result.stays") if kept else self._window._monster_name_for_unit_id(owner) if owner else ""
-            new.change = new.eff - old.eff if old is not None and not kept else None
-        if old is not None:
-            old.monster_uid = 0
-            for sub in old.subs if isinstance(old_item, Rune) else ():
-                sub.plan = dict.fromkeys(sub.plan, "")  # nobody grinds the rune that comes off
-        return _Slot(old, kept), _Slot(new, kept)
+            panel.set_slots(rune_sides[side], artifact_sides[side])
 
     @staticmethod
     def _worn(gear: Optional[Dict[int, int]], items: Dict[int, object]) -> Dict[int, object]:

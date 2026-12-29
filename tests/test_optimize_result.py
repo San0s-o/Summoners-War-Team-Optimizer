@@ -4,13 +4,14 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from desktop_app.domain.models import AccountData, Artifact, Rune, Unit
 from desktop_app.domain.optimization_store import OptimizationStore, SavedUnitResult
 from desktop_app.engine.greedy_optimizer import GreedyUnitResult
 from desktop_app.ui.dialogs import optimize_result_dialog as dialog
 from desktop_app.ui import siege_cards_widget
+from desktop_app.ui.widgets.card_grid import CardStrip
 from desktop_app.ui.main_window_sections import builders_and_saved, results_section, stats_helpers
 
 
@@ -121,14 +122,10 @@ def test_saved_team_shows_the_values_of_the_result_window(shown, tmp_path, monke
     cards._battle_switch.setChecked(False)
     assert first.value("SPD") == 142  # as in the monster profile
 
-    first_runes = first.findChildren(QPushButton, "runeSlot")
-    third_runes = third.findChildren(QPushButton, "runeSlot")
-    assert [btn.text().split(" · ")[0] for btn in first_runes] == ["2", "4"]
-    assert len(third_runes) == 1 and "+63%" in third_runes[0].text()
-    cards.show()
-    _app.processEvents()
-    first_runes[1].click()
-    details = first.findChild(QLabel, "runeDetails")
-    assert details.isVisible() and "+68%" in details.text()
-    cards.hide()
-    assert not details.isVisible()
+    # the same cards as on the right of the result window: every slot, from whom it comes and what it gains
+    mine, others = ([strip.model()._rows for strip in column.findChildren(CardStrip)] for column in (first, third))
+    expected = [slot.card for slot in dlg._new_gear._runes.model()._rows]
+    assert [slot.card for slot in mine[0]] == expected and expected[3].monster == "M2"
+    assert len(mine[1]) == 2 and mine[1][0].card.change is not None and mine[1][1].card is None
+    assert not any(slot.kept for slot in mine[0])  # nothing to compare with here, so nothing is dimmed
+    assert [bool(slot.card) for slot in others[0]] == [False, False, False, True, False, False]

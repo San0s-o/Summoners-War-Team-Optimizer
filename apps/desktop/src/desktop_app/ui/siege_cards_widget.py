@@ -1211,7 +1211,21 @@ class SiegeDefCardsWidget(QWidget):
                       leaders: Optional[List[int]] = None,
                       worn_mode: str = ""):
         """*worn_mode*: compare the given runes with what the monsters wear there."""
-        from desktop_app.ui.widgets.team_panel import TeamPanel  # it is built from this module's card parts
+        from desktop_app.ui.widgets.gear_cards import compare_gear  # both are built from this module's card parts
+        from desktop_app.ui.widgets.team_panel import TeamPanel
+
+        def name_of(uid: int) -> str:
+            unit = account.units_by_id.get(uid)
+            return monster_db.name_for(unit.unit_master_id) if unit else ""
+
+        @lru_cache(maxsize=None)  # asked on every repaint
+        def icon_of(uid: int) -> QIcon:
+            unit = account.units_by_id.get(uid)
+            return _icon_for(monster_db, unit.unit_master_id, assets_dir) if unit else QIcon()
+
+        rune_owner, artifact_owner = (
+            {int(item): int(uid) for uid, items in equip.items() for item in items} if self._show_runes else {}
+            for equip in (account.rune_equip_for_mode(worn_mode), account.artifact_equip_for_mode(worn_mode)))
 
         self._rta_flat_grid_active = False
         for ti, team in enumerate(teams, start=1):
@@ -1222,6 +1236,7 @@ class SiegeDefCardsWidget(QWidget):
                 lead = None
 
             before: Optional[Dict[int, Dict[str, Dict[str, int]]]] = {} if worn_mode else None
+            gear: Dict[int, tuple] = {}
             unit_data: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]], Optional[Relic]]] = []
             for uid in team:
                 u = account.units_by_id.get(uid)
@@ -1245,8 +1260,18 @@ class SiegeDefCardsWidget(QWidget):
                                                at_15=bool(worn_mode))  # as the optimizer counted
                     return _build_stat_breakdown(u, artifacts, stats, leader_bonus(lead, u, element), totem)
 
-                if worn_mode and (worn := account.equipped_runes_for(uid, worn_mode)):
-                    before[uid] = breakdown(worn, self._equipped_artifacts_for(account, uid, worn_mode))
+                worn = account.equipped_runes_for(uid, worn_mode) if worn_mode else []
+                worn_artifacts = self._equipped_artifacts_for(account, uid, worn_mode) if worn_mode else []
+                if worn:
+                    before[uid] = breakdown(worn, worn_artifacts)
+                if self._show_runes and equipped:
+                    gear[uid] = tuple(
+                        compare_gear(*({int(getattr(i, key)): i for i in items} for items in sides), slots, uid, owner, name_of)[1]
+                        for key, sides, slots, owner in (
+                            ("slot_no", (worn, equipped), range(1, 7), rune_owner),
+                            ("type_", (worn_artifacts, equipped_artifacts), range(1, 3), artifact_owner)))
+                    for slot in (*gear[uid][0], *gear[uid][1]):
+                        slot.kept = False  # there is no other side here: nothing has to step back
                 unit_data.append((u, name, element, icon, equipped, equipped_artifacts,
                                   breakdown(equipped, equipped_artifacts), account.unit_relics.get(uid)))
             if unit_data:
@@ -1259,7 +1284,7 @@ class SiegeDefCardsWidget(QWidget):
                 panel = TeamPanel(title, unit_data, assets_dir, lead=lead_text(lead) if lead else "",
                                   leader_uid=leader_uid if lead else 0, skills_by_uid=skills,
                                   expanded=not self._panels, battle=self._battle_switch.isChecked(), before=before,
-                                  show_runes=self._show_runes)
+                                  gear=gear, icon_fn=icon_of)
                 panel.toggled.connect(self._sync_team_bar)
                 self._panels.append(panel)
                 self._layout.addWidget(panel)
