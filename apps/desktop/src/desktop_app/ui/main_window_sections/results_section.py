@@ -73,7 +73,7 @@ def show_optimize_results(
                     final_speed=result.final_speed,
                 ))
         off = dict(
-            leaders=[off_leader_uid(window, team) for team in teams], pool=window.off_pool_mode,
+            leaders=[off_leader_uid(window, team) for team in teams], pool=window.off_pool_mode, deck=window.off_deck,
         ) if mode_key == "off_optimizer" else {}
         saved_opt = window.opt_store.upsert(mode, name, teams, saved_results, **off)
         window.opt_store.save(window.opt_store_path)

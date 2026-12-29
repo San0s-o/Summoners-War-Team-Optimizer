@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import List
 
 from PySide6.QtCore import Qt
@@ -102,7 +103,7 @@ def _init_saved_tab(window, mode: str, page: QWidget) -> None:
     delete.clicked.connect(lambda: window._on_delete_saved_opt(mode))
     row.addWidget(delete)
     layout.addWidget(toolbar)
-    cards = SiegeDefCardsWidget()
+    cards = SiegeDefCardsWidget(battle=True)  # same values as in the result window
     layout.addWidget(cards, 1)
 
     setattr(window, f"lbl_saved_{mode}", label)
@@ -396,6 +397,7 @@ def init_off_optimizer_builder_ui(window) -> None:
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_first_turn_damage"), "first_turn_damage")
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_boosted"), "boosted_damage")
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_second_turn"), "second_turn")
+    window.combo_off_optimizer_strategy.addItem(tr("off.strategy_bruiser"), "bruiser")
     window.combo_workers_off_optimizer = QComboBox()
     window.lbl_off_optimizer_workers = QLabel(tr("label.workers"))  # hidden with its combo outside "Maximum"
     window._populate_worker_combo(window.combo_workers_off_optimizer)
@@ -428,7 +430,7 @@ def init_off_optimizer_builder_ui(window) -> None:
     v.addWidget(window.off_optimizer_opening)
 
     # Shows the last optimization result right in the builder tab.
-    window.off_optimizer_result_cards = SiegeDefCardsWidget()
+    window.off_optimizer_result_cards = SiegeDefCardsWidget(battle=True)
     v.addWidget(window.off_optimizer_result_cards, 1)
     off.restore_state(window)
 
@@ -443,6 +445,19 @@ def saved_opt_widgets(window, mode: str):
     return window.saved_wgb_combo, window.saved_wgb_cards
 
 
+def _saved_opt_label(window, opt) -> str:
+    """"Racuni · Riley · Xing Zhe – 29.12.2026 09:07"; the tab already says the game mode."""
+    try:
+        when = datetime.strptime(opt.timestamp, "%Y-%m-%d %H:%M:%S").strftime("%d.%m.%Y %H:%M")
+    except ValueError:
+        return str(opt.name)
+    units = window.account.units_by_id if window.account else {}
+    if len(opt.teams) != 1 or not all(uid in units for uid in opt.teams[0]):
+        return f"{len(opt.teams)} {tr('label.team')}{'s' if len(opt.teams) != 1 else ''} – {when}"
+    names = [window.monster_db.name_for(units[uid].unit_master_id) for uid in opt.teams[0]]
+    return f"{' · '.join(names)} – {when}"
+
+
 def refresh_saved_opt_combo(window, mode: str) -> None:
     combo, _ = window._saved_opt_widgets(mode)
     combo.blockSignals(True)
@@ -450,19 +465,7 @@ def refresh_saved_opt_combo(window, mode: str) -> None:
     combo.clear()
     items = window.opt_store.get_by_mode(mode)
     for opt in items:
-        display_name = str(opt.name)
-        display_name = display_name.replace(" Opt ", tr("saved.opt_replace"))
-        display_name = display_name.replace(" Optimizer ", tr("saved.opt_replace"))
-        display_name = display_name.replace("SIEGE Opt", tr("saved.siege_opt"))
-        display_name = display_name.replace("WGB Opt", tr("saved.wgb_opt"))
-        display_name = display_name.replace("RTA Opt", tr("saved.rta_opt"))
-        display_name = display_name.replace("OFF_OPTIMIZER Opt", "Off-Optimierer Optimierung")
-        display_name = display_name.replace("SIEGE Optimizer", tr("saved.siege_opt"))
-        display_name = display_name.replace("WGB Optimizer", tr("saved.wgb_opt"))
-        display_name = display_name.replace("RTA Optimizer", tr("saved.rta_opt"))
-        display_name = display_name.replace("OFF_OPTIMIZER Optimizer", "Off-Optimierer Optimierung")
-        display_name = display_name.replace("OFF_OPTIMIZER Optimization", "Off-Optimierer Optimierung")
-        combo.addItem(f"{display_name}  ({opt.timestamp})", opt.id)
+        combo.addItem(_saved_opt_label(window, opt), opt.id)
     if current_id:
         idx = combo.findData(current_id)
         if idx >= 0:
@@ -495,8 +498,7 @@ def on_delete_saved_opt(window, mode: str) -> None:
     oid = str(combo.currentData() or "")
     if not oid:
         return
-    opt = window.opt_store.optimizations.get(oid)
-    name = opt.name if opt else oid
+    name = combo.currentText()
     reply = QMessageBox.question(
         window,
         tr("btn.delete"),

@@ -186,7 +186,10 @@ def unit_final_stats_values(
         "RES": base_res + add_res,
         "ACC": base_acc + add_acc,
     }
-    return {stat: int(value + lead.get(stat, 0) + art[stat]) for stat, value in total.items()}
+    total = {stat: int(value + lead.get(stat, 0) + art[stat]) for stat, value in total.items()}
+    relic = window.account.unit_relics.get(unit_id)  # its unique effect counts from battle start on
+    bonus = relic.unique_stat_bonus({"HP": base_hp, "ATK": base_atk, "DEF": base_def}, total) if relic else {}
+    return {stat: value + bonus.get(stat, 0) for stat, value in total.items()}
 
 
 def team_leader_skill(window, team_unit_ids: List[int]):

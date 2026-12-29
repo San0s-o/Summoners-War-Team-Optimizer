@@ -11,7 +11,8 @@ from desktop_app.domain.presets import Build, BuildStore
 from desktop_app.engine import greedy_optimizer
 from desktop_app.engine import off_optimizer as off
 from desktop_app.engine.off_optimizer import (
-    STRATEGY_BOOSTED_DAMAGE, STRATEGY_FIRST_TURN, STRATEGY_FIRST_TURN_DAMAGE, STRATEGY_SECOND_TURN, OffOptimizerRequest,
+    STRATEGY_BOOSTED_DAMAGE, STRATEGY_BRUISER, STRATEGY_FIRST_TURN, STRATEGY_FIRST_TURN_DAMAGE, STRATEGY_SECOND_TURN,
+    OffOptimizerRequest,
     OpeningTurnEffect, fast_enough_speeds, strategy_roles,
 )
 from desktop_app.ui.dialogs.build_dialog import BuildDialog
@@ -53,16 +54,33 @@ def _store(tmp_path, **builds) -> BuildStore:
     return store
 
 
-def _speeds(strategy, store, order=(SUPPORT, DEALER), profile="gpu_combo"):
+def _speeds(strategy, store, order=(SUPPORT, DEALER), profile="gpu_combo", chosen=None, fill=False, dealer="attack"):
     req = OffOptimizerRequest(
         unit_ids=list(order), strategy=strategy, expected_opening_order=list(order), workers=2, time_limit_per_unit_s=2.0,
         quality_profile=profile, pass_count=3 if profile == "gpu_combo" else 1,
-        unit_archetype_by_uid={SUPPORT: "support", DEALER: "attack"},
+        unit_archetype_by_uid={SUPPORT: "Support", DEALER: dealer}, unit_role_by_uid=chosen or {},
         turn_effects_by_unit={SUPPORT: OpeningTurnEffect(atb_boost_pct=30.0)},  # opens, so it is built for speed
     )
+    if fill:
+        req.turn_effects_by_unit = {SUPPORT: OpeningTurnEffect(atb_boost_pct=100.0, single_target=True)}
     results = off.optimize_off_optimizer(_account(), store, req).optimization.results
     assert all(r.ok for r in results), [r.message for r in results]
     return {r.unit_id: r.final_speed for r in results}
+
+
+@pytest.mark.parametrize("profile", ["gpu_combo", "max_quality"])
+def test_second_turn_keeps_the_turn_order_also_for_a_filled_unit(tmp_path, profile):
+    fast = _store(tmp_path, dealer={"stat_weights": {"SPD": 1.0, "ATK": 0.0, "CD": 0.0, "HP": 0.0}})
+    speeds = _speeds(STRATEGY_SECOND_TURN, fast, profile=profile, fill=True)
+    assert speeds[SUPPORT] > speeds[DEALER]
+
+
+@pytest.mark.parametrize("profile", ["gpu_combo", "max_quality"])
+def test_bruiser_supports_are_fast_and_the_others_are_not(tmp_path, profile):
+    speeds = _speeds(STRATEGY_BRUISER, _store(tmp_path), order=(DEALER, SUPPORT), profile=profile, fill=True, dealer="HP")
+    assert speeds[SUPPORT] > 200 and speeds[DEALER] < 130  # an HP type counts as damage dealer here
+    swapped = _speeds(STRATEGY_BRUISER, _store(tmp_path), profile=profile, chosen={SUPPORT: "damage", DEALER: "support"})
+    assert swapped[DEALER] > 200 and swapped[SUPPORT] < 130
 
 
 def test_boosted_damage_keeps_the_dealer_on_damage_with_own_settings(tmp_path):
@@ -227,6 +245,8 @@ def test_roles_say_what_counts():
     assert _role_names(STRATEGY_FIRST_TURN_DAMAGE, {}, {DEALER: "support"})[DEALER][0] == "support"
     assert _role_names(STRATEGY_BOOSTED_DAMAGE, {}, {DEALER: "support"})[DEALER][0] == "damage"  # not offered: automatic
     assert _role_names(STRATEGY_FIRST_TURN, {}, swapped)[SUPPORT][0] == "speed"
+    assert _role_names(STRATEGY_BRUISER, boost) == {SUPPORT: ("tank_fast", True, False), DEALER: ("tank_damage", True, False)}
+    assert _role_names(STRATEGY_BRUISER, {}, {DEALER: "support"})[DEALER][0] == "tank_fast"
     assert _role_names(STRATEGY_SECOND_TURN) == {SUPPORT: ("survival", True, False), DEALER: ("damage", True, False)}
 
 
@@ -287,6 +307,8 @@ def test_role_can_be_chosen_per_monster(dialog, tmp_path):
     assert dlg.role_choices() == {SUPPORT: "opener", DEALER: "damage"}
     dlg._on_restore_saved_preset()
     assert dlg.role_choices() == {SUPPORT: "", DEALER: "opener"} and dlg.team_order_by_lists() == [[DEALER, SUPPORT]]
+    bruiser = dialog(STRATEGY_BRUISER, _store(tmp_path), {SUPPORT: "damage", DEALER: "support"})
+    assert bruiser.team_order_by_lists() == [[DEALER, SUPPORT]] and _shown(bruiser, DEALER) == (False, True)
     # Boosted Damage has no supports: automatic there, but the choice stays saved. Other strategies offer nothing.
     boosted = dialog(STRATEGY_BOOSTED_DAMAGE, _store(tmp_path), {DEALER: "support"})
     assert boosted._role_combos[DEALER].currentData() == "" and boosted.role_choices()[DEALER] == "support"

@@ -54,6 +54,7 @@ _PCT_STATS = ("CR", "CD", "RES", "ACC")
 _ROLE_COLOURS = {
     "speed": "elem_water", "filled": "accent", "damage": "orange", "survival": "green",
     "opener": "elem_water", "support": "accent", "fast_enough_damage": "orange",
+    "tank_fast": "elem_water", "tank_damage": "orange",
 }
 # Slot-specific mains first, then the %/flat mains every even slot can roll.
 _SLOT_MAINS = {2: ["SPD"], 4: ["CR", "CD"], 6: ["RES", "ACC"]}

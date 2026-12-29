@@ -413,10 +413,12 @@ class BuildDialog(QDialog):
     def _refresh_positions(self) -> None:
         """Rune priority, team and turn of every monster, in the priority list and the editor headers."""
         order, roles = self._order_section, self._roles()
-        if order is not None and (self._strategy == "first_turn_damage" or "opener" in self.role_choices().values()):
-            # Whoever races for the first turn is built and moves first, so the list says the same.
+        if order is not None and (
+            self._strategy in ("first_turn_damage", "bruiser") or "opener" in self.role_choices().values()
+        ):
+            # Whoever is built for speed moves first, so the list says the same.
             turns = order.team_order_by_lists()[0]
-            wanted = sorted(turns, key=lambda uid: roles[uid].name != "opener")
+            wanted = sorted(turns, key=lambda uid: roles[uid].name not in ("opener", "tank_fast"))
             if wanted != turns:
                 order.set_team_orders([wanted])  # comes back here
                 return

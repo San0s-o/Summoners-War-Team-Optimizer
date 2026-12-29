@@ -354,16 +354,16 @@ def on_tab_changed(window, index: int) -> None:
         window._refresh_rune_artifacts_only()
         window._lazy_view_dirty["rune_optimization"] = False
     elif tab is window.tab_saved_siege and bool(window._lazy_view_dirty.get("saved_siege", False)):
-        window._on_saved_opt_changed("siege")
+        window._refresh_saved_opt_combo("siege")
         window._lazy_view_dirty["saved_siege"] = False
     elif tab is window.tab_saved_wgb and bool(window._lazy_view_dirty.get("saved_wgb", False)):
-        window._on_saved_opt_changed("wgb")
+        window._refresh_saved_opt_combo("wgb")
         window._lazy_view_dirty["saved_wgb"] = False
     elif tab is window.tab_saved_rta and bool(window._lazy_view_dirty.get("saved_rta", False)):
-        window._on_saved_opt_changed("rta")
+        window._refresh_saved_opt_combo("rta")
         window._lazy_view_dirty["saved_rta"] = False
     elif tab is getattr(window, "tab_saved_off_optimizer", None) and bool(window._lazy_view_dirty.get("saved_off_optimizer", False)):
-        window._on_saved_opt_changed("off_optimizer")
+        window._refresh_saved_opt_combo("off_optimizer")
         window._lazy_view_dirty["saved_off_optimizer"] = False
     if tab is getattr(window, "tab_off_optimizer_builder", None) and bool(getattr(window, "_off_optimizer_state_restore_pending", False)):
         try:

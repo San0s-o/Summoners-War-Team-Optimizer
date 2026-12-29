@@ -155,7 +155,7 @@ def retranslate_ui(window) -> None:
     _set_tab_text("tab_off_optimizer", "tab.off_optimizer")
     off_strategy = getattr(window, "combo_off_optimizer_strategy", None)
     if off_strategy is not None:
-        for data, key in (("first_turn", "off.strategy_first_turn"), ("first_turn_damage", "off.strategy_first_turn_damage"), ("boosted_damage", "off.strategy_boosted"), ("second_turn", "off.strategy_second_turn")):
+        for data, key in (("first_turn", "off.strategy_first_turn"), ("first_turn_damage", "off.strategy_first_turn_damage"), ("boosted_damage", "off.strategy_boosted"), ("second_turn", "off.strategy_second_turn"), ("bruiser", "off.strategy_bruiser")):
             off_strategy.setItemText(off_strategy.findData(data), tr(key))
     _set_tab_text("tab_settings", "tab.settings")
     window.navigation.refresh()

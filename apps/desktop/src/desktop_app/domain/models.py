@@ -296,13 +296,15 @@ def projected_mainstat_value(rune: Rune) -> int:
 def compute_unit_stats(unit: Unit, equipped_runes: List[Rune],
                        speed_lead_pct: int = 0,
                        sky_tribe_totem_spd_pct: int = 0,
-                       relic_pct: Dict[str, int] | None = None) -> Dict[str, int]:
+                       relic_pct: Dict[str, int] | None = None,
+                       at_15: bool = False) -> Dict[str, int]:
     """Compute total stats for a unit including all rune bonuses and set bonuses.
 
     *equipped_runes* must already be filtered to the runes on this unit.
     *speed_lead_pct* is the best speed-lead percentage in the team (0 if none).
     *sky_tribe_totem_spd_pct* is the account-wide SPD building bonus in percent.
     *relic_pct* is AccountData.relic_stat_pct(unit_id) (engraved relic main property).
+    *at_15*: +12..14 runes count as +15, like in the optimizers.
     """
     base_hp  = int((unit.base_con or 0) * 15)
     base_atk = int(unit.base_atk or 0)
@@ -339,7 +341,7 @@ def compute_unit_stats(unit: Unit, equipped_runes: List[Rune],
     for rune in equipped_runes:
         rune_set_ids.append(int(rune.set_id or 0))
         try:
-            _acc(int(rune.pri_eff[0] or 0), int(rune.pri_eff[1] or 0))
+            _acc(int(rune.pri_eff[0] or 0), projected_mainstat_value(rune) if at_15 else int(rune.pri_eff[1] or 0))
         except Exception:
             pass
         try:

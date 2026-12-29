@@ -64,7 +64,7 @@ def label_style() -> str:
 
 
 class StatTile(QFrame):
-    """One stat: total, and what runes and artifacts add to the base value."""
+    """One stat: total, and what runes and artifacts add to the base value or how it differs from what is worn now."""
 
     def __init__(self, stat: str):
         super().__init__()
@@ -83,9 +83,29 @@ class StatTile(QFrame):
         self._total.setText(_number(self._stat, total))
         self._bonus.setText(_number(self._stat, total - base, "+"))
 
+    def set_change(self, total: int, worn: Optional[int]) -> None:
+        """Compared with the gear worn now; None: the monster wears nothing."""
+        self._total.setText(_number(self._stat, total))
+        diff = total - worn if worn is not None else 0
+        self._bonus.setText(_number(self._stat, abs(diff), "▲ " if diff > 0 else "▼ ") if diff else "")
+        self._bonus.setStyleSheet(f"color: {_theme.C['green' if diff > 0 else 'red']};")
+        self.setToolTip(tr("card.worn_now", value=_number(self._stat, worn)) if worn is not None else "")
+
+
+def _shown_values(stats: Dict[str, Dict[str, int]], relic) -> Dict[bool, Dict[str, int]]:
+    """Values as in the monster profile (False) and in battle (True)."""
+    battle = {k: int(v.get("battle", 0)) for k, v in stats.items()}
+    # the relic's unique effect only counts from battle start on
+    bonus = relic.unique_stat_bonus({k: int(v.get("base", 0)) for k, v in stats.items()}, battle) if relic is not None else {}
+    return {
+        False: {k: int(v.get("total", 0)) for k, v in stats.items()},
+        True: {k: v + int(bonus.get(k, 0)) for k, v in battle.items()},
+    }
+
 
 class _MonsterColumn(QFrame):
-    def __init__(self, data: tuple, assets_dir: Path, skills: list, leader: bool):
+    def __init__(self, data: tuple, assets_dir: Path, skills: list, leader: bool,
+                 before: Optional[Dict[int, Dict[str, Dict[str, int]]]] = None):
         super().__init__()
         self.unit, self.name, element, self.icon, self.runes, self.artifacts, self._stats, self.relic = data
         self.accent = element_colour(element)
@@ -95,11 +115,11 @@ class _MonsterColumn(QFrame):
         self._width = 0
         self._detail: Optional[QWidget] = None
         self.efficiency = sum(rune_efficiency(r) for r in self.runes) / len(self.runes) if self.runes else 0.0
-        battle = {k: int(v.get("battle", 0)) for k, v in self._stats.items()}
-        # the relic's unique effect only counts from battle start on
-        self._relic_bonus = self.relic.unique_stat_bonus(
-            {k: int(v.get("base", 0)) for k, v in self._stats.items()}, battle) if self.relic is not None else {}
-        self._battle_stats = battle
+        self._battle_stats = {k: int(v.get("battle", 0)) for k, v in self._stats.items()}
+        self._values = _shown_values(self._stats, self.relic)
+        worn = (before or {}).get(int(self.unit.unit_id))
+        self._compares = before is not None
+        self._worn_values = _shown_values(worn, self.relic) if worn else None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(dp(14), dp(11), dp(14), dp(12))
@@ -108,9 +128,10 @@ class _MonsterColumn(QFrame):
         root.addWidget(self._compact)
 
     def value(self, stat: str) -> int:
-        if self._battle:
-            return self._battle_stats.get(stat, 0) + int(self._relic_bonus.get(stat, 0))
-        return int(self._stats.get(stat, {}).get("total", 0))
+        return self._values[self._battle].get(stat, 0)
+
+    def battle_speed(self) -> int:
+        return self._values[True].get("SPD", 0)
 
     def set_battle(self, battle: bool) -> None:
         self._battle = battle
@@ -132,6 +153,9 @@ class _MonsterColumn(QFrame):
             self._compact_values[stat].setText(_number(stat, self.value(stat)))
         if self._detail is not None:
             for stat, tile in zip(STATS, self._tiles):
+                if self._compares:
+                    tile.set_change(self.value(stat), self._worn_values[self._battle].get(stat, 0) if self._worn_values else None)
+                    continue
                 tile.set_value(self.value(stat), int(self._stats.get(stat, {}).get("base", 0)))
 
     def _sets(self) -> List[QFrame]:
@@ -310,7 +334,8 @@ class TeamPanel(QFrame):
     toggled = Signal()
 
     def __init__(self, title: str, units: List[tuple], assets_dir: Path, lead: str = "", leader_uid: int = 0,
-                 skills_by_uid: Optional[Dict[int, list]] = None, expanded: bool = False, battle: bool = False):
+                 skills_by_uid: Optional[Dict[int, list]] = None, expanded: bool = False, battle: bool = False,
+                 before: Optional[Dict[int, Dict[str, Dict[str, int]]]] = None):
         super().__init__()
         self.setObjectName("teamPanel")
         self.expanded = False
@@ -331,10 +356,9 @@ class TeamPanel(QFrame):
         head.setContentsMargins(dp(16), dp(9), dp(12), dp(9))
         head.setSpacing(dp(12))
         head.addWidget(_label(title, "panelTitle"))
-        if lead:
-            pill = QLabel(lead)
-            pill.setStyleSheet(pill_style("#ffc94d"))
-            head.addWidget(pill, 0, Qt.AlignVCenter)
+        self._lead_pill = QLabel(lead)
+        self._lead_pill.setVisible(bool(lead))
+        head.addWidget(self._lead_pill, 0, Qt.AlignVCenter)
         order_box = QWidget()
         self._order = QHBoxLayout(order_box)
         self._order.setContentsMargins(0, 0, 0, 0)
@@ -343,7 +367,7 @@ class TeamPanel(QFrame):
         head.addStretch(1)
         self.columns = [
             _MonsterColumn(data, assets_dir, (skills_by_uid or {}).get(int(data[0].unit_id)) or [],
-                           bool(leader_uid) and int(data[0].unit_id) == int(leader_uid))
+                           bool(leader_uid) and int(data[0].unit_id) == int(leader_uid), before)
             for data in units
         ]
         worn = [col.efficiency for col in self.columns if col.runes]
@@ -377,12 +401,14 @@ class TeamPanel(QFrame):
     def set_battle(self, battle: bool) -> None:
         for col in self.columns:
             col.set_battle(battle)
+        self._lead_pill.setStyleSheet(pill_style("#ffc94d" if battle else _theme.C["text_disabled"]))
+        self._lead_pill.setToolTip("" if battle else tr("card.lead_off"))
         while self._order.count():
             widget = self._order.takeAt(0).widget()
             widget.hide()
             widget.deleteLater()
         self._order.addWidget(_label(tr("card.turn_order"), "dim"))
-        for i, col in enumerate(sorted(self.columns, key=lambda col: -col.value("SPD"))):
+        for i, col in enumerate(sorted(self.columns, key=lambda col: -col.battle_speed())):
             if i:
                 self._order.addWidget(_label("›", "dim"))
             portrait = _Portrait()

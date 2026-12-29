@@ -26,6 +26,7 @@ class SavedOptimization:
     timestamp: str = ""
     leaders: List[int] = field(default_factory=list)  # leader per team; empty = first monster
     pool: str = ""                   # off optimizer: "arena" / "siege" / "wgb", decides which leads count
+    deck: str = ""                   # off optimizer: AccountData.deck_equip key of the in-game team it was built for
 
 
 @dataclass
@@ -66,6 +67,7 @@ class OptimizationStore:
                 timestamp=str(data.get("timestamp") or ""),
                 leaders=[int(u or 0) for u in (data.get("leaders") or [])],
                 pool=str(data.get("pool") or ""),
+                deck=str(data.get("deck") or ""),
             )
         return store
 
@@ -80,6 +82,7 @@ class OptimizationStore:
                 "teams": opt.teams,
                 "leaders": opt.leaders,
                 "pool": opt.pool,
+                "deck": opt.deck,
                 "timestamp": opt.timestamp,
                 "results": [
                     {
@@ -103,7 +106,7 @@ class OptimizationStore:
     def upsert(self, mode: str, name: str, teams: List[List[int]],
                results: List[SavedUnitResult],
                oid: Optional[str] = None,
-               leaders: Optional[List[int]] = None, pool: str = "") -> SavedOptimization:
+               leaders: Optional[List[int]] = None, pool: str = "", deck: str = "") -> SavedOptimization:
         key = oid or str(uuid.uuid4())
         opt = SavedOptimization(
             id=key,
@@ -114,6 +117,7 @@ class OptimizationStore:
             timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             leaders=list(leaders or []),
             pool=pool,
+            deck=deck,
         )
         self.optimizations[key] = opt
         return opt

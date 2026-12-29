@@ -14,11 +14,11 @@ from desktop_app.domain.optimization_store import SavedOptimization, SavedUnitRe
 from desktop_app.engine.off_optimizer import (
     OFF_OPTIMIZER_MAX_TEAM_SIZE,
     OFF_OPTIMIZER_MODE,
+    LONG_FIGHT_STRATEGIES,
     MirrorTurn,
     OpeningTurnEffect,
     STRATEGY_BOOSTED_DAMAGE,
     STRATEGY_FIRST_TURN,
-    STRATEGY_SECOND_TURN,
     ROLE_CHOICES,
     OffOptimizerRequest,
     StrategyRole,
@@ -141,7 +141,7 @@ def _result_summary(window, ids: List[int], results, tune, strategy: str) -> Tup
     if missing:
         parts.append(tr("off.not_built", names=", ".join(_short_name(window, uid) for uid in missing)))
         return " · ".join(parts), False
-    if tune is None:  # Second Turn: no mirror check
+    if tune is None:  # LONG_FIGHT_STRATEGIES: no mirror check
         return parts[0], True
     strategy_key = str(strategy or "").strip().lower()
     if tune.ok:
@@ -444,8 +444,8 @@ def on_edit_presets(window) -> None:
     effect_caps = ctx.effect_capabilities_by_unit(window, ids)
     order_turn_effects = [_turn_effects_with_defaults(window, ids)]
     team_size = _team_size(ids)
-    # Second Turn: no opening race, so opening effects are not asked for (saved values stay).
-    opening = strategy != STRATEGY_SECOND_TURN
+    # Without an opening race the opening effects are not asked for (saved values stay).
+    opening = strategy not in LONG_FIGHT_STRATEGIES
     archetypes = ctx.optimizer_archetype_by_uid(window, ids)
 
     def roles(order: List[int], effects: Dict[int, Dict[str, object]], chosen: Dict[int, str]) -> Dict[int, StrategyRole]:
@@ -597,6 +597,7 @@ def on_optimize(window) -> None:
             if r.ok and r.runes_by_slot
         ],
         leaders=[ctx.off_leader_uid(window, ids)],
+        deck=window.off_deck,
     )
     window.off_optimizer_result_cards.render_saved_optimization(
         preview,

@@ -21,10 +21,14 @@ STRATEGY_FIRST_TURN = "first_turn"
 STRATEGY_BOOSTED_DAMAGE = "boosted_damage"
 STRATEGY_FIRST_TURN_DAMAGE = "first_turn_damage"
 STRATEGY_SECOND_TURN = "second_turn"
+STRATEGY_BRUISER = "bruiser"
+# No race for the first turn: neither ticks nor ATB fills replace a unit's own speed over a long fight.
+LONG_FIGHT_STRATEGIES = (STRATEGY_SECOND_TURN, STRATEGY_BRUISER)
 # What the user can make of a unit, per strategy; any other choice counts as automatic there.
 ROLE_CHOICES = {
     STRATEGY_FIRST_TURN_DAMAGE: ("opener", "support", "damage"),
     STRATEGY_BOOSTED_DAMAGE: ("opener", "damage"),
+    STRATEGY_BRUISER: ("support", "damage"),
 }
 # The selection decides the team size: 3 units (Siege/WGB) or 4 units (Arena).
 OFF_OPTIMIZER_MAX_TEAM_SIZE = 4
@@ -34,6 +38,9 @@ DEFAULT_SPD_BUFF_PCT = 30.0
 # Build.stat_weights scale: 0.5 = neutral, 1.0 = double weight.
 DAMAGE_STAT_WEIGHTS = {"ATK": 1.0, "CR": 1.0, "CD": 1.0}
 TANK_STAT_WEIGHTS = {"HP": 1.0, "DEF": 1.0, "RES": 1.0}
+# Measured on Racuni/Riley/Xing Zhe: as tanky as with Second Turn, but 35 SPD faster or almost twice the damage.
+FAST_TANK_STAT_WEIGHTS = {"HP": 1.0, "DEF": 1.0, "SPD": 1.0, "ATK": 0.1, "CR": 0.1, "CD": 0.1}
+DAMAGE_TANK_STAT_WEIGHTS = {"HP": 1.0, "DEF": 1.0, "ATK": 1.0, "CR": 1.0, "CD": 1.0, "SPD": 0.3, "RES": 0.2, "ACC": 0.2}
 
 
 @dataclass(frozen=True)
@@ -110,7 +117,7 @@ class OffOptimizerResult:
     ok: bool
     message: str
     optimization: GreedyResult
-    # None for Second Turn: the enemy moves first by design, so there is no opening race to check.
+    # None for LONG_FIGHT_STRATEGIES: there is no opening race to check.
     mirror_tune: MirrorTuneResult | None
     strategy: str = STRATEGY_FIRST_TURN
 
@@ -370,10 +377,13 @@ def _team_has_spd_buff_by_uid(order: List[int], effects: Dict[int, OpeningTurnEf
 def _is_attacker(account: AccountData, req: OffOptimizerRequest, uid: int) -> bool:
     if chosen := _chosen_role(req, uid):
         return chosen == "damage"
+    archetype = str((req.unit_archetype_by_uid or {}).get(int(uid), "") or "")
+    if str(req.strategy or "").strip().lower() == STRATEGY_BRUISER and archetype:
+        return archetype.lower() != "support"  # bruisers are often HP or DEF types
     unit = account.units_by_id.get(int(uid))
     return unit is not None and _is_attack_type_unit(
         int(unit.base_con or 0) * 15, int(unit.base_atk or 0), int(unit.base_def or 0),
-        archetype=str((req.unit_archetype_by_uid or {}).get(int(uid), "") or ""),
+        archetype=archetype,
     )
 
 
@@ -405,12 +415,13 @@ def strategy_build_focus(
     First Turn + Damage: the same, but everyone after the openers gets the speed to move before the enemy
     (fast_enough_speeds) and nobody races beyond that.
     Second Turn: no speed race, so speed is just a stat; damage dealers favour damage, everyone else HP/DEF/RES.
+    Bruiser: everyone favours HP/DEF, damage dealers also damage and the others also speed.
     """
     strategy = str(req.strategy or STRATEGY_FIRST_TURN).strip().lower()
     weights: Dict[int, Dict[str, float]] = {}
     speed: Dict[int, int] = {}
     damage: Set[int] = set()
-    if strategy not in (STRATEGY_BOOSTED_DAMAGE, STRATEGY_FIRST_TURN_DAMAGE, STRATEGY_SECOND_TURN):
+    if strategy not in (STRATEGY_BOOSTED_DAMAGE, STRATEGY_FIRST_TURN_DAMAGE, *LONG_FIGHT_STRATEGIES):
         return weights, speed, damage
     tuned = strategy == STRATEGY_FIRST_TURN_DAMAGE
     openers = _openers(order, req)
@@ -419,6 +430,9 @@ def strategy_build_focus(
         if strategy == STRATEGY_SECOND_TURN:
             speed[int(uid)] = 0
             weights[int(uid)] = dict(DAMAGE_STAT_WEIGHTS if attack else TANK_STAT_WEIGHTS)
+        elif strategy == STRATEGY_BRUISER:
+            speed[int(uid)] = 0
+            weights[int(uid)] = dict(DAMAGE_TANK_STAT_WEIGHTS if attack else FAST_TANK_STAT_WEIGHTS)
         elif int(uid) in openers:
             speed[int(uid)] = 1
         elif attack:
@@ -441,7 +455,7 @@ def _filled_uids(effects: Dict[int, OpeningTurnEffect]) -> Set[int]:
 class StrategyRole:
     """What the strategy builds a unit for, and which of its build settings count then."""
 
-    name: str  # speed | opener | filled | support | damage | fast_enough_damage | survival
+    name: str  # speed | opener | filled | support | damage | fast_enough_damage | survival | tank_fast | tank_damage
     stat_weights: Dict[str, float] = field(default_factory=dict)  # used for every stat the user leaves alone
     uses_weights: bool = True
     uses_tick: bool = True
@@ -450,7 +464,7 @@ class StrategyRole:
 def strategy_roles(account: AccountData, req: OffOptimizerRequest, order: List[int]) -> Dict[int, StrategyRole]:
     """Role of every unit; the solver and the build dialog both go by it."""
     strategy = str(req.strategy or "").strip().lower()
-    second_turn, tuned = strategy == STRATEGY_SECOND_TURN, strategy == STRATEGY_FIRST_TURN_DAMAGE
+    tuned = strategy == STRATEGY_FIRST_TURN_DAMAGE
     weights, _speed, damage = strategy_build_focus(account, req, order)
     filled = _filled_uids(aim_single_target_fills(account, req, order))
     openers = _openers(order, req) if strategy in ROLE_CHOICES else []
@@ -459,8 +473,12 @@ def strategy_roles(account: AccountData, req: OffOptimizerRequest, order: List[i
         if uid in damage:  # only expected damage counts: neither weights nor a speed bracket
             name = "fast_enough_damage" if tuned and uid not in filled else "damage"
             out[uid] = StrategyRole(name, uses_weights=False, uses_tick=False)
-        elif second_turn:  # the enemy moves first: ticks of the opening race mean nothing
-            name = "damage" if weights[uid] == DAMAGE_STAT_WEIGHTS else "survival"
+        elif strategy in LONG_FIGHT_STRATEGIES:  # ticks of the opening race mean nothing
+            attack = _is_attacker(account, req, uid)
+            if strategy == STRATEGY_BRUISER:
+                name = "tank_damage" if attack else "tank_fast"
+            else:
+                name = "damage" if attack else "survival"
             out[uid] = StrategyRole(name, weights[uid], uses_tick=False)
         elif uid in openers:
             out[uid] = StrategyRole("opener")
@@ -485,7 +503,7 @@ def _presets_that_count(presets: BuildStore, roles: Dict[int, StrategyRole]) -> 
 def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOptimizerRequest) -> OffOptimizerResult:
     unit_ids = _unique_unit_ids(req.unit_ids)
     strategy = str(req.strategy or STRATEGY_FIRST_TURN).strip().lower()
-    second_turn, tuned = strategy == STRATEGY_SECOND_TURN, strategy == STRATEGY_FIRST_TURN_DAMAGE
+    long_fight, tuned = strategy in LONG_FIGHT_STRATEGIES, strategy == STRATEGY_FIRST_TURN_DAMAGE
     if not unit_ids:
         empty = GreedyResult(False, "Off-Optimizer: no units selected.", [])
         return OffOptimizerResult(False, empty.message, empty, MirrorTuneResult(False, empty.message), req.strategy)
@@ -493,8 +511,8 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
     if not order:
         order = _expected_order(presets, unit_ids)
     turn_by_uid = dict(req.unit_turn_order or {})
-    if tuned:
-        first = _openers(order, req)
+    if tuned or strategy == STRATEGY_BRUISER:  # whoever is built for speed moves first
+        first = _openers(order, req) if tuned else [uid for uid in order if not _is_attacker(account, req, uid)]
         order, turn_by_uid = first + [uid for uid in order if uid not in first], {}
     for idx, uid in enumerate(order):
         turn_by_uid.setdefault(int(uid), int(idx + 1))
@@ -505,7 +523,8 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
     effects = aim_single_target_fills(account, req, order)
     # A fully filled unit moves on the fill, not on its speed: it must not cap the units after it.
     # Neither may a damage dealer in front of a faster unit, it is slow on purpose.
-    filled = _filled_uids(effects)
+    # In a long fight the fill is on cooldown after one round, there the turn order holds for everyone.
+    filled = set() if long_fight else _filled_uids(effects)
     last_fast = max((i for i, uid in enumerate(order) if uid not in damage_uids), default=-1)
     uncapped = filled | (damage_uids & set(order[:last_fast + 1]))
     if tuned:
@@ -523,7 +542,7 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
     best_result: GreedyResult | None = None
     best_tune: MirrorTuneResult | None = None
     best_key: tuple[int, bool] | None = None
-    max_attempts = 1 if second_turn else 4
+    max_attempts = 1 if long_fight else 4
     base_req = GreedyRequest(
         mode=OFF_OPTIMIZER_MODE,
         equipped_rune_mode=req.pool_mode,
@@ -569,7 +588,7 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
             break
         greedy_req = replace(base_req, unit_min_final_speed=(dict(floors) or None))
         result = optimize_greedy(account, presets, greedy_req)
-        if second_turn:
+        if long_fight:
             best_result = result
             break
         if req.is_cancelled and req.is_cancelled() and best_result is not None:
@@ -613,7 +632,7 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
         if not changed:
             break
     final_result = best_result or GreedyResult(False, "Off-Optimizer: no result.", [])
-    if second_turn:
+    if long_fight:
         return OffOptimizerResult(bool(final_result.ok), str(final_result.message), final_result, None, strategy)
     final_tune = best_tune or MirrorTuneResult(False, "Off-Optimizer: mirror tune not evaluated.")
     ok = bool(final_result.ok) and (bool(final_tune.ok) or strategy == STRATEGY_BOOSTED_DAMAGE)

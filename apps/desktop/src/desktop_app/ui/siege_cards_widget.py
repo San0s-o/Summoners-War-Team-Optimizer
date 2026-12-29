@@ -957,7 +957,7 @@ class MonsterCard(QFrame):
 #  SiegeDefCardsWidget – top-level scrollable container
 # ============================================================
 class SiegeDefCardsWidget(QWidget):
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, *, battle: bool = False):
         super().__init__(parent)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -975,6 +975,7 @@ class SiegeDefCardsWidget(QWidget):
         team_row.setSpacing(dp(14))
         team_row.addStretch(1)
         self._battle_switch = ToggleSwitch()
+        self._battle_switch.setChecked(battle)
         self._battle_switch.toggled.connect(self._on_battle_toggled)
         team_row.addWidget(self._battle_switch)
         self._fold_all = QPushButton()
@@ -1114,6 +1115,7 @@ class SiegeDefCardsWidget(QWidget):
                 artifact_overrides,
                 team_label_prefix=tr("label.team") if opt.mode == "off_optimizer" else "",
                 leaders=opt.leaders,
+                worn_mode=opt.deck if opt.deck in account.deck_equip else rune_mode,
             )
 
     def _render_teams(self, teams: List[List[int]], account: AccountData,
@@ -1122,7 +1124,9 @@ class SiegeDefCardsWidget(QWidget):
                       artifact_overrides: Optional[Dict[int, List[Artifact]]] = None,
                       team_label_prefix: str = "",
                       team_titles: Optional[List[str]] = None,
-                      leaders: Optional[List[int]] = None):
+                      leaders: Optional[List[int]] = None,
+                      worn_mode: str = ""):
+        """*worn_mode*: compare the given runes with what the monsters wear there."""
         from desktop_app.ui.widgets.team_panel import TeamPanel  # it is built from this module's card parts
 
         self._rta_flat_grid_active = False
@@ -1133,6 +1137,7 @@ class SiegeDefCardsWidget(QWidget):
             if not lead_counts(lead, rune_mode):
                 lead = None
 
+            before: Optional[Dict[int, Dict[str, Dict[str, int]]]] = {} if worn_mode else None
             unit_data: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]], Optional[Relic]]] = []
             for uid in team:
                 u = account.units_by_id.get(uid)
@@ -1149,20 +1154,17 @@ class SiegeDefCardsWidget(QWidget):
                     equipped_artifacts = artifact_overrides[uid]
                 else:
                     equipped_artifacts = self._equipped_artifacts_for(account, uid, rune_mode)
-                stats = compute_unit_stats(
-                    u,
-                    equipped,
-                    sky_tribe_totem_spd_pct=int(account.sky_tribe_totem_spd_pct or 0),
-                    relic_pct=account.relic_stat_pct(uid),
-                )
-                stat_breakdown = _build_stat_breakdown(
-                    unit=u,
-                    artifacts=equipped_artifacts,
-                    total_with_tower=stats,
-                    leader_bonus=leader_bonus(lead, u, element),
-                    sky_tribe_totem_spd_pct=int(account.sky_tribe_totem_spd_pct or 0),
-                )
-                unit_data.append((u, name, element, icon, equipped, equipped_artifacts, stat_breakdown, account.unit_relics.get(uid)))
+                totem = int(account.sky_tribe_totem_spd_pct or 0)
+
+                def breakdown(runes: List[Rune], artifacts: List[Artifact]) -> Dict[str, Dict[str, int]]:
+                    stats = compute_unit_stats(u, runes, sky_tribe_totem_spd_pct=totem, relic_pct=account.relic_stat_pct(uid),
+                                               at_15=bool(worn_mode))  # as the optimizer counted
+                    return _build_stat_breakdown(u, artifacts, stats, leader_bonus(lead, u, element), totem)
+
+                if worn_mode and (worn := account.equipped_runes_for(uid, worn_mode)):
+                    before[uid] = breakdown(worn, self._equipped_artifacts_for(account, uid, worn_mode))
+                unit_data.append((u, name, element, icon, equipped, equipped_artifacts,
+                                  breakdown(equipped, equipped_artifacts), account.unit_relics.get(uid)))
             if unit_data:
                 if team_titles and (ti - 1) < len(team_titles):
                     title = team_titles[ti - 1]
@@ -1172,7 +1174,7 @@ class SiegeDefCardsWidget(QWidget):
                 skills = {int(u.unit_id): _skills_for(account, monster_db, assets_dir, u) for u, *_rest in unit_data}
                 panel = TeamPanel(title, unit_data, assets_dir, lead=lead_text(lead) if lead else "",
                                   leader_uid=leader_uid if lead else 0, skills_by_uid=skills,
-                                  expanded=not self._panels, battle=self._battle_switch.isChecked())
+                                  expanded=not self._panels, battle=self._battle_switch.isChecked(), before=before)
                 panel.toggled.connect(self._sync_team_bar)
                 self._panels.append(panel)
                 self._layout.addWidget(panel)
