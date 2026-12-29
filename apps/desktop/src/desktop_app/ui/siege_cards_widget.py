@@ -573,16 +573,49 @@ def rune_icon(rune: Rune, assets_dir: str = str(_ASSETS)) -> QIcon:
     return _rune_icon_cached(assets_dir, int(rune.slot_no or 0), int(rune.set_id or 0), rune_quality_tier_key(rune))
 
 
+class _RuneDetails(QLabel):
+    def paintEvent(self, event) -> None:
+        # A translucent top-level label needs to paint its own background.
+        c = _theme.C
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setBrush(QColor(c["popup_bg"]))
+        painter.setPen(QColor(c["popup_border"]))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), dp(9), dp(9))
+        painter.end()
+        super().paintEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        # Qt routes presses outside an active popup back to that popup.
+        if not self.rect().contains(event.position().toPoint()):
+            self.setAttribute(Qt.WA_NoMouseReplay)
+            self.hide()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key_Escape:
+            self.hide()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class RuneStar(QWidget):
-    """The six runes of a monster as the game shows them; each slot has its rune's values as tooltip."""
+    """The six rune slots, with a hover preview and a persistent detail card on click."""
 
     def __init__(self, assets_dir: Path, rune_by_slot: Dict[int, Rune], width_dp: int, rta: bool = False):
         super().__init__()
         self._assets_dir = str(assets_dir)
+        self._details: QLabel | None = None
         self.set_runes(rune_by_slot, rta)
+        self.setMouseTracking(True)
         self.setFixedSize(dp(width_dp), round(dp(width_dp) * _STAR_H / _STAR_W))
 
     def set_runes(self, rune_by_slot: Dict[int, Rune], rta: bool = False) -> None:
+        if self._details is not None:
+            self._details.hide()
         self._runes = rune_by_slot
         self._frame = "frame_rta" if rta else "frame"
         self.update()
@@ -601,9 +634,59 @@ class RuneStar(QWidget):
 
     def event(self, event: QEvent) -> bool:
         if event.type() == QEvent.ToolTip:
-            QToolTip.showText(event.globalPos(), self.tooltip_at(event.pos()), self)
+            if self._details is None or not self._details.isVisible():
+                QToolTip.showText(event.globalPos(), self.tooltip_at(event.pos()), self)
             return True
         return super().event(event)
+
+    def show_rune_details(self, slot: int, anchor: QPoint) -> None:
+        rune = self._runes.get(slot)
+        if rune is None:
+            return
+        QToolTip.hideText()
+        if self._details is None:
+            c = _theme.C
+            self._details = _RuneDetails(self, Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+            self._details.setObjectName("runeDetails")
+            self._details.setAttribute(Qt.WA_TranslucentBackground)
+            self._details.setFocusPolicy(Qt.StrongFocus)
+            self._details.setTextFormat(Qt.RichText)
+            self._details.setWordWrap(True)
+            self._details.setStyleSheet(
+                f"QLabel#runeDetails {{ color: {c['text']}; background: transparent;"
+                f" border: none; padding: {dp(15)}px; }}"
+            )
+        panel = self._details
+        panel.setText(_rune_rich_tooltip(rune))
+        area = self.screen().availableGeometry()
+        panel.setFixedWidth(min(dp(340), area.width()))
+        panel.adjustSize()
+        gap = dp(6)
+        x = max(area.left(), min(anchor.x() + gap, area.right() + 1 - panel.width()))
+        y = anchor.y() + gap
+        if y + panel.height() > area.bottom() + 1:
+            y = anchor.y() - gap - panel.height()
+        panel.move(x, max(area.top(), y))
+        panel.show()
+        panel.setFocus(Qt.PopupFocusReason)
+
+    def mouseMoveEvent(self, event) -> None:
+        slot = self.slot_at(event.position().toPoint())
+        self.setCursor(Qt.PointingHandCursor if slot in self._runes else Qt.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        slot = self.slot_at(event.position().toPoint())
+        if event.button() == Qt.LeftButton and slot in self._runes:
+            self.show_rune_details(slot, event.globalPosition().toPoint())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def hideEvent(self, event) -> None:
+        if self._details is not None:
+            self._details.hide()
+        super().hideEvent(event)
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
@@ -957,8 +1040,9 @@ class MonsterCard(QFrame):
 #  SiegeDefCardsWidget – top-level scrollable container
 # ============================================================
 class SiegeDefCardsWidget(QWidget):
-    def __init__(self, parent: QWidget | None = None, *, battle: bool = False):
+    def __init__(self, parent: QWidget | None = None, *, battle: bool = False, show_runes: bool = False):
         super().__init__(parent)
+        self._show_runes = show_runes
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
@@ -1174,7 +1258,8 @@ class SiegeDefCardsWidget(QWidget):
                 skills = {int(u.unit_id): _skills_for(account, monster_db, assets_dir, u) for u, *_rest in unit_data}
                 panel = TeamPanel(title, unit_data, assets_dir, lead=lead_text(lead) if lead else "",
                                   leader_uid=leader_uid if lead else 0, skills_by_uid=skills,
-                                  expanded=not self._panels, battle=self._battle_switch.isChecked(), before=before)
+                                  expanded=not self._panels, battle=self._battle_switch.isChecked(), before=before,
+                                  show_runes=self._show_runes)
                 panel.toggled.connect(self._sync_team_bar)
                 self._panels.append(panel)
                 self._layout.addWidget(panel)

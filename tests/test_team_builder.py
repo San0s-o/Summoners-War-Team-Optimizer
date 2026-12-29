@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QIcon, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QApplication
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel
 
 from desktop_app.domain.models import AccountData, Artifact, Relic, Rune, Unit
 from desktop_app.domain.monster_db import MonsterInfo
@@ -120,6 +121,30 @@ def test_rune_star_shows_the_values_of_the_slot_under_the_mouse(app, tmp_path):
     assert "42" in star.tooltip_at(slots[1])
     assert star.tooltip_at(slots[0]) == tr("artifact.no_rune")
     assert star.tooltip_at(star.rect().center()) == ""
+
+
+def test_clicking_a_rune_keeps_details_open_until_dismissed(app, tmp_path):
+    star = RuneStar(tmp_path, {2: _spd_rune(1, 42)}, 232)
+    star.show()
+    app.processEvents()
+    pos = QPoint(*_STAR_SLOTS[1])
+    QTest.mouseClick(star, Qt.LeftButton, pos=pos)
+    details = star.findChild(QLabel, "runeDetails")
+    assert details.isVisible() and "+42" in details.text()
+    image = details.grab().toImage()
+    assert image.pixelColor(image.width() // 2, image.height() // 2).alpha() == 255
+
+    QTest.mouseMove(star, star.rect().center())
+    QTest.mouseClick(details, Qt.LeftButton, pos=details.rect().center())
+    assert details.isVisible()
+    QTest.mouseClick(details, Qt.LeftButton, pos=QPoint(-5, -5))
+    assert not details.isVisible()
+
+    QTest.mouseClick(star, Qt.LeftButton, pos=pos)
+    assert details.isVisible()
+    QTest.keyClick(details, Qt.Key_Escape)
+    assert not details.isVisible()
+    star.close()
 
 
 def test_equipment_tooltips_show_rolls_as_dots_and_the_reached_relic_bonus(app):

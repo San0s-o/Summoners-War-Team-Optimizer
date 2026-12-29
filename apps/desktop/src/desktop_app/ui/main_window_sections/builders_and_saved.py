@@ -110,7 +110,7 @@ def _init_saved_tab(window, mode: str, page: QWidget) -> None:
     if compact:
         row.addStretch()
     layout.addWidget(toolbar)
-    cards = SiegeDefCardsWidget(battle=True)  # same values as in the result window
+    cards = SiegeDefCardsWidget(battle=True, show_runes=compact)  # same values as in the result window
     layout.addWidget(cards, 1)
 
     setattr(window, f"lbl_saved_{mode}", label)
@@ -437,7 +437,7 @@ def init_off_optimizer_builder_ui(window) -> None:
     v.addWidget(window.off_optimizer_opening)
 
     # Shows the last optimization result right in the builder tab.
-    window.off_optimizer_result_cards = SiegeDefCardsWidget(battle=True)
+    window.off_optimizer_result_cards = SiegeDefCardsWidget(battle=True, show_runes=True)
     v.addWidget(window.off_optimizer_result_cards, 1)
     off.restore_state(window)
 

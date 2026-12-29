@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
 from desktop_app.domain.models import AccountData, Artifact, Rune, Unit
 from desktop_app.domain.optimization_store import OptimizationStore, SavedUnitResult
@@ -108,7 +108,7 @@ def test_saved_team_shows_the_values_of_the_result_window(shown, tmp_path, monke
     store.save(tmp_path / "saved.json")
     [saved] = OptimizationStore.load(tmp_path / "saved.json").optimizations.values()
     assert builders_and_saved._saved_opt_label(window, saved).startswith("M1 · M3 – ")
-    cards = siege_cards_widget.SiegeDefCardsWidget(battle=True)
+    cards = siege_cards_widget.SiegeDefCardsWidget(battle=True, show_runes=True)
     cards.render_saved_optimization(saved, window.account, window.monster_db, tmp_path, rune_mode="siege")
     first, third = cards._panels[0].columns
     after = window._unit_final_stats_values(1, [1, 3], {1: {2: 11, 4: 13}}, {1: {1: 22}})
@@ -120,3 +120,15 @@ def test_saved_team_shows_the_values_of_the_result_window(shown, tmp_path, monke
     assert third._worn_values is None and not any(tile._bonus.text() for tile in third._tiles)
     cards._battle_switch.setChecked(False)
     assert first.value("SPD") == 142  # as in the monster profile
+
+    first_runes = first.findChildren(QPushButton, "runeSlot")
+    third_runes = third.findChildren(QPushButton, "runeSlot")
+    assert [btn.text().split(" · ")[0] for btn in first_runes] == ["2", "4"]
+    assert len(third_runes) == 1 and "+63%" in third_runes[0].text()
+    cards.show()
+    _app.processEvents()
+    first_runes[1].click()
+    details = first.findChild(QLabel, "runeDetails")
+    assert details.isVisible() and "+68%" in details.text()
+    cards.hide()
+    assert not details.isVisible()
