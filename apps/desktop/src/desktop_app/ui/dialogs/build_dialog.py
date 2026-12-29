@@ -184,6 +184,7 @@ class BuildDialogSnapshot:
     """Captured initial state for Restore Saved Preset."""
     build_by_unit: Dict[int, Any]  # Dict[int, Build]
     unit_list_order: List[int]
+    team_orders: List[List[int]]
     team_speed_lead_by_team: Dict[int, int]
     team_speed_lead_pct_by_team: Dict[int, int]
     team_effect_control_state: Dict[Tuple[int, int], Dict[str, Any]]
@@ -405,6 +406,7 @@ class BuildDialog(QDialog):
                 if int(uid) > 0
             },
             unit_list_order=self._unit_list_uid_order(),
+            team_orders=order.team_order_by_lists() if order else [],
             team_speed_lead_by_team=order.capture_speed_lead_uid_state() if order else {},
             team_speed_lead_pct_by_team=order.capture_speed_lead_pct_state() if order else {},
             team_effect_control_state=order.capture_effect_control_state() if order else {},
@@ -1230,6 +1232,7 @@ class BuildDialog(QDialog):
 
         if self._order_section is not None:
             self._order_section.restore_state(
+                snap.team_orders,
                 snap.team_speed_lead_by_team,
                 snap.team_speed_lead_pct_by_team,
                 snap.team_effect_control_state,

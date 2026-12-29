@@ -331,10 +331,17 @@ class SingleTeamOrderEditor(QWidget):
 
     def restore_state(
         self,
+        team_orders: List[List[int]],
         team_speed_lead_by_team: Dict[int, int],
         team_speed_lead_pct_by_team: Dict[int, int],
         team_effect_control_state: Dict[Tuple[int, int], Dict[str, Any]],
     ) -> None:
+        for lw, uids in zip(self._team_order_lists, team_orders):
+            for dest, uid in enumerate(uids):
+                row = next(i for i in range(lw.count()) if int(lw.item(i).data(Qt.UserRole) or 0) == uid)
+                if row != dest:
+                    lw.model().moveRow(QModelIndex(), row, QModelIndex(), dest)
+            self._renumber(lw)
         for team_idx, cmb in self._team_speed_lead_combo_by_team.items():
             target_uid = int(team_speed_lead_by_team.get(int(team_idx), 0) or 0)
             idx = cmb.findData(int(target_uid))

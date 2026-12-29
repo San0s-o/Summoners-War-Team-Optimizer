@@ -80,6 +80,10 @@ def test_turn_order_is_numbered_and_movable_with_the_arrows(tmp_path, monkeypatc
         assert badges() == ["1", "2", "3"]
         order._move_unit(0, 3, -1)  # already first: stays
         assert order.team_order_by_lists() == [[3, 1, 2]]
+
+        next(b for b in dialog.findChildren(QPushButton) if b.text() == tr("btn.restore_saved_preset")).click()
+        assert order.team_order_by_lists() == [[1, 2, 3]]
+        assert badges() == ["1", "2", "3"]
     finally:
         dialog.reject()
 
