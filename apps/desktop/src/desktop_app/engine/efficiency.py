@@ -171,24 +171,17 @@ def rune_efficiency_max(rune: Rune, tier: Literal["hero", "legend"]) -> float:
 # ============================================================
 # Artifact efficiency
 # ============================================================
-# Formula:
-#   inner = SUM(4%Based)/20 + SUM(5%Based)/25 + SUM(6%Based)/30
-#         + LifeDrain/40 + CDbad/60 + AddSPD/200
-#         + AddHP/1.5 + (AddATK+AddDEF)/20
-#   Efficiency% = inner / 1.6
-#
-# Optional score representation:
-#   score = ROUND(inner * 125)
-#   Eff% ~= score / 2
+# Formula (SWOP/SWGT-style): Efficiency% = SUM(value / most the effect can reach with all 4 power-ups) / 1.6
+# Optional score representation: score = ROUND(SUM * 125), Eff% ~= score / 2
 
-# effect id -> divisor of the formula, grouped by the highest first roll seen in real accounts:
-# up to 4 -> /20, 5 with small steps -> /25, everything else (300-309, 400-411, ...) -> /30.
+# effect id -> that maximum, as in the SWEX plugins cooye/swex-artifact-efficiency and Zigall/swex-artifact (2026-12)
 _ARTIFACT_DIVISOR: Dict[int, float] = {
-    **dict.fromkeys((210, 211, 212, 213, 214, 224), 20.0),
-    **dict.fromkeys((204, 205, 207, 208, 209, 216, 217, 225), 25.0),
-    **dict.fromkeys((200, 201, 202), 70.0),  # ATK/DEF/SPD+ proportional to lost HP (legacy)
-    215: 40.0, 218: 1.5, 219: 20.0, 220: 20.0, 221: 200.0, 223: 60.0,
-}
+    **dict.fromkeys((211, 213), 15.0),
+    **dict.fromkeys((205, 208, 209, 210, 212, 214, 219, 220, 224, 225), 20.0),
+    **dict.fromkeys((204, 226, 300, 301, 302, 303, 304), 25.0),
+    **dict.fromkeys((200, 201, 202), 70.0),
+    215: 40.0, 218: 1.5, 221: 200.0, 223: 60.0,
+}  # everything else: 30
 
 
 def _artifact_worth(effect_id: int, value: float) -> float:
@@ -228,31 +221,47 @@ class ArtifactConversion:
 _ARTIFACT_DAMAGE = {210, 222, 223, 224, 225, 300, 301, 302, 303, 304, 400, 401, 402, 403, 410, 411}
 _ARTIFACT_TANK = {206, 214, 305, 306, 307, 308, 309, 404, 405, 406, 407, 408, 409}
 _ADDED_DAMAGE = {100: 218, 101: 219, 102: 220}  # main stat HP/ATK/DEF -> additional damage by the same stat
-# Highest converted values (1.5 x the highest first roll), checked against a real export with 348 conversions.
-_CONVERSION_MAX = {214: 6, 218: 0.5, 219: 6, 220: 6, 222: 9, 223: 18, 224: 6, 226: 8}
+# Highest values a conversion can roll, read off the in-game list (2026-12). Effects that are missing there are gone.
+_CONVERSION_MAX = {
+    **dict.fromkeys((210, 214, 219, 220, 224, 225), 6),
+    **dict.fromkeys((226, 300, 301, 302, 303, 304), 8),
+    **dict.fromkeys((206, 222, 305, 306, 307, 308, 309, 400, 401, 404, 405, 406, 407, 408, 409, 410, 411), 9),
+    215: 12, 218: 0.5, 221: 60, 223: 18,
+}
+_MERGED = {204: 226, 205: 226, 208: 225, 209: 225, 402: 410, 403: 410}  # old effect -> the one that replaced it
+_CONVERSION_MIN_GAIN = 0.016  # 1 % efficiency
 
 
 def artifact_conversion_plan(art: Artifact) -> ArtifactConversion | None:
-    """The one effect worth converting: first what does not suit the artifact, then low values.
-    Power-ups on it would be lost, so only effects worth no more than a first roll are given up."""
-    if int(art.attribute or 0) == 98 or any(any(sec[3:5]) for sec in art.sec_effects or []):
-        return None  # intangible artifacts can't be converted, the others only in one place
+    """The one effect worth converting: first what does not suit the artifact, then the lowest value.
+    What suits is rolled again for a higher value. Power-ups on the effect would be lost, so only effects
+    worth no more than a first roll are given up; a converted effect is the only one that can be converted again."""
+    if int(art.attribute or 0) == 98:
+        return None  # intangible artifacts can't be converted
     effects = _artifact_effects(art)
+    worth = [_artifact_worth(eff, val) for eff, val in effects]
     main = int((art.pri_effect or (0,))[0] or 0)
-    lean = sum(_artifact_worth(eff, val) * ((eff in _ARTIFACT_DAMAGE) - (eff in _ARTIFACT_TANK)) for eff, val in effects)
+    lean = sum(w * ((eff in _ARTIFACT_DAMAGE) - (eff in _ARTIFACT_TANK)) for (eff, _val), w in zip(effects, worth))
     damage = main == 101 or lean > 0
-    # additional damage by the stat that already got power-ups, otherwise by the main stat
-    added = max((worth, eff) for eff, worth in [(_ADDED_DAMAGE.get(main, 219), 0.2)] + [
-        (eff, _artifact_worth(eff, val)) for eff, val in effects if eff in _ADDED_DAMAGE.values()])[1]
-    have = {eff for eff, _val in effects}
-    target = next((eff for eff in ((added, 222, 223, 224) if damage else (214, 226, added)) if eff not in have), 0)
+    converted = [i for i, sec in enumerate(art.sec_effects or []) if any(sec[3:5])]
+    # additional damage by the stat that was converted to or got power-ups, otherwise by the main stat
+    added = max([(0.2 + 1e-9, _ADDED_DAMAGE.get(main, 219))] + [
+        (worth[i] + (i in converted), eff) for i, (eff, _val) in enumerate(effects) if eff in _ADDED_DAMAGE.values()])[1]
+    targets = (added, 222, 223, 224) if damage else (214, 226, added)
     useless = (_ARTIFACT_TANK if damage else _ARTIFACT_DAMAGE) | set(_ADDED_DAMAGE.values()) - {added}
-    # worth of a full first roll: 0.2, of the best conversion: 0.3, of an average one: about 0.2
-    options = [(eff not in useless, _artifact_worth(eff, val), i) for i, (eff, val) in enumerate(effects)
-               if eff and _artifact_worth(eff, val) <= (0.2 if eff in useless else 0.15) + 1e-9]
-    if not target or not options:
+
+    plans = []
+    for i in converted or [i for i, w in enumerate(worth) if 0 < w <= 0.2 + 1e-9]:
+        eff = effects[i][0]
+        others = {other for j, (other, _val) in enumerate(effects) if j != i}
+        again = () if eff in useless else (_MERGED.get(eff, eff),)
+        goal = next((g for g in (*again, *targets) if g in _CONVERSION_MAX and g not in others), 0)
+        if goal and _artifact_worth(goal, _CONVERSION_MAX[goal]) - worth[i] >= _CONVERSION_MIN_GAIN:
+            plans.append((eff not in useless, worth[i], i, goal))
+    if not plans:
         return None
-    return ArtifactConversion(min(options)[2], target, _CONVERSION_MAX[target])
+    _suits, _worth, i, goal = min(plans)
+    return ArtifactConversion(i, goal, _CONVERSION_MAX[goal])
 
 
 def artifact_efficiency_max(art: Artifact) -> float:

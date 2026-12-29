@@ -4,7 +4,7 @@ from typing import Dict, List
 
 # Source:
 # Swarfarm repository, commit c78b7173 ("Added missing artifact effects")
-# file: bestiary/models/artifacts.py (COM2US_EFFECT_MAP + EFFECT_STRINGS)
+# file: bestiary/models/artifacts.py (COM2US_EFFECT_MAP + EFFECT_STRINGS); 208, 209, 222, 223, 225 shortened to fit the cards
 
 
 # Artifact main-focus mapping (primary effect id -> HP/ATK/DEF).
@@ -31,8 +31,8 @@ ARTIFACT_EFFECT_TEMPLATES: Dict[int, str] = {
     205: "DEF Increasing Effect +{}%",
     206: "SPD Increasing Effect +{}%",
     207: "CRIT Rate Increasing Effect +{}%",
-    208: "Damage Dealt by Counterattack +{}%",
-    209: "Damage Dealt by Attacking Together +{}%",
+    208: "Counterattack DMG +{}%",
+    209: "Co-op Attack DMG +{}%",
     210: "Bomb Damage +{}%",
     211: "Damage Dealt by Reflect DMG +{}%",
     212: "Crushing Hit DMG +{}%",
@@ -45,10 +45,10 @@ ARTIFACT_EFFECT_TEMPLATES: Dict[int, str] = {
     219: "Additional Damage by {}% of ATK",
     220: "Additional Damage by {}% of DEF",
     221: "Additional Damage by {}% of SPD",
-    222: "CRIT DMG+ up to {}% as the enemy's HP condition is good",
-    223: "CRIT DMG+ up to {}% as the enemy's HP condition is bad",
+    222: "CRIT DMG+ up to {}% at high enemy HP",
+    223: "CRIT DMG+ up to {}% at low enemy HP",
     224: "Single-target skill CRIT DMG +{}% on your turn",
-    225: "Damage Dealt by Counterattack/Attacking Together +{}%",
+    225: "Counterattack/Co-op Attack DMG +{}%",
     226: "ATK/DEF Increasing Effect +{}%",
     300: "Damage Dealt on Fire +{}%",
     301: "Damage Dealt on Water +{}%",
