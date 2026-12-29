@@ -27,10 +27,10 @@ _ANCIENT_RUNE_CLASSES = {11, 12, 13, 14, 15, 16}
 
 _GEM_MAX: Dict[Literal["hero", "legend"], Dict[int, int]] = {
     "hero": {
-        1: 500, 2: 10, 3: 27, 4: 10, 5: 27, 6: 10, 8: 11, 9: 8, 10: 9, 11: 10, 12: 10,
+        1: 420, 2: 11, 3: 30, 4: 11, 5: 30, 6: 11, 8: 8, 9: 7, 10: 8, 11: 9, 12: 9,
     },
     "legend": {
-        1: 550, 2: 11, 3: 30, 4: 11, 5: 30, 6: 11, 8: 12, 9: 9, 10: 10, 11: 11, 12: 11,
+        1: 580, 2: 13, 3: 40, 4: 13, 5: 40, 6: 13, 8: 10, 9: 9, 10: 10, 11: 11, 12: 11,
     },
 }
 
@@ -69,6 +69,7 @@ class SubUpgrade:
 
     gem: int = 0    # value of the enchanted gem that replaces the roll (its old grind is lost)
     grind: int = 0  # grind to put on
+    stat: int = 0   # effect id the gem changes the substat to; 0 = it stays the same stat
 
 
 def _parsed_subs(rune: Rune) -> List[tuple[int, float, int, float]]:
@@ -87,6 +88,33 @@ def _parsed_subs(rune: Rune) -> List[tuple[int, float, int, float]]:
     return subs
 
 
+_FLAT_STATS = {1, 3, 5}
+_CRIT_SETS = {4, 5, 8}  # Blade, Rage, Fatal
+_ONE_ROLL = {4: 8, 9: 6, 10: 7, 11: 8}  # highest value without a power-up in it
+_NEVER_IN_SLOT = {1: {3, 5, 6}, 3: {3, 4, 5}}
+_GEM_MIN_GAIN = 0.056  # 2 % efficiency: less is not worth a gem
+
+
+def _gem_options(rune: Rune, subs: List[tuple[int, float, int, float]], i: int) -> List[int]:
+    """What a gem may make of substat i, the best fit first: mostly the same stat with a higher value.
+    Only flat stats and low rolls that do nothing for this rune are given up for one that suits the rest of it."""
+    eff_id, value = subs[i][:2]
+    slot = int(rune.slot_no or 0)
+    main = int((rune.pri_eff or (0,))[0] or 0) if slot % 2 == 0 else 0  # the other slots have no choice
+    others = {sub[0]: sub[1] for j, sub in enumerate(subs) if j != i}
+    rest = {main, int((rune.prefix_eff or (0,))[0] or 0), *others}
+    # a damage rune: by its set, by its main stat, by both crit stats or by one that got a power-up
+    crit = (int(rune.set_id or 0) in _CRIT_SETS or main in (9, 10) or {9, 10} <= rest
+            or any(others.get(stat, 0) > _ONE_ROLL[stat] for stat in (9, 10)))
+    attack = crit and main not in (2, 6)  # with HP or DEF as main stat the damage does not come from ATK
+    useless = ({11} if crit else {9, 10}) | (set() if attack else {4})
+    if eff_id not in _FLAT_STATS and not (eff_id in useless and value <= _ONE_ROLL[eff_id]):
+        return [eff_id]
+    suits = [4] * attack + [2, 6, 8] + [9, 10] * crit + [12] + [11] * (not crit)
+    options = [stat for stat in suits if stat not in rest and stat not in _NEVER_IN_SLOT.get(slot, ())]
+    return options if eff_id in _FLAT_STATS else options + [eff_id]
+
+
 def rune_upgrade_plan(rune: Rune, tier: Literal["hero", "legend"]) -> List[SubUpgrade]:
     """The gem and grinds behind rune_efficiency_max, one entry per rune.sec_eff item."""
     ancient = _is_ancient_rune(rune)
@@ -102,17 +130,16 @@ def rune_upgrade_plan(rune: Rune, tier: Literal["hero", "legend"]) -> List[SubUp
     #    (prevents unrealistic stacking and aligns with in-game one-gem behavior)
     if any(enchanted == 1 for _, _, enchanted, _ in subs):
         return plan
-    best_idx, best_delta = -1, 0.0
+    best, best_gain = None, _GEM_MIN_GAIN
     for i, (eff_id, val, _enchanted, grind) in enumerate(subs):
-        gem_cap = gem_caps.get(eff_id, 0)
-        if gem_cap <= val:
-            continue
-        delta = (gem_cap + grind_caps.get(eff_id, 0) - val - (plan[i].grind or grind)) * _EFF_WEIGHT[eff_id]
-        if delta > best_delta:
-            best_idx, best_delta = i, delta
-    if best_idx >= 0:
-        eff_id = subs[best_idx][0]
-        plan[best_idx] = SubUpgrade(gem=gem_caps[eff_id], grind=grind_caps.get(eff_id, 0))
+        now = (val + (plan[i].grind or grind)) * _EFF_WEIGHT.get(eff_id, 0.0)
+        for stat in _gem_options(rune, subs, i):
+            gem, new_grind = gem_caps.get(stat, 0), grind_caps.get(stat, 0)
+            gain = (gem + new_grind) * _EFF_WEIGHT.get(stat, 0.0) - now
+            if gain > best_gain + 1e-9 and (stat != eff_id or gem > val):
+                best, best_gain = (i, SubUpgrade(gem, new_grind, stat if stat != eff_id else 0)), gain
+    if best:
+        plan[best[0]] = best[1]
     return plan
 
 
@@ -129,7 +156,7 @@ def _rune_efficiency_internal(rune: Rune, max_tier: Literal["hero", "legend"] | 
     plan = rune_upgrade_plan(rune, max_tier) if max_tier else [SubUpgrade()] * len(subs)
     for (eff_id, val, _enchanted, grind), up in zip(subs, plan):
         total = up.gem + up.grind if up.gem else val + (up.grind or grind)
-        score += total * _EFF_WEIGHT.get(eff_id, 0.0)
+        score += total * _EFF_WEIGHT.get(up.stat or eff_id, 0.0)
     return round(score / 2.8 * 100, 2)
 
 
@@ -154,113 +181,87 @@ def rune_efficiency_max(rune: Rune, tier: Literal["hero", "legend"]) -> float:
 #   score = ROUND(inner * 125)
 #   Eff% ~= score / 2
 
-# Explicit effect IDs
-_EFF_LIFEDRAIN = 215
-_EFF_CDBAD = 223
-_EFF_ADD_SPD = 221
-_EFF_ADD_HP = 218
-_EFF_ADD_ATK = 219
-_EFF_ADD_DEF = 220
-
-# Per-effect divisor overrides (applied before 4/5/6 bucket grouping).
-_EFFECT_DIVISOR_OVERRIDE: Dict[int, float] = {
-    200: 70.0,  # ATK+ proportional to lost HP (legacy)
-    201: 70.0,  # DEF+ proportional to lost HP (legacy)
-    202: 70.0,  # SPD+ proportional to lost HP (legacy)
-    214: 20.0,  # CRIT DMG Received -
+# effect id -> divisor of the formula, grouped by the highest first roll seen in real accounts:
+# up to 4 -> /20, 5 with small steps -> /25, everything else (300-309, 400-411, ...) -> /30.
+_ARTIFACT_DIVISOR: Dict[int, float] = {
+    **dict.fromkeys((210, 211, 212, 213, 214, 224), 20.0),
+    **dict.fromkeys((204, 205, 207, 208, 209, 216, 217, 225), 25.0),
+    **dict.fromkeys((200, 201, 202), 70.0),  # ATK/DEF/SPD+ proportional to lost HP (legacy)
+    215: 40.0, 218: 1.5, 219: 20.0, 220: 20.0, 221: 200.0, 223: 60.0,
 }
 
-# Auto-categorized by observed max-per-roll from account data analysis.
-# max_per_roll <= 5 → 4%Based (/20)
-# max_per_roll <= 7 → 5%Based (/25)
-# max_per_roll > 7  → 6%Based (/30)
 
-_FOUR_PCT: set[int] = {
-    210,  # Bomb Damage (+max ~4/roll)
-    211,  # Reflected DMG (+max ~3/roll)
-    212,  # Crushing Hit DMG (+max ~4/roll)
-    213,  # DMG recv under inability (-max ~5/roll)
-    224,  # Single-target CRIT DMG (+max ~4/roll)
-}
+def _artifact_worth(effect_id: int, value: float) -> float:
+    return value / _ARTIFACT_DIVISOR.get(effect_id, 30.0)
 
-_FIVE_PCT: set[int] = {
-    204,  # ATK Increasing Effect
-    205,  # DEF Increasing Effect
-    207,  # CR Increasing Effect
-    208,  # Counter DMG
-    209,  # Coop DMG
-    214,  # Received Crit DMG
-    216,  # HP when Revived
-    217,  # ATK Bar when Revived
-    225,  # Counter/Coop DMG
-    405,  # Skill recovery (observed ~6/roll)
-}
 
-# Everything else (200-202, 203, 206, 222, 226, 300-309, 400-411 etc.) → 6%Based
-# These have max_per_roll > 7 from observed data.
+def _artifact_effects(art: Artifact) -> List[tuple[int, float]]:
+    """(effect id, value), one entry per art.sec_effects item; (0, 0) for unreadable ones."""
+    effects: List[tuple[int, float]] = []
+    for sec in art.sec_effects or []:
+        try:
+            effects.append((int(sec[0]), float(sec[1])))
+        except (IndexError, TypeError, ValueError):
+            effects.append((0, 0.0))
+    return effects
 
 
 def artifact_score(art: Artifact) -> float:
     json_score = float(getattr(art, "json_score", 0.0) or 0.0)
     if json_score > 0.0:
         return round(json_score, 2)
-
-    if not art.sec_effects:
-        return 0.0
-
-    sum_4 = sum_5 = sum_6 = 0.0
-    life_drain = cd_bad = add_spd = add_hp = add_atk = add_def = 0.0
-
-    for sec in art.sec_effects:
-        if not sec or len(sec) < 2:
-            continue
-        try:
-            eid = int(sec[0])
-            val = float(sec[1])
-        except (ValueError, TypeError):
-            continue
-
-        override_div = float(_EFFECT_DIVISOR_OVERRIDE.get(eid, 0.0) or 0.0)
-        if override_div > 0.0:
-            # Keep the existing "sum_6 / 30" structure while applying a custom divisor:
-            # val / override_div == (val * (30 / override_div)) / 30
-            sum_6 += val * (30.0 / override_div)
-            continue
-
-        if eid == _EFF_LIFEDRAIN:
-            life_drain += val
-        elif eid == _EFF_CDBAD:
-            cd_bad += val
-        elif eid == _EFF_ADD_SPD:
-            add_spd += val
-        elif eid == _EFF_ADD_HP:
-            add_hp += val
-        elif eid == _EFF_ADD_ATK:
-            add_atk += val
-        elif eid == _EFF_ADD_DEF:
-            add_def += val
-        elif eid in _FOUR_PCT:
-            sum_4 += val
-        elif eid in _FIVE_PCT:
-            sum_5 += val
-        else:
-            sum_6 += val
-
-    inner = (
-        sum_4 / 20
-        + sum_5 / 25
-        + sum_6 / 30
-        + life_drain / 40
-        + cd_bad / 60
-        + add_spd / 200
-        + add_hp / 1.5
-        + (add_atk + add_def) / 20
-    )
-    return round(inner * 125.0, 2)
+    return round(sum(_artifact_worth(*effect) for effect in _artifact_effects(art)) * 125.0, 2)
 
 
 def artifact_efficiency(art: Artifact) -> float:
     return round(artifact_score(art) / 2.0, 2)
+
+
+@dataclasses.dataclass(frozen=True)
+class ArtifactConversion:
+    index: int   # which entry of art.sec_effects to convert
+    effect: int  # effect id it should become
+    value: float  # the most it can reach; the game rolls the value
+
+
+# Useful for damage dealers only / for everybody who has to survive only.
+_ARTIFACT_DAMAGE = {210, 222, 223, 224, 225, 300, 301, 302, 303, 304, 400, 401, 402, 403, 410, 411}
+_ARTIFACT_TANK = {206, 214, 305, 306, 307, 308, 309, 404, 405, 406, 407, 408, 409}
+_ADDED_DAMAGE = {100: 218, 101: 219, 102: 220}  # main stat HP/ATK/DEF -> additional damage by the same stat
+# Highest converted values (1.5 x the highest first roll), checked against a real export with 348 conversions.
+_CONVERSION_MAX = {214: 6, 218: 0.5, 219: 6, 220: 6, 222: 9, 223: 18, 224: 6, 226: 8}
+
+
+def artifact_conversion_plan(art: Artifact) -> ArtifactConversion | None:
+    """The one effect worth converting: first what does not suit the artifact, then low values.
+    Power-ups on it would be lost, so only effects worth no more than a first roll are given up."""
+    if int(art.attribute or 0) == 98 or any(any(sec[3:5]) for sec in art.sec_effects or []):
+        return None  # intangible artifacts can't be converted, the others only in one place
+    effects = _artifact_effects(art)
+    main = int((art.pri_effect or (0,))[0] or 0)
+    lean = sum(_artifact_worth(eff, val) * ((eff in _ARTIFACT_DAMAGE) - (eff in _ARTIFACT_TANK)) for eff, val in effects)
+    damage = main == 101 or lean > 0
+    # additional damage by the stat that already got power-ups, otherwise by the main stat
+    added = max((worth, eff) for eff, worth in [(_ADDED_DAMAGE.get(main, 219), 0.2)] + [
+        (eff, _artifact_worth(eff, val)) for eff, val in effects if eff in _ADDED_DAMAGE.values()])[1]
+    have = {eff for eff, _val in effects}
+    target = next((eff for eff in ((added, 222, 223, 224) if damage else (214, 226, added)) if eff not in have), 0)
+    useless = (_ARTIFACT_TANK if damage else _ARTIFACT_DAMAGE) | set(_ADDED_DAMAGE.values()) - {added}
+    # worth of a full first roll: 0.2, of the best conversion: 0.3, of an average one: about 0.2
+    options = [(eff not in useless, _artifact_worth(eff, val), i) for i, (eff, val) in enumerate(effects)
+               if eff and _artifact_worth(eff, val) <= (0.2 if eff in useless else 0.15) + 1e-9]
+    if not target or not options:
+        return None
+    return ArtifactConversion(min(options)[2], target, _CONVERSION_MAX[target])
+
+
+def artifact_efficiency_max(art: Artifact) -> float:
+    """Efficiency after the best possible outcome of artifact_conversion_plan."""
+    plan = artifact_conversion_plan(art)
+    if plan is None:
+        return artifact_efficiency(art)
+    gain = _artifact_worth(plan.effect, plan.value) - _artifact_worth(*_artifact_effects(art)[plan.index])
+    return round(artifact_efficiency(art) + gain / 1.6 * 100, 2)
 
 
 # ============================================================

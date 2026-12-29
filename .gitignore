@@ -75,6 +75,7 @@ tests/
 !/tests/test_optimize_result.py
 !/tests/test_rta_order_grid.py
 !/tests/test_rune_stats_sync.py
+!/tests/test_artifact_conversion_plan.py
 !/tests/test_rune_upgrade_plan.py
 !/tests/test_swex_auto_import.py
 !/tests/test_team_builder.py

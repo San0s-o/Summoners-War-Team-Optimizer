@@ -297,6 +297,11 @@ STRINGS: dict[str, str] = {
     "art_opt.col.substats": "Substats",
     "art_opt.col.monster": "Monster",
     "art_opt.col.efficiency": "Efficiency",
+    "art_opt.col.max_eff": "Max. efficiency",
+    "art_opt.col.potential": "Potential",
+    "art_opt.plan_convert": "Convert",
+    "ui.sort_descending": "Descending",
+    "ui.sort_ascending": "Ascending",
     "art_opt.filter_reset": "Reset",
     "art_opt.search_placeholder": "Search rank, mainstat, monster…",
     "art_opt.type_attribute": "Attribute",
@@ -676,7 +681,8 @@ STRINGS: dict[str, str] = {
         "<h3 style='color:#76d4c3; margin-top:14px;'>7 · Runes, artifacts &amp; relics</h3><p>"
         "In <b>Runes &amp; Artifacts</b>, filter your inventory, compare rune and artifact efficiency,"
         " and see which monsters have engraved relics. The blue text next to a substat shows the gem and grind it still needs"
-        " for the maximum efficiency: Hero values when you sort by a Hero value, otherwise Legend.</p>"
+        " for the maximum efficiency: Hero values when you sort by a Hero value, otherwise Legend."
+        " On artifacts it shows which effect is worth converting, and into what.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>8 · Share in-game statistics</h3><p>In the game, go to"
         " <b>Monster Info → Statistics</b> and select runes or artifacts. The SWEX plugin captures the statistics."
         " In <b>Settings</b>, you can choose separately which aggregate values to share. Your account export stays on your device."

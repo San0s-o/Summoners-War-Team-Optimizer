@@ -297,6 +297,11 @@ STRINGS: dict[str, str] = {
     "art_opt.col.substats": "Substats",
     "art_opt.col.monster": "Monster",
     "art_opt.col.efficiency": "Effizienz",
+    "art_opt.col.max_eff": "Max. Effizienz",
+    "art_opt.col.potential": "Potenzial",
+    "art_opt.plan_convert": "Umwandeln",
+    "ui.sort_descending": "Absteigend",
+    "ui.sort_ascending": "Aufsteigend",
     "art_opt.filter_reset": "Zurücksetzen",
     "art_opt.search_placeholder": "Rang, Mainstat, Monster suchen…",
     "art_opt.type_attribute": "Attribut",
@@ -680,7 +685,8 @@ STRINGS: dict[str, str] = {
         "<h3 style='color:#76d4c3; margin-top:14px;'>7 · Runen, Artefakte &amp; Relikte</h3><p>"
         "Unter <b>Runen &amp; Artefakte</b> kannst du dein Inventar filtern, die Effizienz von Runen und Artefakten"
         " vergleichen und sehen, auf welchen Monstern Relikte graviert sind. In Blau steht neben jedem Sub, welcher Gem"
-        " und Grind bis zur maximalen Effizienz fehlt. Sortierst du nach einem Hero-Wert, gilt das für Hero, sonst für Legend.</p>"
+        " und Grind bis zur maximalen Effizienz fehlt. Sortierst du nach einem Hero-Wert, gilt das für Hero, sonst für Legend."
+        " Bei Artefakten steht in Blau, welcher Effekt sich zum Umwandeln lohnt und in was.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>8 · Spielstatistiken teilen</h3><p>Wähle im Spiel unter"
         " <b>Monster-Info → Statistiken</b> die Runen oder Artefakte. Das SWEX-Plugin übernimmt die Statistik."
         " In den <b>Einstellungen</b> kannst du das Teilen der aggregierten Werte einzeln aktivieren. Dein Account-Export"

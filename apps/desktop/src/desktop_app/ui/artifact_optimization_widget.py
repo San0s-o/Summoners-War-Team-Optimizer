@@ -21,7 +21,7 @@ from desktop_app.domain.artifact_effects import (
     artifact_effect_text,
     ARTIFACT_MAIN_FOCUS_BY_EFFECT_ID,
 )
-from desktop_app.engine.efficiency import artifact_efficiency
+from desktop_app.engine.efficiency import artifact_conversion_plan, artifact_efficiency, artifact_efficiency_max
 from desktop_app.i18n import tr
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.dpi import dp
@@ -37,6 +37,8 @@ from desktop_app.ui.widgets.card_grid import (
     CardDelegate,
     CardGridView,
     CardListModel,
+    SortEntry,
+    direction_button,
     draw_card_frame,
     draw_eff_bar,
     draw_text,
@@ -44,6 +46,8 @@ from desktop_app.ui.widgets.card_grid import (
     eff_colour,
     filter_bar,
     font,
+    plan_colour,
+    sort_rows,
 )
 from desktop_app.ui.widgets import chips
 
@@ -90,30 +94,35 @@ class _ArtRow:
     quality_colour: QColor
     icon: QIcon
     main: str
-    subs: List[Tuple[str, int, bool]] = field(default_factory=list)  # (text, rolls, swapped)
+    subs: List[Tuple[str, int, bool]] = field(default_factory=list)  # (text, rolls, converted)
+    eff_max: float = 0.0
+    plan: Tuple[int, str] = (-1, "")  # which sub to convert and into what
     monster_uid: int = 0
     monster: str = ""
     change: Optional[float] = None  # efficiency gained over the item it replaces
     search: str = ""
 
 
-# (i18n key of the sort entry, key function, descending)
-_SORTS: List[Tuple[str, Callable[[_ArtRow], object], bool]] = [
+_SORTS: List[SortEntry] = [
     ("art_opt.col.efficiency", lambda r: r.eff, True),
-    ("art_opt.col.quality", lambda r: (_rank(r.art), r.eff), True),
-    ("art_opt.col.level", lambda r: (int(r.art.level or 0), r.eff), True),
-    ("art_opt.col.type", lambda r: (int(r.art.type_ or 0), -r.eff), False),
+    ("art_opt.col.max_eff", lambda r: r.eff_max, True),
+    ("art_opt.col.potential", lambda r: r.eff_max - r.eff, True),
+    ("art_opt.col.quality", lambda r: _rank(r.art), True),
+    ("art_opt.col.level", lambda r: int(r.art.level or 0), True),
+    ("art_opt.col.type", lambda r: int(r.art.type_ or 0), False),
 ]
 
 
 def _build_row(art: Artifact, monster_name: str) -> _ArtRow:
     subs: List[Tuple[str, int, bool]] = []
-    for sec in (art.sec_effects or []):
+    conversion, plan = artifact_conversion_plan(art), (-1, "")
+    for i, sec in enumerate(art.sec_effects or []):
         if not sec or len(sec) < 2:
             continue
         rolls = int(sec[2] or 0) if len(sec) > 2 else 0
-        swapped = bool(int(sec[3] or 0)) if len(sec) > 3 else False
-        subs.append((artifact_effect_text(int(sec[0] or 0), sec[1]), rolls, swapped))
+        if conversion and conversion.index == i:
+            plan = (len(subs), "→ " + artifact_effect_text(conversion.effect, conversion.value))
+        subs.append((artifact_effect_text(int(sec[0] or 0), sec[1]), rolls, any(sec[3:5])))
     slug = _artifact_center_slug(art)
     center = tr(f"art_opt.center.{slug}") if slug else ""
     rank = _rank(art)
@@ -126,6 +135,8 @@ def _build_row(art: Artifact, monster_name: str) -> _ArtRow:
         icon=_artifact_type_icon(int(art.type_ or 0), _artifact_quality_tier(art), art),
         main=_mainstat_text(art),
         subs=subs,
+        eff_max=artifact_efficiency_max(art),
+        plan=plan,
         monster_uid=int(art.occupied_id or 0),
         monster=monster_name,
     )
@@ -134,7 +145,15 @@ def _build_row(art: Artifact, monster_name: str) -> _ArtRow:
 
 
 def _row_tooltip(row: _ArtRow) -> str:
-    return _artifact_rich_tooltip(row.art, f"{tr('art_opt.col.efficiency')}: <b>{row.eff:.2f}%</b>")
+    footer = f"{tr('art_opt.col.efficiency')}: <b>{row.eff:.2f}%</b>"
+    index, text = row.plan
+    if index >= 0:
+        footer += (f"<br>{tr('art_opt.col.max_eff')}: <b style='color:{plan_colour()}'>{row.eff_max:.2f}%</b>"
+                   f"<br>{tr('art_opt.plan_convert')}: {row.subs[index][0]} <span style='color:{plan_colour()}'>{text}</span>")
+    return _artifact_rich_tooltip(row.art, footer)
+
+
+CARD_HEIGHT = dp(260)  # four substats and one line for the planned conversion
 
 
 class _ArtifactCardDelegate(CardDelegate):
@@ -166,19 +185,23 @@ class _ArtifactCardDelegate(CardDelegate):
         p.drawLine(int(x), int(y), int(r.right()), int(y))
         y += dp(5)
 
-        # substats with their upgrade rolls as pips on the right
+        # substats with their upgrade rolls as pips on the right, the planned conversion below its substat
         sub_h = dp(19)
         pip, pip_gap = dp(6), dp(4)
         pips_w = 4 * (pip + pip_gap)
         teal, accent = QColor("#1abc9c"), QColor(c["accent"])
-        for sub_text, rolls, swapped in row.subs[:4]:
-            draw_text(p, QRectF(x, y, w - pips_w - dp(6), sub_h), "• " + sub_text, font(base, 0.0), teal if swapped else text)
+        for number, (sub_text, rolls, converted) in enumerate(row.subs[:4]):
+            draw_text(p, QRectF(x, y, w - pips_w - dp(6), sub_h), ("◆ " if converted else "• ") + sub_text, font(base, 0.0),
+                      teal if converted else text)
             p.setPen(Qt.NoPen)
             for i in range(min(rolls, 4)):
                 px = r.right() - (4 - i) * (pip + pip_gap) + pip_gap
                 p.setBrush(accent)
                 p.drawEllipse(QRectF(px, y + (sub_h - pip) / 2, pip, pip))
             y += sub_h
+            if number == row.plan[0]:
+                draw_text(p, QRectF(x + dp(12), y, w - dp(12), sub_h), row.plan[1], font(base, -0.5), QColor(plan_colour()))
+                y += sub_h
 
         bar_h = dp(6)
         foot_h = dp(36)
@@ -188,7 +211,12 @@ class _ArtifactCardDelegate(CardDelegate):
                     self._monster_icon_fn(row.monster_uid) if row.monster_uid and self._monster_icon_fn else None)
         draw_text(p, QRectF(r.right() - eff_w, fy, eff_w, foot_h), f"{row.eff:.1f}%", font(base, 3.0, True),
                   eff_colour(row.eff, ARTIFACT_TIERS), Qt.AlignRight | Qt.AlignVCenter)
-        draw_eff_bar(p, QRectF(x, r.bottom() - bar_h, w, bar_h), row.eff, tiers=ARTIFACT_TIERS)
+        max_w = dp(88) if row.plan[1] else 0
+        draw_eff_bar(p, QRectF(x, r.bottom() - bar_h, w - max_w, bar_h), row.eff, row.eff_max, ARTIFACT_TIERS)
+        if row.plan[1]:
+            draw_text(p, QRectF(r.right() - max_w, r.bottom() - dp(14), max_w, dp(14)),
+                      tr("rune_opt.card_max", v=f"{row.eff_max:.1f}"), font(base, -1.0), QColor(plan_colour()),
+                      Qt.AlignRight | Qt.AlignVCenter)
 
 
 _ELEMENTS = ("fire", "water", "wind", "light", "dark")
@@ -227,6 +255,7 @@ class ArtifactOptimizationWidget(QWidget):
         self.combo_sort.setMinimumWidth(dp(140))
         self.combo_sort.currentIndexChanged.connect(self.refresh)
         search_row.addWidget(self.combo_sort)
+        self.btn_direction = direction_button(search_row, self.refresh)
         search_row.addStretch(1)
         self.lbl_info = QLabel("")
         search_row.addWidget(self.lbl_info)
@@ -252,7 +281,7 @@ class ArtifactOptimizationWidget(QWidget):
         self._inventory_chip = chips.chip(flow, "", self.refresh)
         layout.addWidget(filter_frame)
 
-        self.view = CardGridView(min_card_width=dp(380), card_height=dp(248))
+        self.view = CardGridView(min_card_width=dp(380), card_height=CARD_HEIGHT)
         self.model = CardListModel(_row_tooltip, self.view)
         self.view.setModel(self.model)
         self.view.setItemDelegate(_ArtifactCardDelegate(self.view, monster_icon_fn))
@@ -332,8 +361,7 @@ class ArtifactOptimizationWidget(QWidget):
             and (not inventory or not r.monster_uid)
             and (not needle or needle in r.search)
         ]
-        _key, key_fn, descending = _SORTS[max(0, self.combo_sort.currentIndex())]
-        rows.sort(key=key_fn, reverse=descending)
+        sort_rows(rows, _SORTS, self.combo_sort, self.btn_direction)
 
         if not rows:
             self.lbl_info.setText(tr("art_opt.hint_no_filter_rows"))

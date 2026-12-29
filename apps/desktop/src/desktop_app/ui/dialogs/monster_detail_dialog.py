@@ -90,7 +90,7 @@ class MonsterDetailDialog(QDialog):
         root.addWidget(self._runes)
         row = QHBoxLayout()
         row.setSpacing(dp(10))
-        self._artifacts = CardStrip((2,), dp(360), dp(248), artifact_cards._row_tooltip)
+        self._artifacts = CardStrip((2,), dp(360), artifact_cards.CARD_HEIGHT, artifact_cards._row_tooltip)
         self._artifacts.setItemDelegate(artifact_cards._ArtifactCardDelegate(self._artifacts, None))
         row.addWidget(self._artifacts, 2, Qt.AlignTop)
         self._relic = QLabel()

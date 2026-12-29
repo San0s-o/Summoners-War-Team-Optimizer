@@ -6,11 +6,14 @@ from typing import Any, Callable, List, Sequence, Tuple
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFrame, QHBoxLayout, QLineEdit, QListView, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLineEdit, QListView, QPushButton, QStyle, QStyledItemDelegate,
+    QVBoxLayout, QWidget,
 )
 
+from desktop_app.i18n import tr
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.dpi import dp
+from desktop_app.ui.widgets import chips
 
 # Efficiency bar range in %: wide enough for 130%+ runes, tight enough that 90 vs 100 is visible.
 EFF_BAR_MIN = 40.0
@@ -38,6 +41,33 @@ def filter_bar(search_box: QLineEdit) -> tuple[QFrame, QHBoxLayout, QHBoxLayout]
     search_box.setMaximumWidth(dp(400))
     search_row.addWidget(search_box, 1)
     return frame, search_row, filters
+
+
+# (i18n key of the sort entry, key function, descending unless the arrow turns it around)
+SortEntry = Tuple[str, Callable[[Any], Any], bool]
+
+
+def direction_button(row: QHBoxLayout, refresh: Callable) -> QPushButton:
+    """The arrow beside the sort box; checked = the other way round than usual for the entry."""
+    button = chips.chip(row, "", refresh)
+    button.setFixedWidth(dp(34))
+    return button
+
+
+def sort_rows(rows: List[Any], sorts: Sequence[SortEntry], combo: QComboBox, button: QPushButton) -> str:
+    """Sort in place as chosen, the most efficient first among equals; returns the key of the entry."""
+    name, key, descending = sorts[max(0, combo.currentIndex())]
+    descending ^= button.isChecked()
+    button.setText("↓" if descending else "↑")
+    button.setToolTip(tr("ui.sort_descending" if descending else "ui.sort_ascending"))
+    rows.sort(key=lambda row: row.eff, reverse=True)
+    rows.sort(key=key, reverse=descending)
+    return name
+
+
+def plan_colour() -> str:
+    """The one colour for "still to do": planned gems, grinds and conversions and the efficiency they lead to."""
+    return _theme.C["elem_water"]
 
 
 class CardListModel(QAbstractListModel):

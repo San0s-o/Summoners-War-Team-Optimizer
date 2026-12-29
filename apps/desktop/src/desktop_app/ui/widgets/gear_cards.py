@@ -45,7 +45,7 @@ def gear_strips(icon_fn: Callable[[int], QIcon]) -> Tuple[CardStrip, CardStrip]:
     runes = CardStrip((3, 2, 1), dp(285), dp(244), lambda slot: _rune_tooltip(slot.card) if slot.card else "")
     runes.setItemDelegate(_SlotDelegate(runes, rune_cards._RuneCardDelegate(runes, icon_fn), tr("artifact.no_rune")))
     # wider than the runes: the value stands at the end of the long effect texts
-    artifacts = CardStrip((2, 1), dp(400), dp(248), lambda slot: artifact_cards._row_tooltip(slot.card) if slot.card else "")
+    artifacts = CardStrip((2, 1), dp(400), artifact_cards.CARD_HEIGHT, lambda slot: artifact_cards._row_tooltip(slot.card) if slot.card else "")
     artifacts.setItemDelegate(_SlotDelegate(
         artifacts, artifact_cards._ArtifactCardDelegate(artifacts, icon_fn), tr("artifact.no_artifact")))
     return runes, artifacts
@@ -69,8 +69,11 @@ def _compare(old_item, new_item, uid: int, owner_of: Dict[int, int], name_of: Ca
         new.change = new.eff - old.eff if old is not None and not kept else None
     if old is not None:
         old.monster_uid = 0
-        for sub in old.subs if isinstance(old_item, Rune) else ():
-            sub.plan = dict.fromkeys(sub.plan, "")  # nobody grinds the rune that comes off
+        if isinstance(old_item, Rune):  # nobody grinds or converts what comes off
+            for sub in old.subs:
+                sub.plan = dict.fromkeys(sub.plan, "")
+        else:
+            old.plan, old.eff_max = (-1, ""), old.eff
     return Slot(old, kept), Slot(new, kept)
 
 

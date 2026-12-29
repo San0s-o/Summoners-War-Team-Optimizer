@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional
 
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
@@ -25,6 +25,8 @@ from desktop_app.ui.widgets.card_grid import (
     CardDelegate,
     CardGridView,
     CardListModel,
+    SortEntry,
+    direction_button,
     draw_card_frame,
     draw_eff_bar,
     draw_text,
@@ -32,6 +34,8 @@ from desktop_app.ui.widgets.card_grid import (
     eff_colour,
     filter_bar,
     font,
+    plan_colour,
+    sort_rows,
 )
 from desktop_app.ui.widgets import chips
 
@@ -52,25 +56,19 @@ _QUALITY_BASE_NAME = {
 
 _ANCIENT_CLASS_IDS = {11, 12, 13, 14, 15, 16}
 
-# (i18n key of the sort entry, key function); every sort is descending except set/slot.
-_SORTS: List[Tuple[str, Callable[["_RuneRow"], object], bool]] = [
+_SORTS: List[SortEntry] = [
     ("rune_opt.col.current_eff", lambda r: r.eff, True),
     ("rune_opt.col.hero_max_eff", lambda r: r.hero_max, True),
     ("rune_opt.col.legend_max_eff", lambda r: r.legend_max, True),
     ("rune_opt.col.hero_potential", lambda r: r.hero_max - r.eff, True),
     ("rune_opt.col.legend_potential", lambda r: r.legend_max - r.eff, True),
-    ("rune_opt.col.set", lambda r: (r.set_name, -r.eff), False),
-    ("rune_opt.col.slot", lambda r: (int(r.rune.slot_no or 0), -r.eff), False),
+    ("rune_opt.col.set", lambda r: r.set_name, False),
+    ("rune_opt.col.slot", lambda r: int(r.rune.slot_no or 0), False),
 ]
 
 
 # Sorting by a Hero value also shows the Hero gems/grinds on the cards; everything else shows Legend.
 _HERO_SORTS = {"rune_opt.col.hero_max_eff", "rune_opt.col.hero_potential"}
-
-
-def _plan_colour() -> str:
-    """The one colour for "still to do": planned gems/grinds and the efficiency they lead to."""
-    return _theme.C["elem_water"]
 
 
 def _set_name_for(rune: Rune) -> str:
@@ -111,10 +109,10 @@ def _stat_text(eff_id: int, value: int) -> str:
 
 
 def _plan_text(eff_id: int, up: SubUpgrade) -> str:
-    unit = _pct_suffix(eff_id)
+    unit = _pct_suffix(up.stat or eff_id)
     steps = []
     if up.gem:
-        steps.append(tr("rune_opt.plan_gem", v=f"{up.gem}{unit}"))
+        steps.append(tr("rune_opt.plan_gem", v=f"{_stat_name(up.stat)} {up.gem}{unit}" if up.stat else f"{up.gem}{unit}"))
     if up.grind:
         steps.append(tr("rune_opt.plan_grind", v=f"{up.grind}{unit}"))
     return " · ".join(steps)
@@ -185,7 +183,7 @@ def _build_row(rune: Rune, monster_name: str) -> _RuneRow:
 
 def _plan_tooltip(row: _RuneRow, tier: str) -> str:
     steps = [
-        f"<tr><td style='padding-right:12px'>{sub.text}</td><td style='color:{_plan_colour()}'>{sub.plan[tier]}</td></tr>"
+        f"<tr><td style='padding-right:12px'>{sub.text}</td><td style='color:{plan_colour()}'>{sub.plan[tier]}</td></tr>"
         for sub in row.subs if sub.plan[tier]
     ]
     return f"<table cellspacing='0' cellpadding='1'>{''.join(steps)}</table>" if steps else ""
@@ -196,7 +194,7 @@ def _row_tooltip(row: _RuneRow) -> str:
     for tier, reach in (("legend", row.legend_max), ("hero", row.hero_max)):
         html += (
             f"<p style='margin-bottom:2px'>{tr(f'rune_opt.col.{tier}_max_eff')}: "
-            f"<b style='color:{_plan_colour()}'>{reach:.2f}%</b> (+{max(0.0, reach - row.eff):.2f}%)</p>"
+            f"<b style='color:{plan_colour()}'>{reach:.2f}%</b> (+{max(0.0, reach - row.eff):.2f}%)</p>"
             + _plan_tooltip(row, tier)
         )
     return html
@@ -243,7 +241,7 @@ class _RuneCardDelegate(CardDelegate):
 
         # substats: gems in teal, grinds as orange suffix; on the right what is missing for the max
         sub_h = dp(19)
-        teal, orange, planned = QColor("#1abc9c"), QColor(c["orange"]), QColor(_plan_colour())
+        teal, orange, planned = QColor("#1abc9c"), QColor(c["orange"]), QColor(plan_colour())
         sub_font = font(base, 0.0)
         for sub in row.subs[:4]:
             colour = teal if sub.gem else text
@@ -306,6 +304,7 @@ class RuneOptimizationWidget(QWidget):
         self.combo_sort.setMinimumWidth(dp(160))
         self.combo_sort.currentIndexChanged.connect(self.refresh)
         search_row.addWidget(self.combo_sort)
+        self.btn_direction = direction_button(search_row, self.refresh)
         search_row.addStretch(1)
         self.lbl_info = QLabel("")
         search_row.addWidget(self.lbl_info)
@@ -440,9 +439,8 @@ class RuneOptimizationWidget(QWidget):
             and (not inventory or not r.monster_uid)
             and (not needle or needle in r.search)
         ]
-        sort_key, key_fn, descending = _SORTS[max(0, self.combo_sort.currentIndex())]
+        sort_key = sort_rows(rows, _SORTS, self.combo_sort, self.btn_direction)
         self._delegate.tier = "hero" if sort_key in _HERO_SORTS else "legend"
-        rows.sort(key=key_fn, reverse=descending)
 
         if rows:
             self.lbl_info.setText(tr("rune_opt.count_filtered", shown=len(rows), total=len(self._rows)))
