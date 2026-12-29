@@ -38,8 +38,8 @@ DEFAULT_SPD_BUFF_PCT = 30.0
 # Build.stat_weights scale: 0.5 = neutral, 1.0 = double weight.
 DAMAGE_STAT_WEIGHTS = {"ATK": 1.0, "CR": 1.0, "CD": 1.0}
 TANK_STAT_WEIGHTS = {"HP": 1.0, "DEF": 1.0, "RES": 1.0}
-# Measured on Racuni/Riley/Xing Zhe: as tanky as with Second Turn, but 35 SPD faster or almost twice the damage.
-FAST_TANK_STAT_WEIGHTS = {"HP": 1.0, "DEF": 1.0, "SPD": 1.0, "ATK": 0.1, "CR": 0.1, "CD": 0.1}
+# HP/DEF at 1.0 left supports slow whose artifacts scale with HP (the solver adds a bonus for that): Riley 259 instead of 302 SPD.
+FAST_TANK_STAT_WEIGHTS = {"HP": 0.8, "DEF": 0.8, "SPD": 1.0, "ATK": 0.1, "CR": 0.1, "CD": 0.1}
 DAMAGE_TANK_STAT_WEIGHTS = {"HP": 1.0, "DEF": 1.0, "ATK": 1.0, "CR": 1.0, "CD": 1.0, "SPD": 0.3, "RES": 0.2, "ACC": 0.2}
 
 
