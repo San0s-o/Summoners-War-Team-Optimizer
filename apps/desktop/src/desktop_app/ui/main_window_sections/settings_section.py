@@ -1110,7 +1110,7 @@ def on_settings_clear_snapshot(window) -> None:
     window._unit_dropdowns_populated = False
     window._populated_unit_combo_ids = set()
     window._icon_cache = {}
-    window._unit_combo_model = None
+    window._unit_combo_models = {}
     window._unit_combo_index_by_uid = {}
     window._unit_text_cache_by_uid = {}
     window._lazy_view_dirty = {}

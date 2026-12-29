@@ -313,6 +313,11 @@ def set_content(window, content: str) -> None:
     window.off_pool_mode = _POOL_BY_CONTENT[window.off_content]
     for key, tile in window.off_content_tiles.items():
         tile.setChecked(key == window.off_content)
+    filled = getattr(window, "_populated_unit_combo_ids", None) or set()
+    for cmb in window.off_optimizer_combos:
+        cmb.rune_mode = window.off_pool_mode
+        if id(cmb) in filled:  # keeps the monster, refreshes the speed shown for it
+            window._populate_combo_with_units(cmb)
 
 
 def _on_content_tile(window, content: str) -> None:

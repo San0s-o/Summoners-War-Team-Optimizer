@@ -83,7 +83,6 @@ STRINGS: dict[str, str] = {
     # -- Labels --------------------------------------------------
     "label.passes": "Passes",
     "label.workers": "Cores",
-    "order.status_ok": "OK",
     "order.turn_hint": "Turn order: 1 moves first. Drag rows or use ▲▼ to change it.",
     "order.turn_badge": "Turn position in the team",
     "order.move_up": "Move earlier",
@@ -102,10 +101,16 @@ STRINGS: dict[str, str] = {
     "label.team_name": "Team Name",
     "label.units": "units",
     "label.defense": "Def {n}",
-    "label.team_slot_1_leader": "Slot 1 (Leader)",
-    "label.team_slot_2": "Slot 2",
-    "label.team_slot_3": "Slot 3",
-    "label.team_leader_hint": "Note: Slot 1 defines the team's leader skill.",
+    "builder.lead": "Lead {stat} +{n}%",
+    "builder.also_in": "{name} also in def {n}",
+    "builder.pick": "Pick monster",
+    "builder.paused": "paused",
+    "builder.add": "Add def",
+    "builder.add_free": "{n} of {total} left",
+    "builder.selected_one": "1 def selected · {m} monsters",
+    "builder.selected": "{n} defs selected · {m} monsters",
+    "builder.optimize_one": "Optimize 1 def",
+    "builder.optimize": "Optimize {n} defs",
     "label.offense": "Offense {n}",
     "label.active": "Active",
     "label.import_account_first": "Import an account first.",
@@ -121,14 +126,6 @@ STRINGS: dict[str, str] = {
     "tooltip.load_current_runes": "Load currently equipped rune sets and mainstats for all monsters.",
     "tooltip.load_current_runes_unit": "Load currently equipped rune sets and mainstats for this monster.",
     "tooltip.restore_saved_preset": "Restore the build settings that were loaded when this dialog was opened.",
-    "tooltip.load_preferred_runes": "Load preferred rune set combinations and mainstats from monster_rune_set_preferences.json for this monster.",
-    "tooltip.load_preferred_runes_all": "Load preferred rune set combinations and mainstats from monster_rune_set_preferences.json for all monsters.",
-    "tooltip.load_preferred_runes_missing": "No rune preferences found for this monster in monster_rune_set_preferences.json.",
-    "tooltip.save_preferred_runes": "Save currently selected rune sets and mainstats as monster preferences in monster_rune_set_preferences.json.",
-    "tooltip.load_preferred_artifacts": "Load preferred artifact mains and substats from monster_rune_set_preferences.json for this monster.",
-    "tooltip.load_preferred_artifacts_all": "Load preferred artifact mains and substats from monster_rune_set_preferences.json for all monsters.",
-    "tooltip.load_preferred_artifacts_missing": "No artifact preferences found for this monster in monster_rune_set_preferences.json.",
-    "tooltip.save_preferred_artifacts": "Save currently selected artifact mains and substats as monster preferences in monster_rune_set_preferences.json.",
     "tooltip.load_community_trends": "Load community build trends (sets/mainstats/artifacts) for this monster.",
     "tooltip.load_community_trends_all": "Load community build trends (sets/mainstats/artifacts) for all monsters.",
     "tooltip.set_multi": "Multi-select. After first selection only same-size sets (2-piece/4-piece).",
@@ -142,12 +139,12 @@ STRINGS: dict[str, str] = {
     "tooltip.effect_spd_buff": "When enabled, an SPD buff after this unit's turn is considered.",
     "tooltip.effect_atb_boost": "When enabled, an ATB push in % is considered.",
     "tooltip.team_slot_leader": "In Siege/GWB, the first monster (slot 1) defines the team's leader skill.",
-    "tooltip.siege_optimize_check": "When checked, this defense will be optimized. Uncheck to skip it.",
+    "tooltip.siege_optimize_check": "On: this def gets optimized. Off: it stays as it is.",
     "tooltip.clear_slot": "Clear this slot",
     "tooltip.clear_defense": "Clear entire defense",
     "tooltip.builds": "Edit build presets (rune sets, main stats, sub stats)",
-    "tooltip.siege_block_excluded": "Runes and artifacts of monsters in unticked defs stay where they are and are not available to the optimizer.",
-    "chk.siege_block_excluded": "Lock gear of unticked defs",
+    "tooltip.siege_block_excluded": "Runes and artifacts of monsters in paused defs stay where they are and are not available to the optimizer.",
+    "chk.siege_block_excluded": "Lock gear of paused defs",
     "tooltip.optimize_order_priority": (
         "Drag & Drop order = optimization order. "
         "Especially important for Fast/Balanced, because earlier monsters "
@@ -157,25 +154,34 @@ STRINGS: dict[str, str] = {
     # -- Group Boxes ---------------------------------------------
     "group.opt_order": "Optimization Order (Drag & Drop)",
     "group.turn_order": "Turn Order per Team (Drag & Drop)",
-    "group.siege_select": "Siege defs (up to 10 × 3 monsters)",
-    "group.wgb_select": "GWB defs (5 × 3 monsters)",
     "group.rta_select": "RTA turn order (up to 25 monsters, drag & drop)",
-    "group.build_monster_list": "Monsters (Optimization Order)",
-    "group.build_editor": "Build Editor",
     "group.build_runes": "Runes",
     "group.build_stat_targets": "Stat targets",
     "build.stat_targets_hint": "Min = total value on the monster profile (base + runes + relic, without leader skill and totem). Priority weights the stat in the optimizer (0 = ignore, 0.5 = normal, 1 = double).",
-    "build.load": "Load",
-    "build.save": "Save",
+    "build.nav_teams": "By team",
+    "build.nav_priority": "Rune priority",
+    "build.priority_n": "Rune priority {n}",
+    "build.turn": "Turn {n}",
+    "build.tick": "SPD tick",
+    "build.no_tick": "no tick",
+    "build.no_min": "no min",
+    "build.stat_targets_short": "Minimum and importance",
+    "build.weight_0": "ignore",
+    "build.weight_1": "low",
+    "build.weight_2": "normal",
+    "build.weight_3": "high",
+    "build.weight_4": "very high",
+    "tooltip.load_template": "Loads your saved template for this monster (runes and artifacts).",
+    "tooltip.load_template_missing": "No template saved for this monster yet.",
+    "tooltip.load_template_all": "Loads the saved templates for all monsters.",
+    "tooltip.save_template": "Remembers sets, main stats and artifacts as the template for this monster.",
+    "build.load": "Load template",
+    "build.save": "Save as template",
     "build.community": "Community trend",
-    "build.current": "Current",
+    "build.current": "Current runes",
     "build.for_all": "For all monsters",
     "build.col_base": "Base",
-    "build.col_current": "Current",
-    "build.col_min": "Min",
-    "build.col_weight": "Priority",
     "build.use_current": "Click to use the current value as minimum.",
-    "build.main": "Main",
     "build.sub1": "Sub 1",
     "build.sub2": "Sub 2",
     "build.slot": "Slot {n}",
@@ -225,15 +231,15 @@ STRINGS: dict[str, str] = {
     "rune_opt.count_filtered": "Runes at +12 or higher: {shown} / {total}",
     "rune_opt.sort_label": "Sort:",
     "rune_opt.card_max": "max {v}%",
+    "rune_opt.card_max_hero": "Hero max {v}%",
+    "rune_opt.plan_gem": "Gem {v}",
+    "rune_opt.plan_grind": "Grind +{v}",
 
     # -- Gem Suggestions -----------------------------------------
     "gem_sug.account_pattern": "Account gem pattern ({total} gems total): {stats}",
     "gem_sug.account_pattern_none": "No gems found in account yet.",
     "gem_sug.count_filtered": "Gem suggestions: {shown} / {total}",
     "gem_sug.hint_no_rows": "No runes at +12 or higher without a gem found.",
-    "rune_opt.card_max_hero": "Hero max {v}%",
-    "rune_opt.plan_gem": "Gem {v}",
-    "rune_opt.plan_grind": "Grind +{v}",
     "gem_sug.hint_no_filter_rows": "No runes match the selected filter.",
     "gem_sug.col.swap": "Suggested Gem Swap",
     "gem_sug.col.account_freq": "Acct. Freq.",
@@ -326,8 +332,8 @@ STRINGS: dict[str, str] = {
     "relic_opt.engraved_fmt": "{n} monsters",
 
     # -- Status / Validation -------------------------------------
-    "status.siege_ready": "Ready: pick defs → check → Build Settings → optimize.",
-    "status.wgb_ready": "Ready: pick GWB defs.",
+    "status.siege_ready": "Click a portrait to pick a monster.",
+    "status.wgb_ready": "Click a portrait to pick a monster.",
     "status.siege_taken": "Current defs loaded. Please check.",
     "status.rta_taken": "{count} active RTA monsters loaded.",
     "status.pass_progress": "{prefix}: pass {current}/{total}…",
@@ -382,6 +388,16 @@ STRINGS: dict[str, str] = {
     "result.stats_heading": "Stats",
     "result.run_details": "Run details",
     "result.unavailable_item": "Missing from import ({id})",
+    "card.eff": "Eff.",
+    "card.eff_average": "Avg. eff.",
+    "card.turn_order": "Turn order",
+    "card.set_incomplete": "set incomplete, no bonus",
+    "card.fold": "Fold",
+    "card.unfold": "Show all details",
+    "card.fold_all": "Fold all",
+    "card.unfold_all": "Unfold all",
+    "card.battle_values": "Values in battle (with lead)",
+    "card.battle_values_tip": "Adds the leader skill, the SPD tower and the relic effect at battle start. Off: the values from the monster's profile.",
     "card.stats_with_lead": "In battle",
     "card.relic": "Relic",
     "card.relic_name": "+{level} {group} relic",
@@ -390,7 +406,7 @@ STRINGS: dict[str, str] = {
     "card.relic_battle_start": "Applies at battle start; currently reached: {pct}%",
     "card.relic_level": "{tier} · durability {cur}/3",
     "card.bonus": "Bonus",
-    "card.sub_line": "Lv {level}  ·  {mains}  ·  Avg eff {eff}",
+    "card.sub_line": "{mains}  ·  Avg eff {eff}",
     "card.stats_breakdown": "Base + bonuses",
     "card.stats_switch": "Switch stat view: Total (as in the profile) · In battle (with lead, SPD tower and the relic effect at battle start) · Base + bonuses",
     "card.rune_slot": "Rune slot {slot}",
@@ -605,7 +621,7 @@ STRINGS: dict[str, str] = {
         " a slot to see its main stats. <b>Monster collection</b> shows your monsters and their equipment.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>"
         "2 · Current defs</h3><p><b>Siege → Current</b>"
-        " shows your in-game defs as cards with runes, artifacts and relic. <b>RTA → Current</b>"
+        " shows your in-game defs as cards. Hover runes, artifacts or the relic to see their values. <b>RTA → Current</b>"
         " shows your in-game RTA picks with a switchable SPD lead.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>3 · Teams in the builder</h3><p>"
         "Build teams in the <b>Builder</b> or load your in-game setup with <b>Load current …</b>"
@@ -618,10 +634,10 @@ STRINGS: dict[str, str] = {
         " – multi-select for set 1 and 2. Set 3 only if set 1 and 2 are both 2-piece sets.</li><li>"
         "<b>Main stats</b> – slot 2/4/6, empty = any.</li><li><b>Artifacts</b>"
         " – main stat and up to 2 substats per artifact.</li><li><b>Min stats</b>"
-        " – e.g. min 200 SPD. Relics are included.</li><li><b>Priority</b>"
-        " – lower number gets the best runes first.</li><li><b>Turn order</b>"
+        " – e.g. min 200 SPD. Relics are included. The slider next to it sets how important the stat is.</li><li><b>Rune priority</b>"
+        " – switch to it on the left and drag the monsters: the lower number gets the best runes first.</li><li><b>Turn order</b>"
         " – the numbers show the order. Reorder by dragging or using the arrows next to the monsters."
-        " An SPD tick sets the speed range for the selected mode.</li>"
+        " The SPD tick next to the name sets the speed range for the selected mode.</li>"
         "</ul><h3 style='color:#76d4c3; margin-top:14px;'>5 · Optimize</h3><p>You can click <b>Optimize</b> right away."
         " With no set requirements, SWTO ranks completed sets using your runes, the monster's role and available recommendations."
         " Any requirements you entered still apply.</p><ul><li><b>Smart</b>"

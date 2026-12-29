@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 
-from PySide6.QtCore import Qt, QModelIndex, QSize, QSortFilterProxyModel, QRegularExpression, QTimer
-from PySide6.QtGui import QKeyEvent, QStandardItemModel
+from PySide6.QtCore import Qt, QModelIndex, Signal, QSize, QSortFilterProxyModel, QRegularExpression, QTimer
+from PySide6.QtGui import QColor, QKeyEvent, QPainter, QStandardItemModel
 from PySide6.QtWidgets import (
     QWidget, QComboBox, QCompleter,
 )
 
 from desktop_app.i18n import tr
+from desktop_app.ui import theme as _theme
+from desktop_app.ui.dpi import dp
 
 
 class _NoScrollComboBox(QComboBox):
@@ -16,9 +18,18 @@ class _NoScrollComboBox(QComboBox):
     def wheelEvent(self, event):
         event.ignore()
 
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.isEditable():  # the app style drops Qt's own arrow
+            painter = QPainter(self)
+            painter.setPen(QColor(_theme.C["text_dim"]))
+            painter.drawText(self.rect().adjusted(0, 0, -dp(9), 0), Qt.AlignRight | Qt.AlignVCenter, "▾")
+
 
 class _UnitSearchComboBox(_NoScrollComboBox):
     """Unit combo with in-popup text filtering."""
+
+    field_synced = Signal()  # the field shows the selected monster again (also after a new import)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -42,9 +53,12 @@ class _UnitSearchComboBox(_NoScrollComboBox):
             line_edit.setPlaceholderText(tr("main.search_placeholder"))
             line_edit.textChanged.connect(self._on_filter_text_edited)
         self.activated.connect(self._on_item_activated)
+        self.currentIndexChanged.connect(lambda _index: self._sync_line_edit_to_current())
 
     # False when a UnitSlotCard draws the portrait next to the field.
     show_field_icon: bool = True
+    # Set by slots that show element and speed themselves: the field then only holds this role's text.
+    field_role: int | None = None
 
     def set_unit_icon_size(self, size: QSize) -> None:
         """Icon size of the dropdown list; the field itself only shows it when show_field_icon."""
@@ -103,23 +117,24 @@ class _UnitSearchComboBox(_NoScrollComboBox):
         if line_edit is None:
             return
         current_uid = int(self.currentData(Qt.UserRole) or 0)
-        current_text = "" if current_uid == 0 else self.currentText()
+        current_text = line_edit.text()
+        if current_uid == 0:
+            current_text = ""
+        elif not current_text or current_text == self.itemText(self.currentIndex()):  # else: a search in progress
+            current_text = str(self.currentData(self.field_role or Qt.DisplayRole) or "")
         line_edit.blockSignals(True)
         line_edit.setText(current_text)
         # Show the monster name, not the tail ("· Lv40 · 152 SPD") of a long entry.
         line_edit.setCursorPosition(0)
         line_edit.blockSignals(False)
+        self.field_synced.emit()
 
-    def _reset_search_field(self, *_args) -> None:
-        if self._suspend_filter:
-            return
-        line_edit = self.lineEdit()
-        if line_edit is None:
-            return
-        line_edit.blockSignals(True)
-        line_edit.clear()
-        line_edit.blockSignals(False)
-        self._clear_filter()
+    def setCurrentIndex(self, index: int) -> None:  # noqa: N802
+        super().setCurrentIndex(index)  # writes the full item text into the field, even for the same index
+        self._sync_line_edit_to_current()
+
+    def clear_selection(self) -> None:
+        self.setCurrentIndex(0)
 
     def _on_item_activated(self, _index: int) -> None:
         self._clear_filter()

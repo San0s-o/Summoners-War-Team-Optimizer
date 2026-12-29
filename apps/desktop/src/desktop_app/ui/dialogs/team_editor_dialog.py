@@ -76,6 +76,8 @@ class TeamEditorDialog(QDialog):
                 self._append_unit(uid)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setText(tr("btn.save"))
+        buttons.button(QDialogButtonBox.Cancel).setText(tr("btn.cancel"))
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

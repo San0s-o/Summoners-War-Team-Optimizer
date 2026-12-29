@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Dict, List, TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QButtonGroup,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QVBoxLayout,
@@ -34,10 +36,12 @@ from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.rune_optimization_widget import _main_label
-from desktop_app.ui.siege_cards_widget import _rune_set_icon_cached
+from desktop_app.ui.siege_cards_widget import _artifact_type_icon, _rune_set_icon_cached
 from desktop_app.ui.widgets import chips
+from desktop_app.ui.widgets.close_button import _mix
 from desktop_app.ui.widgets.picker_field import PickerField
 from desktop_app.ui.widgets.selection_combos import _NoScrollComboBox
+from desktop_app.ui.widgets.unit_slot_card import _Portrait, element_colour
 
 if TYPE_CHECKING:
     from desktop_app.domain.models import AccountData
@@ -256,6 +260,27 @@ def _action(text: str, tooltip: str, on_click, on_all=None, all_tooltip: str = "
     return box
 
 
+def unit_colour(account: "AccountData | None", unit_id: int) -> QColor:
+    unit = account.units_by_id.get(int(unit_id)) if account else None
+    return element_colour({1: "Water", 2: "Fire", 3: "Wind", 4: "Light", 5: "Dark"}.get(unit.attribute if unit else 0, ""))
+
+
+def _show_weight(slider: QSlider, word: QLabel) -> None:
+    """Colour the slider and name its value (0 = ignored, 5 = normal, 10 = double weight)."""
+    c, value = _theme.C, slider.value()
+    level = 0 if value == 0 else 1 if value < 4 else 2 if value < 7 else 3 if value < 9 else 4
+    colour = (c["text_disabled"], c["text_dim"], c["elem_water"], c["accent"], c["orange"])[level]
+    word.setText(tr(f"build.weight_{level}"))
+    word.setStyleSheet(f"color: {colour}; font-weight: 600;")
+    slider.setToolTip(f"{tr('tooltip.stat_weights')}\n{value / 10:.1f}")
+    slider.setStyleSheet(
+        f"QSlider::groove:horizontal {{ height: {dp(6)}px; background: {c['bg_input']}; border-radius: {dp(3)}px; }}"
+        f"QSlider::sub-page:horizontal {{ background: {colour}; border-radius: {dp(3)}px; }}"
+        f"QSlider::handle:horizontal {{ width: {dp(14)}px; height: {dp(14)}px; margin: -{dp(6)}px 0;"
+        f" background: {c['text']}; border: {dp(2)}px solid {colour}; border-radius: {dp(9)}px; }}"
+    )
+
+
 def _sub_head(text: str) -> QLabel:
     lbl = QLabel(text)
     lbl.setObjectName("editorSubHead")
@@ -352,8 +377,12 @@ class UnitBuildEditorWidget(QScrollArea):
         parent: QWidget | None = None,
         rune_mode: str = "pve",
         can_load_current: bool = False,
+        name: str = "",
+        icon: QIcon | None = None,
+        tick_combo: QComboBox | None = None,
     ) -> None:
         super().__init__(parent)
+        self._name, self._icon, self._tick_combo = name, icon or QIcon(), tick_combo
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
         self._unit_id = int(unit_id)
@@ -372,6 +401,31 @@ class UnitBuildEditorWidget(QScrollArea):
         assert self._refs is not None, "UnitBuildEditorWidget not yet initialized"
         return self._refs
 
+    def set_position(self, text: str) -> None:
+        self._position.setText(text)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._arrange_cards()
+
+    def _arrange_cards(self) -> None:
+        """Runes, stats and artifacts side by side; in a narrow dialog the artifacts move below the runes."""
+        room = self.viewport().width()
+        self._header_grid.removeWidget(self._actions)
+        self._header_grid.addWidget(self._actions, *((0, 1) if room >= dp(1290) else (1, 0)))
+        wide = room >= dp(1120)
+        if wide == self._wide:
+            return
+        self._wide = wide
+        runes, stats, artifacts = self._cards
+        for card in self._cards:
+            self._card_grid.removeWidget(card)
+        self._card_grid.addWidget(runes, 0, 0)
+        self._card_grid.addWidget(stats, 0, 1, 1 if wide else 2, 1)
+        self._card_grid.addWidget(artifacts, *((0, 2) if wide else (1, 0)))
+        for col, stretch in enumerate((10, 16, 10) if wide else (10, 13, 0)):
+            self._card_grid.setColumnStretch(col, stretch)
+
     def set_community_status(self, text: str) -> None:
         if self._refs is not None:
             self._refs.community_status_label.setText(str(text or ""))
@@ -385,15 +439,17 @@ class UnitBuildEditorWidget(QScrollArea):
         return SegmentedChoice([(tr("ui.any"), "")] + [(_main_label(k), str(k)) for k in ARTIFACT_MAIN_KEYS])
 
     @staticmethod
-    def _make_art_sub_combo(artifact_type: int, options_by_type: Dict[int, List[int]]) -> QComboBox:
+    def _make_art_sub_combo(artifact_type: int, options_by_type: Dict[int, List[int]], n: int) -> QComboBox:
         cmb = _NoScrollComboBox()
-        cmb.addItem(tr("ui.any"), 0)
+        cmb.addItem(f"{tr(f'build.sub{n}')} · {tr('ui.any').lower()}", 0)
         eids = list(options_by_type.get(int(artifact_type), []))
         eids.sort(key=lambda x: (artifact_effect_is_legacy(int(x)), int(x)))
         for eid in eids:
             cmb.addItem(_artifact_effect_label_str(int(eid)), int(eid))
         cmb.setToolTip(tr("tooltip.art_sub", kind=_artifact_kind_label(int(artifact_type))))
-        cmb.setMinimumWidth(dp(190))
+        cmb.setMinimumWidth(dp(150))
+        cmb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)  # effect names are long, the list shows them in full
+        cmb.view().setMinimumWidth(dp(340))
         cmb.currentIndexChanged.connect(lambda _: mark_community_suggestion(cmb, False))
         return cmb
 
@@ -403,7 +459,7 @@ class UnitBuildEditorWidget(QScrollArea):
         spin.setRange(0, 99999)
         spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
         spin.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        spin.setSpecialValueText("–")
+        spin.setSpecialValueText(tr("build.no_min"))
         if key in _PCT_STATS:
             spin.setSuffix("%")
         spin.setValue(int(value))
@@ -417,7 +473,8 @@ class UnitBuildEditorWidget(QScrollArea):
         slider.setSingleStep(1)
         slider.setPageStep(1)
         slider.setValue(int(round(float(value) * 10)))
-        slider.setMinimumWidth(dp(80))
+        slider.setMinimumWidth(dp(90))
+        slider.setCursor(Qt.PointingHandCursor)
         return slider
 
     # ------------------------------------------------------------------
@@ -440,8 +497,8 @@ class UnitBuildEditorWidget(QScrollArea):
         content.setObjectName("unitBuildEditorRoot")
         self.setWidget(content)
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(dp(4), dp(4), dp(4), dp(4))
-        content_layout.setSpacing(dp(10))
+        content_layout.setContentsMargins(dp(18), dp(14), dp(18), dp(14))
+        content_layout.setSpacing(dp(12))
 
         # ---- Rune sets ----
         set_pickers = [SetPicker(tr(f"header.set{n}")) for n in (1, 2, 3)]
@@ -470,10 +527,10 @@ class UnitBuildEditorWidget(QScrollArea):
         if type_focus_values:
             set_art_focus_combo_value(art_type_focus, type_focus_values[0])
 
-        art_attr_sub1 = self._make_art_sub_combo(1, artifact_options_by_type)
-        art_attr_sub2 = self._make_art_sub_combo(1, artifact_options_by_type)
-        art_type_sub1 = self._make_art_sub_combo(2, artifact_options_by_type)
-        art_type_sub2 = self._make_art_sub_combo(2, artifact_options_by_type)
+        art_attr_sub1 = self._make_art_sub_combo(1, artifact_options_by_type, 1)
+        art_attr_sub2 = self._make_art_sub_combo(1, artifact_options_by_type, 2)
+        art_type_sub1 = self._make_art_sub_combo(2, artifact_options_by_type, 1)
+        art_type_sub2 = self._make_art_sub_combo(2, artifact_options_by_type, 2)
         artifact_substats = dict(getattr(build, "artifact_substats", {}) or {})
         attr_subs = [int(x) for x in (artifact_substats.get("attribute") or []) if int(x) > 0][:2]
         type_subs = [int(x) for x in (artifact_substats.get("type") or []) if int(x) > 0][:2]
@@ -494,7 +551,7 @@ class UnitBuildEditorWidget(QScrollArea):
         }
 
         def _pct(key: str, value: int) -> str:
-            return f"{value}{'%' if key in _PCT_STATS else ''}"
+            return f"{value:,}{'%' if key in _PCT_STATS else ''}".replace(",", ".")
 
         current_btns: Dict[str, QPushButton] = {}
 
@@ -502,134 +559,178 @@ class UnitBuildEditorWidget(QScrollArea):
             # Red current value = the runes worn right now don't reach the minimum.
             short = bool(current) and min_spins[key].value() > int(current.get(key, 0))
             current_btns[key].setStyleSheet(f"color: {_theme.C['red']};" if short else "")
+            min_spins[key].setStyleSheet("" if min_spins[key].value() else f"color: {_theme.C['text_dim']};")
 
         stats_grid = QGridLayout()
-        stats_grid.setHorizontalSpacing(dp(14))
-        stats_grid.setVerticalSpacing(dp(4))
-        heads = ("", tr("build.col_base"), tr("build.col_current"), tr("build.col_min"), tr("build.col_weight"))
-        for col, text in enumerate(heads):
-            head = QLabel(text)
-            head.setObjectName("editorColHead")
-            if col == 4:
-                head.setToolTip(tr("tooltip.stat_weights"))
-            stats_grid.addWidget(head, 0, col, Qt.AlignLeft if col in (0, 4) else Qt.AlignRight)
-        for row, key in enumerate(_TABLE_STATS, start=1):
+        stats_grid.setHorizontalSpacing(dp(12))
+        stats_grid.setVerticalSpacing(dp(5))
+        for row, key in enumerate(_TABLE_STATS):
+            if row:
+                line = QFrame()
+                line.setObjectName("editorLine")
+                line.setFixedHeight(1)
+                stats_grid.addWidget(line, 2 * row - 1, 0, 1, 5)
             name = QLabel(_main_label(key))
             name.setObjectName("editorStatName")
-            stats_grid.addWidget(name, row, 0)
-            base = QLabel(_pct(key, int(base_stats.get(key, 0) or 0)))
-            base.setObjectName("editorDim")
-            stats_grid.addWidget(base, row, 1, Qt.AlignRight)
+            stats_grid.addWidget(name, 2 * row, 0)
+            values = QVBoxLayout()
+            values.setSpacing(0)
             cur_btn = QPushButton(_pct(key, int(current[key])) if current else "–")
             cur_btn.setObjectName("editorCurrent")
             cur_btn.setEnabled(bool(current))
             cur_btn.setToolTip(tr("build.use_current"))
+            cur_btn.setCursor(Qt.PointingHandCursor)
             cur_btn.clicked.connect(lambda _chk=False, k=key: min_spins[k].setValue(int(current[k])))
             current_btns[key] = cur_btn
-            stats_grid.addWidget(cur_btn, row, 2, Qt.AlignRight)
+            values.addWidget(cur_btn, 0, Qt.AlignRight)
+            base = QLabel(f"{tr('build.col_base')} {_pct(key, int(base_stats.get(key, 0) or 0))}")
+            base.setObjectName("editorSmall")
+            values.addWidget(base, 0, Qt.AlignRight)
+            stats_grid.addLayout(values, 2 * row, 1)
             min_spins[key].valueChanged.connect(lambda _v, k=key: _mark_short(k))
             _mark_short(key)
-            stats_grid.addWidget(min_spins[key], row, 3, Qt.AlignRight)
-            weight_cell = QHBoxLayout()
-            weight_cell.setSpacing(dp(6))
-            weight_cell.addWidget(weights[key], 1)
-            val_lbl = QLabel(f"{weights[key].value() / 10:.1f}")
-            val_lbl.setObjectName("editorDim")
-            val_lbl.setFixedWidth(dp(24))
-            val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            weights[key].valueChanged.connect(lambda v, vl=val_lbl: vl.setText(f"{v / 10:.1f}"))
-            weight_cell.addWidget(val_lbl)
-            stats_grid.addLayout(weight_cell, row, 4)
-        stats_grid.setColumnStretch(4, 1)
+            stats_grid.addWidget(min_spins[key], 2 * row, 2)
+            word = QLabel()
+            word.setFixedWidth(dp(70))
+            stats_grid.addWidget(weights[key], 2 * row, 3)
+            stats_grid.addWidget(word, 2 * row, 4)
+            weights[key].valueChanged.connect(lambda _v, s=weights[key], w=word: _show_weight(s, w))
+            _show_weight(weights[key], word)
+        stats_grid.setColumnStretch(3, 1)
 
-        # ---- Layout: runes card ----
-        rune_actions = []
+        # ---- Layout: header with the actions for runes and artifacts together ----
+        def _load_template() -> None:
+            self.load_pref_runes_requested.emit(uid)
+            self.load_pref_artifacts_requested.emit(uid)
+
+        def _load_template_all() -> None:
+            self.load_pref_runes_all_requested.emit()
+            self.load_pref_artifacts_all_requested.emit()
+
+        def _save_template() -> None:
+            self.save_pref_artifacts_requested.emit(uid)
+            self.save_pref_runes_requested.emit(uid)
+
+        actions = []
         if can_load_current:
-            rune_actions.append(_action(
+            actions.append(_action(
                 tr("build.current"), tr("tooltip.load_current_runes_unit"),
                 lambda: self.load_current_runes_requested.emit(uid),
                 self.load_current_runes_all_requested.emit, tr("tooltip.load_current_runes"),
             ))
-        rune_actions += [
+        actions += [
             _action(
                 tr("build.load"),
-                tr("tooltip.load_preferred_runes") if has_rune_pref else tr("tooltip.load_preferred_runes_missing"),
-                lambda: self.load_pref_runes_requested.emit(uid),
-                self.load_pref_runes_all_requested.emit, tr("tooltip.load_preferred_runes_all"),
+                tr("tooltip.load_template") if has_rune_pref or has_artifact_pref else tr("tooltip.load_template_missing"),
+                _load_template, _load_template_all, tr("tooltip.load_template_all"),
             ),
             _action(tr("build.community"), tr("tooltip.load_community_trends"),
                     lambda: self.load_community_trends_requested.emit(uid),
                     self.load_community_trends_all_requested.emit, tr("tooltip.load_community_trends_all")),
-            _action(tr("build.save"), tr("tooltip.save_preferred_runes"),
-                    lambda: self.save_pref_runes_requested.emit(uid)),
+            _action(tr("build.save"), tr("tooltip.save_template"), _save_template),
         ]
-        runes_card, runes_lay = _card(tr("group.build_runes"), *rune_actions)
-        runes_grid = QGridLayout()
-        runes_grid.setHorizontalSpacing(dp(22))
-        runes_grid.setVerticalSpacing(dp(8))
-        runes_grid.addWidget(_sub_head(tr("group.build_rune_sets")), 0, 0)
-        runes_grid.addWidget(_sub_head(tr("group.build_mainstats")), 0, 1)
-        for row, (picker, slot) in enumerate(zip(set_pickers, (2, 4, 6)), start=1):
-            runes_grid.addWidget(picker, row, 0, Qt.AlignTop)
-            runes_grid.addWidget(mains[slot], row, 1, Qt.AlignTop)
-        runes_grid.setColumnStretch(0, 1)
-        runes_grid.setColumnStretch(1, 1)
-        runes_lay.addLayout(runes_grid)
+        c = _theme.C
+        accent = unit_colour(account, uid)
+        header = QFrame()
+        header.setObjectName("editorHeader")
+        self._header_grid = QGridLayout(header)
+        self._header_grid.setContentsMargins(dp(16), dp(12), dp(16), dp(12))
+        self._header_grid.setSpacing(dp(12))
+        self._header_grid.setColumnStretch(0, 1)
+        head = QHBoxLayout()
+        head.setSpacing(dp(16))
+        self._header_grid.addLayout(head, 0, 0)
+        portrait = _Portrait()
+        portrait.setFixedSize(dp(84), dp(84))
+        portrait.setCursor(Qt.ArrowCursor)
+        portrait.set_unit(self._icon, accent)
+        head.addWidget(portrait)
+        title_col = QVBoxLayout()
+        title_col.setSpacing(dp(2))
+        title_col.addStretch(1)
+        title = QLabel(self._name)
+        title.setObjectName("editorName")
+        title_col.addWidget(title)
+        self._position = QLabel()
+        self._position.setObjectName("editorDim")
+        title_col.addWidget(self._position)
+        title_col.addStretch(1)
+        head.addLayout(title_col)
+        if self._tick_combo is not None:
+            tick_col = QVBoxLayout()
+            tick_col.setSpacing(dp(3))
+            tick_col.addStretch(1)
+            tick_col.addWidget(_sub_head(tr("build.tick")))
+            tick_col.addWidget(self._tick_combo)
+            tick_col.addStretch(1)
+            head.addSpacing(dp(12))
+            head.addLayout(tick_col)
+            self._tick_combo.show()
+        head.addStretch(1)
+        self._actions = QWidget()
+        action_row = QHBoxLayout(self._actions)
+        action_row.setContentsMargins(0, 0, 0, 0)
+        action_row.setSpacing(dp(12))
+        for action in actions:
+            action_row.addWidget(action)
+        action_row.addStretch(1)
+        content_layout.addWidget(header)
+
+        # ---- Layout: runes card ----
+        runes_card, runes_lay = _card(tr("group.build_runes"))
+        runes_lay.setSpacing(dp(7))
+        runes_lay.addWidget(_sub_head(tr("group.build_rune_sets")))
+        for picker in set_pickers:
+            runes_lay.addWidget(picker)
+        runes_lay.addSpacing(dp(6))
+        runes_lay.addWidget(_sub_head(tr("group.build_mainstats")))
+        for slot in (2, 4, 6):
+            runes_lay.addWidget(mains[slot])
         community_status_lbl = QLabel(community_status_text)
-        community_status_lbl.setObjectName("editorDim")
+        community_status_lbl.setObjectName("editorSmall")
         community_status_lbl.setWordWrap(True)
         runes_lay.addWidget(community_status_lbl)
+        runes_lay.addStretch(1)
 
         # ---- Layout: stat targets card ----
-        stats_card, stats_lay = _card(tr("group.build_stat_targets"))
+        hint = QLabel(tr("build.stat_targets_short"))
+        hint.setObjectName("editorSmall")
+        stats_card, stats_lay = _card(tr("group.build_stat_targets"), hint)
         stats_card.setToolTip(tr("build.stat_targets_hint"))
         stats_lay.addLayout(stats_grid)
         stats_lay.addStretch(1)
 
         # ---- Layout: artifacts card ----
-        art_card, art_lay = _card(
-            tr("group.build_artifacts"),
-            _action(
-                tr("build.load"),
-                tr("tooltip.load_preferred_artifacts") if has_artifact_pref
-                else tr("tooltip.load_preferred_artifacts_missing"),
-                lambda: self.load_pref_artifacts_requested.emit(uid),
-                self.load_pref_artifacts_all_requested.emit, tr("tooltip.load_preferred_artifacts_all"),
-            ),
-            _action(tr("build.save"), tr("tooltip.save_preferred_artifacts"),
-                    lambda: self.save_pref_artifacts_requested.emit(uid)),
-        )
-        art_grid = QGridLayout()
-        art_grid.setHorizontalSpacing(dp(10))
-        art_grid.setVerticalSpacing(dp(6))
-        art_rows = (
-            (tr("artifact.attribute"), art_attr_focus, art_attr_sub1, art_attr_sub2),
-            (tr("artifact.type"), art_type_focus, art_type_sub1, art_type_sub2),
-        )
-        row = 0
-        for title, focus, sub1, sub2 in art_rows:
-            if row:
-                art_grid.setRowMinimumHeight(row, dp(6))
-                row += 1
-            art_grid.addWidget(_sub_head(title), row, 0, 1, 2)
-            for label, widget in (("build.main", focus), ("build.sub1", sub1), ("build.sub2", sub2)):
-                row += 1
-                art_grid.addWidget(QLabel(tr(label)), row, 0)
-                art_grid.addWidget(widget, row, 1)
-            row += 1
-        art_grid.setColumnStretch(1, 1)
-        art_lay.addLayout(art_grid)
+        art_card, art_lay = _card(tr("group.build_artifacts"))
+        art_lay.setSpacing(dp(7))
+        for kind, title_text, focus, subs in (
+            (1, tr("artifact.attribute"), art_attr_focus, (art_attr_sub1, art_attr_sub2)),
+            (2, tr("artifact.type"), art_type_focus, (art_type_sub1, art_type_sub2)),
+        ):
+            kind_row = QHBoxLayout()
+            kind_row.setSpacing(dp(9))
+            icon_lbl = QLabel()
+            icon_lbl.setPixmap(_artifact_type_icon(kind).pixmap(dp(34), dp(34)))
+            kind_row.addWidget(icon_lbl)
+            kind_name = QLabel(title_text)
+            kind_name.setObjectName("editorStatName")
+            kind_row.addWidget(kind_name, 1)
+            if kind == 2:
+                art_lay.addSpacing(dp(10))
+            art_lay.addLayout(kind_row)
+            art_lay.addWidget(focus)
+            for sub in subs:
+                art_lay.addWidget(sub)
         art_lay.addStretch(1)
 
-        bottom = QHBoxLayout()
-        bottom.setSpacing(dp(10))
-        bottom.addWidget(stats_card, 3)
-        bottom.addWidget(art_card, 2)
-        content_layout.addWidget(runes_card)
-        content_layout.addLayout(bottom)
+        self._cards = (runes_card, stats_card, art_card)
+        self._card_grid = QGridLayout()
+        self._card_grid.setSpacing(dp(12))
+        self._wide: bool | None = None
+        content_layout.addLayout(self._card_grid)
         content_layout.addStretch(1)
+        self._arrange_cards()
 
-        c = _theme.C
         content.setStyleSheet(
             f"""
             QFrame#editorCard {{
@@ -637,25 +738,34 @@ class UnitBuildEditorWidget(QScrollArea):
                 border: 1px solid {c['border']};
                 border-radius: {dp(10)}px;
             }}
-            QLabel#editorCardTitle {{ color: {c['text']}; font-weight: 700; font-size: {dp(14)}px; }}
-            QLabel#editorSubHead, QLabel#editorColHead {{ color: {c['text_dim']}; font-weight: 600; }}
+            QFrame#editorHeader {{
+                background: qlineargradient(x1:0, y1:0, x2:0.6, y2:0,
+                    stop:0 {_mix(QColor(c['bg_card']), accent, 0.30).name()}, stop:1 {c['bg_card']});
+                border: 1px solid {c['border']};
+                border-radius: {dp(12)}px;
+            }}
+            QLabel#editorName {{ color: {c['text']}; font-weight: 700; font-size: 19pt; }}
+            QLabel#editorCardTitle {{ color: {c['text']}; font-weight: 700; font-size: 13pt; }}
+            QLabel#editorSubHead {{ color: {c['text_dim']}; font-weight: 600; }}
             QLabel#editorDim {{ color: {c['text_dim']}; }}
-            QFrame#editorCard QPushButton[chip="true"] {{ padding: {dp(3)}px {dp(9)}px; }}
-            QFrame#editorCard QPushButton[chip="true"][split="left"] {{
+            QLabel#editorSmall {{ color: {c['text_dim']}; font-size: 9.5pt; }}
+            QFrame#editorLine {{ background: {c['border']}; border: none; }}
+            QFrame#editorHeader QPushButton[chip="true"] {{ color: {c['text']}; background: {c['bg_input']}; padding: {dp(4)}px {dp(11)}px; }}
+            QFrame#editorHeader QPushButton[chip="true"][split="left"] {{
                 border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: {dp(7)}px;
             }}
-            QFrame#editorCard QPushButton[chip="true"][split="right"] {{
+            QFrame#editorHeader QPushButton[chip="true"][split="right"] {{
                 border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none;
-                padding: {dp(3)}px {dp(7)}px {dp(3)}px {dp(5)}px;
+                padding: {dp(4)}px {dp(7)}px {dp(4)}px {dp(5)}px;
             }}
-            QLabel#editorStatName {{ color: {c['text']}; font-weight: 600; }}
+            QLabel#editorStatName {{ color: {c['stat_key_color']}; font-weight: 700; }}
             QPushButton[chip="true"][communitySuggestion="true"]:checked,
             QComboBox[communitySuggestion="true"] {{
                 color: {c['purple']}; border: 1px solid {c['purple']};
             }}
             QPushButton#editorCurrent {{
                 background: transparent; border: none;
-                padding: {dp(2)}px {dp(4)}px; color: {c['text']};
+                padding: 0; min-height: 0; color: {c['text']}; font-size: 13pt; font-weight: 700;
             }}
             QPushButton#editorCurrent:hover {{ color: {c['accent']}; text-decoration: underline; }}
             QPushButton#editorCurrent:disabled {{ color: {c['text_disabled']}; }}

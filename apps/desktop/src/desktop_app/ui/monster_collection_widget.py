@@ -354,6 +354,7 @@ class _MonsterDetailDialog(QDialog):
         btn_h.setContentsMargins(dp(16), dp(8), dp(16), dp(10))
         btn_h.addStretch()
         btns = QDialogButtonBox(QDialogButtonBox.Close)
+        btns.button(QDialogButtonBox.Close).setText(tr("btn.close"))
         btns.rejected.connect(self.reject)
         btn_h.addWidget(btns)
         outer.addLayout(btn_h)

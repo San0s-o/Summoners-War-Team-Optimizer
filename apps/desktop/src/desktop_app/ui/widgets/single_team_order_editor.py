@@ -4,19 +4,20 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
 
 from PySide6.QtCore import QModelIndex, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
     QCheckBox,
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
-    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -32,21 +33,62 @@ from desktop_app.domain.speed_ticks import (
 from desktop_app.i18n import tr
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.dpi import dp
+from desktop_app.ui.widgets.def_board import pill_style
 from desktop_app.ui.widgets.selection_combos import _NoScrollComboBox
+from desktop_app.ui.widgets.unit_slot_card import portrait_pixmap
+
+
+def short_unit_name(label: str) -> str:
+    """"Sylvia (Dark) | lvl 40" -> "Sylvia"."""
+    return str(label).rsplit(" (", 1)[0]
+
+
+class _TeamBox(QFrame):
+    """One team: a header with small portraits while closed, its monsters while open."""
+
+    def __init__(self, title: str, size: int):
+        super().__init__()
+        self.setObjectName("teamBox")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(dp(5), dp(4), dp(5), dp(4))
+        root.setSpacing(dp(4))
+        self.head = QPushButton()
+        self.head.setObjectName("teamHead")
+        self.head.setAccessibleName(title)
+        self.head.setCursor(Qt.PointingHandCursor)
+        row = QHBoxLayout(self.head)
+        row.setContentsMargins(dp(9), 0, dp(7), 0)
+        row.setSpacing(dp(6))
+        name = QLabel(title)
+        name.setObjectName("teamTitle")
+        row.addWidget(name, 1)
+        self._previews = [QLabel() for _ in range(size)]
+        for preview in self._previews:
+            row.addWidget(preview)
+        self.pill = QLabel()
+        self.pill.setStyleSheet(pill_style(_theme.C["orange"]))
+        row.addWidget(self.pill, 0, Qt.AlignVCenter)
+        for child in self.head.findChildren(QLabel):
+            child.setAttribute(Qt.WA_TransparentForMouseEvents)
+        root.addWidget(self.head)
+        self._content = QWidget()
+        self.body = QVBoxLayout(self._content)
+        self.body.setContentsMargins(0, 0, 0, dp(3))
+        self.body.setSpacing(dp(8))
+        root.addWidget(self._content)
+
+    def set_open(self, opened: bool, portraits: List[QPixmap]) -> None:
+        self._content.setVisible(opened)
+        for preview, portrait in zip(self._previews, portraits):
+            preview.setPixmap(portrait)
+            preview.setVisible(not opened)
 
 
 class SingleTeamOrderEditor(QWidget):
-    """
-    Team-centric replacement for TeamOrderSection — styled like the optimizer result dialog.
-
-    Layout:
-      LEFT  │ plain nav list — one entry per team
-      RIGHT │ portrait card bar (TeamIconBar) + DnD list + collapsible advanced section
-
-    Public API is identical to TeamOrderSection so BuildDialog only needs an import swap.
-    """
+    """Teams of the build dialog as an accordion: the open team lists its monsters in turn order."""
 
     unit_selected: Signal = Signal(object)  # uid (Python int, may exceed 32-bit)
+    order_changed: Signal = Signal()  # turn order or SPD tick
 
     def __init__(
         self,
@@ -65,9 +107,13 @@ class SingleTeamOrderEditor(QWidget):
         preset_store: BuildStore,
         unit_icon_fn: Callable[[int], QIcon],
         skill_icon_path: Callable[[str], Path | None] | None = None,
+        spd_fn: Callable[[int], int] | None = None,
+        colour_fn: Callable[[int], QColor] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self._spd_fn = spd_fn or (lambda _uid: 0)
+        self._colour_fn = colour_fn or (lambda _uid: QColor(_theme.C["border"]))
         self.mode = mode
         self._preset_store = preset_store
         self._unit_icon_fn = unit_icon_fn
@@ -109,23 +155,12 @@ class SingleTeamOrderEditor(QWidget):
         }
         self._order_speed_lead_pct_by_team: List[int] = [int(v or 0) for v in order_speed_lead_pct_by_team]
 
-        # State (same dict keys as TeamOrderSection for full API compatibility)
         self._team_order_lists: List[QListWidget] = []
-        self._team_spd_tick_combo_by_unit: Dict[int, List[QComboBox]] = {}
-        self._syncing_team_spd_tick = False
+        self._tick_combo_by_unit: Dict[int, QComboBox] = {}  # shown in the editor header of its monster
         self._team_effect_controls: Dict[Tuple[int, int], Tuple[QCheckBox, QCheckBox, QSpinBox]] = {}
         self._team_speed_lead_combo_by_team: Dict[int, QComboBox] = {}
         self._team_speed_lead_pct_spin_by_team: Dict[int, QSpinBox] = {}
         self._syncing_focus_selection = False
-        self._syncing_nav = False
-        self._active_team_index: int = 0
-        self._tick_combo_width = self._compute_tick_combo_width()
-        self._tick_column_width = self._tick_combo_width + dp(26)
-        self._tick_combo_compact_width = max(dp(62), self._tick_combo_width - dp(18))
-        self._tick_column_compact_width = self._tick_combo_compact_width + dp(10)
-        self._tick_labels: List[QLabel] = []
-        self._tick_widgets: List[QWidget] = []
-        self._tick_compact_mode = False
 
         # Team list
         if self._order_teams:
@@ -138,74 +173,44 @@ class SingleTeamOrderEditor(QWidget):
             ]
         self._teams = teams
 
-        # Build all DnD lists per team
-        self._team_list_stack = QStackedWidget()
-        for t_idx, team_units in enumerate(teams):
-            lw = self._build_team_list(t_idx, team_units)
-            self._team_list_stack.addWidget(lw)
-
-        # ── Layout ───────────────────────────────────────────────────────────
-        outer = QHBoxLayout(self)
+        outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(dp(8))
-
-        # Left: team navigation list
-        self._nav_list = self._build_nav_list(teams)
-        outer.addWidget(self._nav_list)
-
-        # Right: DnD list → advanced
-        right = QVBoxLayout()
-        right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(dp(6))
-
-        # The list order IS the turn order; say so, the numbers and arrows make it editable at a glance.
-        list_col = QWidget()
-        list_lay = QVBoxLayout(list_col)
-        list_lay.setContentsMargins(0, 0, 0, 0)
-        list_lay.setSpacing(dp(4))
-        hint = QLabel(tr("order.turn_hint"))
-        hint.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: 10pt;")
-        list_lay.addWidget(hint)
-        list_lay.addWidget(self._team_list_stack, 1)
-
-        has_advanced = self._show_speed_lead_controls or self._show_turn_effect_controls
-        self._speed_lead_stack: QStackedWidget | None = None
-        self._turn_effect_stack: QStackedWidget | None = None
-        if has_advanced:
-            toggle_btn, content = self._build_advanced_panel(teams)
-            top_split = QHBoxLayout()
-            top_split.setContentsMargins(0, 0, 0, 0)
-            top_split.setSpacing(dp(8))
-            top_split.addWidget(list_col, 1)
-
-            advanced_col_widget = QWidget()
-            advanced_col_widget.setObjectName("teamAdvancedCard")
-            advanced_col_widget.setMinimumWidth(dp(300))
-            c = _theme.C
-            advanced_col_widget.setStyleSheet(
-                f"QWidget#teamAdvancedCard {{"
-                f" background: {c['bg_card']}; border: 1px solid {c['border']};"
-                f" border-radius: {dp(8)}px; }}"
-            )
-            advanced_col = QVBoxLayout(advanced_col_widget)
-            advanced_col.setContentsMargins(dp(8), dp(8), dp(8), dp(8))
-            advanced_col.setSpacing(dp(4))
-            advanced_col.addWidget(toggle_btn, 0, Qt.AlignTop)
-            advanced_col.addWidget(content, 0, Qt.AlignTop)
-            advanced_col.addStretch(1)
-            top_split.addWidget(advanced_col_widget, 0, Qt.AlignTop)
-
-            right.addLayout(top_split, 1)
-        else:
-            right.addWidget(list_col, 1)
-
-        outer.addLayout(right, 1)
-
+        self._boxes: List[_TeamBox] = []
+        for t_idx, team_units in enumerate(teams):
+            box = _TeamBox(self.team_title(t_idx), len(team_units))
+            box.body.addWidget(self._build_team_list(t_idx, team_units))
+            if self._show_speed_lead_controls:
+                box.body.addWidget(self._build_speed_lead_page(t_idx, team_units))
+            if self._show_turn_effect_controls:
+                box.body.addWidget(self._build_turn_effects_page(t_idx, team_units))
+            box.head.clicked.connect(lambda _c=False, t=t_idx: self._open_team(t))
+            self._boxes.append(box)
+            outer.addWidget(box)
+        outer.addStretch(1)
+        c = _theme.C
+        self.setStyleSheet(
+            f"QFrame#teamBox {{ background: {c['bg_card']}; border: 1px solid {c['border']}; border-radius: {dp(10)}px; }}"
+            f"QPushButton#teamHead {{ background: transparent; border: 1px solid transparent; border-radius: {dp(9)}px;"
+            f" min-height: {dp(42)}px; max-height: {dp(42)}px; padding: 0; }}"
+            f"QPushButton#teamHead:hover, QPushButton#teamHead:focus {{ background: {c['bg_input']}; }}"
+            f"QLabel#teamTitle {{ font-weight: 700; font-size: 12pt; }}"
+            f"QListWidget#teamRows {{ background: transparent; border: none; padding: 0; outline: 0; }}"
+            f"QListWidget#teamRows::item {{ border: 1px solid transparent; border-radius: {dp(9)}px; padding: 0; margin: 0; }}"
+            f"QListWidget#teamRows::item:hover {{ background: {c['bg_input']}; }}"
+            f"QListWidget#teamRows::item:selected {{ background: {c['highlight_bg']}; border-color: {c['accent']}; }}"
+            f"QLabel#turnBadge {{ background: {c['bg_input']}; color: {c['accent']}; border: 1px solid {c['border']};"
+            f" border-radius: {dp(13)}px; font-weight: 700; font-size: 10.5pt; }}"
+            f"QLabel#turnName {{ font-weight: 700; font-size: 12pt; }}"
+            f"QLabel#turnInfo {{ color: {c['text_dim']}; font-size: 10pt; }}"
+            f"QToolButton#turnArrow {{ background: transparent; border: none; color: {c['text_dim']}; font-size: 8pt; padding: 0; }}"
+            f"QToolButton#turnArrow:hover {{ color: {c['accent']}; }}"
+        )
         if teams:
-            self._switch_active_team(0)
+            self._open_team(0)
             self._refresh_nav_statuses()
 
-    # ── Public API (identical to TeamOrderSection) ────────────────────────────
+    # ── Public API ────────────────────────────
 
     def team_order_by_lists(self) -> List[List[int]]:
         out: List[List[int]] = []
@@ -230,11 +235,31 @@ class SingleTeamOrderEditor(QWidget):
         return out
 
     def spd_tick_by_unit(self) -> Dict[int, int]:
-        out: Dict[int, int] = {}
-        for uid, cmb_list in self._team_spd_tick_combo_by_unit.items():
-            if cmb_list:
-                out[int(uid)] = int(cmb_list[0].currentData() or 0)
-        return out
+        return {uid: int(cmb.currentData() or 0) for uid, cmb in self._tick_combo_by_unit.items()}
+
+    def tick_combo(self, uid: int) -> QComboBox | None:
+        return self._tick_combo_by_unit.get(int(uid))
+
+    def select_unit(self, uid: int) -> None:
+        """Open the monster's team and mark it, without reporting it back as a user selection."""
+        for t_idx, order in enumerate(self.team_order_by_lists()):
+            if int(uid) in order:
+                self._syncing_focus_selection = True
+                try:
+                    self._open_team(t_idx)
+                    for i, lw in enumerate(self._team_order_lists):
+                        lw.setCurrentRow(order.index(int(uid)) if i == t_idx else -1)
+                finally:
+                    self._syncing_focus_selection = False
+                return
+
+    def position_text(self, uid: int) -> str:
+        """"Team 1 · Zug 2", without the team if there is only one."""
+        for t_idx, order in enumerate(self.team_order_by_lists()):
+            if int(uid) in order:
+                turn = tr("build.turn", n=order.index(int(uid)) + 1)
+                return turn if len(self._team_order_lists) == 1 else f"{self.team_title(t_idx)} · {turn}"
+        return ""
 
     def team_speed_lead_by_lists(self) -> List[int]:
         out: List[int] = []
@@ -300,9 +325,9 @@ class SingleTeamOrderEditor(QWidget):
         return out
 
     def set_spd_tick_for_unit(self, uid: int, tick: int) -> None:
-        for tick_cmb in list(self._team_spd_tick_combo_by_unit.get(int(uid), []) or []):
-            idx = tick_cmb.findData(int(tick))
-            tick_cmb.setCurrentIndex(int(idx) if idx >= 0 else 0)
+        tick_cmb = self.tick_combo(uid)
+        if tick_cmb is not None:
+            tick_cmb.setCurrentIndex(max(0, tick_cmb.findData(int(tick))))
 
     def restore_state(
         self,
@@ -329,26 +354,15 @@ class SingleTeamOrderEditor(QWidget):
 
     # ── Team switching ────────────────────────────────────────────────────────
 
-    def _switch_active_team(self, team_index: int) -> None:
-        idx = max(0, min(len(self._team_order_lists) - 1, int(team_index)))
-        self._active_team_index = idx
-        self._team_list_stack.setCurrentIndex(idx)
-        if self._speed_lead_stack is not None:
-            self._speed_lead_stack.setCurrentIndex(idx)
-        if self._turn_effect_stack is not None:
-            self._turn_effect_stack.setCurrentIndex(idx)
-        if not self._syncing_nav and self._nav_list.currentRow() != idx:
-            self._syncing_nav = True
-            try:
-                self._nav_list.setCurrentRow(idx)
-            finally:
-                self._syncing_nav = False
+    def _open_team(self, team_index: int) -> None:
+        for t_idx, box in enumerate(self._boxes):
+            box.set_open(t_idx == int(team_index), [self._portrait(uid, 30) for uid in self.team_order_by_lists()[t_idx]])
+        lw = self._team_order_lists[int(team_index)]
+        if lw.currentRow() < 0 and not self._syncing_focus_selection:
+            lw.setCurrentRow(0)  # the editor follows the team that was opened
 
-    def _on_nav_row_changed(self, row: int) -> None:
-        if self._syncing_nav or row < 0 or row >= len(self._team_order_lists):
-            return
-        if self._active_team_index != row:
-            self._switch_active_team(row)
+    def _portrait(self, uid: int, side: int) -> QPixmap:
+        return portrait_pixmap(self._unit_icon_fn(uid), self._colour_fn(uid), dp(side))
 
     def _team_missing_tick(self, team_index: int) -> bool:
         # The off optimizer derives speed from its strategy; ticks are optional there.
@@ -362,10 +376,8 @@ class SingleTeamOrderEditor(QWidget):
             uid = int(it.data(Qt.UserRole) or 0) if it else 0
             if uid <= 0:
                 continue
-            cmb_list = list(self._team_spd_tick_combo_by_unit.get(int(uid), []) or [])
-            if not cmb_list:
-                continue
-            if int(cmb_list[0].currentData() or 0) <= 0:
+            cmb = self.tick_combo(uid)
+            if cmb is not None and int(cmb.currentData() or 0) <= 0:
                 return True
         return False
 
@@ -391,102 +403,35 @@ class SingleTeamOrderEditor(QWidget):
             return tr("order.status_tick_missing")
         if missing_lead:
             return tr("order.status_lead_missing")
-        return tr("order.status_ok")
+        return ""
 
     def _refresh_nav_statuses(self) -> None:
-        nav = getattr(self, "_nav_list", None)
-        if nav is None:
-            return
-        for t_idx in range(nav.count()):
-            item = nav.item(t_idx)
-            if item is None:
-                continue
-            status = self._team_nav_status_text(int(t_idx))
-            item.setText(f"{self.team_title(t_idx)} [{status}]")
-            item.setToolTip(status)
+        for t_idx, box in enumerate(getattr(self, "_boxes", [])):
+            status = self._team_nav_status_text(t_idx)
+            box.pill.setText(status)
+            box.pill.setVisible(bool(status))
 
     # ── UI building ───────────────────────────────────────────────────────────
-
-    def _build_nav_list(self, teams: List[List[Tuple[int, str]]]) -> QListWidget:
-        """Left navigation: plain QListWidget — one item per team, matching optimizer style."""
-        nav = QListWidget()
-        nav.setFixedWidth(dp(250))
-        nav.setIconSize(QSize(dp(46), dp(46)))
-
-        for t_idx, team_units in enumerate(teams):
-            title = self.team_title(t_idx)
-            item = QListWidgetItem(f"{title} [{tr('order.status_ok')}]")
-            # Use first unit's icon as a team icon hint
-            if team_units:
-                icon = self._unit_icon_fn(team_units[0][0])
-                if not icon.isNull():
-                    item.setIcon(icon)
-            nav.addItem(item)
-
-        nav.currentRowChanged.connect(self._on_nav_row_changed)
-        return nav
-
-    def _build_advanced_panel(
-        self, teams: List[List[Tuple[int, str]]]
-    ) -> Tuple[QPushButton, QWidget]:
-        """Returns (toggle_button, content_widget). Content is hidden by default."""
-        c = _theme.C
-        toggle_btn = QPushButton("▶  Erweitert")
-        toggle_btn.setCheckable(True)
-        toggle_btn.setChecked(False)
-        toggle_btn.setStyleSheet(
-            "QPushButton { text-align: left; padding: 4px 8px;"
-            f" border: 1px solid {c['border']}; border-radius: {dp(6)}px;"
-            f" background: {c['bg_input']}; color: {c['text_dim']}; font-size: 11pt; }}"
-            f"QPushButton:hover {{ color: {c['text']}; }}"
-            f"QPushButton:checked {{ color: {c['text']}; border-color: {c['accent']}; }}"
-        )
-
-        content = QWidget()
-        content.setVisible(False)
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(0, dp(2), 0, 0)
-        content_layout.setSpacing(dp(6))
-
-        if self._show_speed_lead_controls:
-            self._speed_lead_stack = QStackedWidget()
-            for t_idx, team_units in enumerate(teams):
-                page = self._build_speed_lead_page(t_idx, team_units)
-                self._speed_lead_stack.addWidget(page)
-            content_layout.addWidget(self._speed_lead_stack)
-
-        if self._show_turn_effect_controls:
-            self._turn_effect_stack = QStackedWidget()
-            for t_idx, team_units in enumerate(teams):
-                page = self._build_turn_effects_page(t_idx, team_units)
-                self._turn_effect_stack.addWidget(page)
-            content_layout.addWidget(self._turn_effect_stack)
-
-        def _on_toggle(checked: bool) -> None:
-            content.setVisible(bool(checked))
-            toggle_btn.setText(("▼  " if checked else "▶  ") + "Erweitert")
-
-        toggle_btn.toggled.connect(_on_toggle)
-        return toggle_btn, content
 
     def _build_speed_lead_page(
         self, team_index: int, team_units: List[Tuple[int, str]]
     ) -> QWidget:
         page = QWidget()
         row = QHBoxLayout(page)
-        row.setContentsMargins(0, 0, 0, 0)
+        row.setContentsMargins(dp(8), 0, dp(8), 0)
         row.setSpacing(dp(6))
 
         row.addWidget(QLabel("SPD Lead"))
 
         cmb = _NoScrollComboBox()
-        cmb.setMinimumWidth(dp(180))
+        cmb.setMinimumWidth(dp(110))
+        cmb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         cmb.addItem("-", 0)
         for uid, label in team_units:
             pct = int(self._order_speed_lead_pct_by_unit.get(int(uid), 0) or 0)
             if pct <= 0:
                 continue
-            cmb.addItem(f"{label} (+{pct}%)", int(uid))
+            cmb.addItem(f"{short_unit_name(label)} (+{pct}%)", int(uid))
         preferred_uid = (
             int(self._order_speed_leaders[int(team_index)])
             if int(team_index) < len(self._order_speed_leaders)
@@ -497,7 +442,7 @@ class SingleTeamOrderEditor(QWidget):
             idx = 1
         cmb.setCurrentIndex(max(0, idx))
         cmb.setEnabled(bool(cmb.count() > 1))
-        row.addWidget(cmb)
+        row.addWidget(cmb, 1)
 
         pct_spin = QSpinBox()
         pct_spin.setMinimum(0)
@@ -516,7 +461,6 @@ class SingleTeamOrderEditor(QWidget):
             preferred_pct = int(self._order_speed_lead_pct_by_unit.get(int(selected_uid), 0) or 0)
         pct_spin.setValue(max(0, min(100, int(preferred_pct))))
         row.addWidget(pct_spin)
-        row.addStretch(1)
 
         def _sync_pct(_idx: int, _cmb: QComboBox = cmb, _spin: QSpinBox = pct_spin) -> None:
             sel_uid = int(_cmb.currentData() or 0)
@@ -534,7 +478,7 @@ class SingleTeamOrderEditor(QWidget):
     ) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(dp(8), 0, dp(8), 0)
         layout.setSpacing(dp(3))
 
         sorted_units = self._sorted_team_units(team_units)
@@ -565,7 +509,9 @@ class SingleTeamOrderEditor(QWidget):
             if not icon.isNull():
                 icon_lbl.setPixmap(icon.pixmap(dp(34), dp(34)))
             unit_row.addWidget(icon_lbl)
-            unit_row.addWidget(QLabel(str(label)), 1)
+            name_lbl = QLabel(short_unit_name(label))
+            name_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            unit_row.addWidget(name_lbl, 1)
 
             spd_buff_chk, atb_boost_chk, atb_boost_spin = self._create_turn_effect_controls(
                 int(team_idx), int(uid),
@@ -605,35 +551,25 @@ class SingleTeamOrderEditor(QWidget):
         sortable.sort(key=lambda x: (x[0], x[1]))
         return [(uid, label, spd_tick, min_spd_val) for _, _, uid, label, spd_tick, min_spd_val in sortable]
 
-    def _create_spd_tick_combo(self, uid: int, spd_tick: int) -> _NoScrollComboBox:
-        tick_cmb = _NoScrollComboBox()
-        tick_labels: List[str] = ["-"]
-        tick_cmb.addItem("-", 0)
+    def _create_spd_tick_combo(self, uid: int, spd_tick: int) -> None:
+        tick_cmb = _NoScrollComboBox(self)
+        tick_cmb.hide()  # until the monster's editor page takes it
+        tick_cmb.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        tick_cmb.addItem(tr("build.no_tick"), 0)
         for tick in allowed_spd_ticks(self.mode):
             tick_i = int(tick)
             if str(self.mode).strip().lower() != "rta" and tick_i == int(LEO_LOW_SPD_TICK):
                 low_max = int(max_spd_for_tick(tick_i, self.mode) or 0)
                 threshold = int(low_max + 1) if low_max > 0 else 130
-                label_txt = f"Tick 11 (<{threshold})"
-                tick_cmb.addItem(label_txt, tick_i)
-                tick_labels.append(label_txt)
+                tick_cmb.addItem(f"Tick 11 (<{threshold})", tick_i)
                 continue
             spd_bp = min_spd_for_tick(tick_i, self.mode)
-            label_txt = f"Tick {tick_i} (>={spd_bp})"
-            tick_cmb.addItem(label_txt, tick_i)
-            tick_labels.append(label_txt)
-        max_text_px = max((tick_cmb.fontMetrics().horizontalAdvance(tl) for tl in tick_labels), default=0)
-        tick_cmb.setFixedWidth(max(int(self._tick_combo_width), max(dp(46), int(max_text_px + dp(30)))))
+            tick_cmb.addItem(f"Tick {tick_i} (>={spd_bp})", tick_i)
         idx = tick_cmb.findData(int(spd_tick))
         tick_cmb.setCurrentIndex(idx if idx >= 0 else 0)
         tick_cmb.setToolTip(tr("tooltip.spd_tick"))
-        tick_cmb.currentIndexChanged.connect(
-            lambda _, _uid=int(uid), _cmb=tick_cmb: self._on_team_spd_tick_changed(_uid, _cmb)
-        )
-        self._team_spd_tick_combo_by_unit.setdefault(int(uid), []).append(tick_cmb)
-        if self._tick_compact_mode:
-            tick_cmb.setFixedWidth(int(self._tick_combo_compact_width))
-        return tick_cmb
+        tick_cmb.currentIndexChanged.connect(lambda _index: self._on_tick_changed())
+        self._tick_combo_by_unit[int(uid)] = tick_cmb
 
     def _style_effect_checkbox(self, chk: QCheckBox, fallback_text: str) -> None:
         c = _theme.C
@@ -714,108 +650,67 @@ class SingleTeamOrderEditor(QWidget):
         self._team_effect_controls[(int(team_idx), int(uid))] = (spd_buff_chk, atb_boost_chk, atb_boost_spin)
         return spd_buff_chk, atb_boost_chk, atb_boost_spin
 
-    def _create_team_row_widget(
-        self, team_idx: int, uid: int, label: str, spd_tick: int, min_spd_val: int
-    ) -> Tuple[QWidget, int]:
-        """Portrait-card style row: bigger icon, name+SPD stacked, tick combo right-aligned."""
-        c = _theme.C
-
+    def _create_team_row_widget(self, team_idx: int, uid: int, label: str) -> QWidget:
         row_widget = QWidget()
         row_layout = QHBoxLayout(row_widget)
-        row_layout.setContentsMargins(dp(8), dp(6), dp(6), dp(6))
-        row_layout.setSpacing(dp(8))
-
-        handle = QLabel("⠿")
-        handle.setCursor(Qt.OpenHandCursor)
-        handle.setToolTip(tr("order.turn_hint"))
-        handle.setStyleSheet(f"color: {c['text_dim']}; font-size: 15pt;")
-        row_layout.addWidget(handle, 0, Qt.AlignVCenter)
+        row_layout.setContentsMargins(dp(8), dp(5), dp(8), dp(5))
+        row_layout.setSpacing(dp(9))
         badge = QLabel()
         badge.setObjectName("turnBadge")
-        badge.setFixedSize(dp(28), dp(28))
+        badge.setFixedSize(dp(26), dp(26))
         badge.setAlignment(Qt.AlignCenter)
         badge.setToolTip(tr("order.turn_badge"))
-        badge.setStyleSheet(
-            f"QLabel#turnBadge {{ background: {c['highlight_bg']}; color: {c['accent']}; border: 1px solid {c['accent']};"
-            f" border-radius: {dp(14)}px; font-weight: 700; font-size: 11pt; }}"
-        )
-        row_layout.addWidget(badge, 0, Qt.AlignVCenter)
-
+        row_layout.addWidget(badge)
         icon_lbl = QLabel()
-        icon = self._unit_icon_fn(uid)
-        if not icon.isNull():
-            icon_lbl.setPixmap(icon.pixmap(dp(56), dp(56)))
-        icon_lbl.setAlignment(Qt.AlignVCenter)
-        row_layout.addWidget(icon_lbl, 0, Qt.AlignVCenter)
-
+        icon_lbl.setPixmap(self._portrait(uid, 44))
+        row_layout.addWidget(icon_lbl)
         info_col = QVBoxLayout()
-        info_col.setSpacing(dp(2))
-        info_col.setAlignment(Qt.AlignVCenter)
-
-        name_lbl = QLabel(str(label))
-        name_lbl.setStyleSheet(f"font-weight: bold; font-size: 12pt;")
-        name_lbl.setWordWrap(False)
-        info_col.addWidget(name_lbl)
-
-        if min_spd_val > 0:
-            spd_lbl = QLabel(f"min SPD {min_spd_val}")
-            spd_lbl.setStyleSheet(
-                f"color: {c['text_dim']}; font-size: 11pt;"
-            )
-            info_col.addWidget(spd_lbl)
-
-        info_widget = QWidget()
-        info_widget.setLayout(info_col)
-        row_layout.addWidget(info_widget, 0, Qt.AlignVCenter)
-
-        tick_widget = QWidget()
-        tick_widget.setFixedWidth(int(self._tick_column_width))
-        tick_h = QHBoxLayout(tick_widget)
-        tick_h.setContentsMargins(0, 0, 0, 0)
-        tick_h.setSpacing(dp(4))
-
-        tick_lbl = QLabel(tr("label.spd_tick_short"))
-        tick_lbl.setStyleSheet(f"color: {c['text_dim']}; font-size: 11pt;")
-        tick_h.addWidget(tick_lbl, 0, Qt.AlignVCenter)
-        self._tick_labels.append(tick_lbl)
-        self._tick_widgets.append(tick_widget)
-
-        tick_cmb = self._create_spd_tick_combo(int(uid), int(spd_tick))
-        tick_h.addWidget(tick_cmb, 0, Qt.AlignVCenter)
-
-        row_layout.addWidget(tick_widget, 0, Qt.AlignVCenter)
-        row_layout.addStretch(1)
+        info_col.setSpacing(0)
+        info_col.addStretch(1)
+        name_lbl = QLabel(short_unit_name(label))
+        name_lbl.setObjectName("turnName")
+        name_lbl.setToolTip(str(label))
+        info = QLabel()
+        info.setObjectName("turnInfo")
+        for lbl in (name_lbl, info):
+            lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            info_col.addWidget(lbl)
+        info_col.addStretch(1)
+        row_layout.addLayout(info_col, 1)
+        arrows = QVBoxLayout()
+        arrows.setSpacing(0)
         for arrow, delta, tip in (("▲", -1, "order.move_up"), ("▼", 1, "order.move_down")):
             btn = QToolButton()
+            btn.setObjectName("turnArrow")
             btn.setText(arrow)
             btn.setToolTip(tr(tip))
-            btn.setAutoRaise(True)
+            btn.setFixedSize(dp(24), dp(20))
             btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(lambda _c=False, t=int(team_idx), u=int(uid), d=delta: self._move_unit(t, u, d))
-            row_layout.addWidget(btn, 0, Qt.AlignVCenter)
-
-        row_min_height = max(row_widget.sizeHint().height(), dp(72))
-        row_widget.setMinimumHeight(row_min_height)
-        return row_widget, row_min_height
+            arrows.addWidget(btn)
+        row_layout.addLayout(arrows)
+        return row_widget
 
     def _build_team_list(self, team_idx: int, team_units: List[Tuple[int, str]]) -> QListWidget:
         lw = QListWidget()
+        lw.setObjectName("teamRows")
+        lw.setToolTip(tr("order.turn_hint"))
+        lw.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        lw.setSpacing(0)
         lw.setDragDropMode(QAbstractItemView.InternalMove)
         lw.setDefaultDropAction(Qt.MoveAction)
         lw.setSelectionMode(QAbstractItemView.SingleSelection)
-        lw.setIconSize(QSize(dp(56), dp(56)))
         lw.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sorted_units = self._sorted_team_units(team_units)
-        lw.setMinimumHeight(max(dp(80), len(sorted_units) * dp(72) + dp(14)))
-        for uid, label, spd_tick, min_spd_val in sorted_units:
+        lw.setFixedHeight(len(sorted_units) * dp(56) + dp(4))
+        for uid, label, spd_tick, _min_spd in sorted_units:
+            if int(uid) not in self._tick_combo_by_unit:
+                self._create_spd_tick_combo(int(uid), int(spd_tick))
             it = QListWidgetItem()
             it.setData(Qt.UserRole, int(uid))
             lw.addItem(it)
-            row_widget, row_min_height = self._create_team_row_widget(
-                int(team_idx), int(uid), label, int(spd_tick), int(min_spd_val)
-            )
-            it.setSizeHint(QSize(0, int(row_min_height)))
-            lw.setItemWidget(it, row_widget)
+            it.setSizeHint(QSize(0, dp(56)))
+            lw.setItemWidget(it, self._create_team_row_widget(int(team_idx), int(uid), label))
         self._team_order_lists.append(lw)
         model = lw.model()
         for sig in (model.rowsMoved, model.rowsInserted, model.layoutChanged):
@@ -830,8 +725,14 @@ class SingleTeamOrderEditor(QWidget):
         for row in range(lw.count()):
             widget = lw.itemWidget(lw.item(row))
             badge = widget.findChild(QLabel, "turnBadge") if widget is not None else None
-            if badge is not None:
-                badge.setText(str(row + 1))
+            if badge is None:
+                continue
+            badge.setText(str(row + 1))
+            uid = int(lw.item(row).data(Qt.UserRole) or 0)
+            spd, tick = self._spd_fn(uid), self.spd_tick_by_unit().get(uid, 0)
+            parts = [tr("build.turn", n=row + 1)] + ([f"{spd} SPD"] if spd else []) + ([f"Tick {tick}"] if tick else [])
+            widget.findChild(QLabel, "turnInfo").setText(" · ".join(parts))
+        self.order_changed.emit()
 
     def _move_unit(self, team_idx: int, uid: int, delta: int) -> None:
         lw = self._team_order_lists[int(team_idx)]
@@ -845,52 +746,10 @@ class SingleTeamOrderEditor(QWidget):
         lw.setCurrentRow(dest)
         self._renumber(lw)
 
-    def _on_team_spd_tick_changed(self, uid: int, source_cmb: QComboBox) -> None:
-        if self._syncing_team_spd_tick:
-            return
-        combos = list(self._team_spd_tick_combo_by_unit.get(int(uid), []) or [])
-        if len(combos) <= 1:
-            self._refresh_nav_statuses()
-            return
-        target_tick = int(source_cmb.currentData() or 0)
-        self._syncing_team_spd_tick = True
-        try:
-            for cmb in combos:
-                if cmb is source_cmb:
-                    continue
-                idx = cmb.findData(int(target_tick))
-                if idx >= 0 and cmb.currentIndex() != idx:
-                    cmb.setCurrentIndex(idx)
-        finally:
-            self._syncing_team_spd_tick = False
+    def _on_tick_changed(self) -> None:
+        for lw in self._team_order_lists:
+            self._renumber(lw)
         self._refresh_nav_statuses()
-
-    def _compute_tick_combo_width(self) -> int:
-        probe = _NoScrollComboBox()
-        labels: List[str] = ["-"]
-        for tick in allowed_spd_ticks(self.mode):
-            tick_i = int(tick)
-            if str(self.mode).strip().lower() != "rta" and tick_i == int(LEO_LOW_SPD_TICK):
-                low_max = int(max_spd_for_tick(tick_i, self.mode) or 0)
-                threshold = int(low_max + 1) if low_max > 0 else 130
-                labels.append(f"Tick 11 (<{threshold})")
-                continue
-            spd_bp = min_spd_for_tick(tick_i, self.mode)
-            labels.append(f"Tick {tick_i} (>={spd_bp})")
-        max_text_px = max((probe.fontMetrics().horizontalAdvance(lbl) for lbl in labels), default=0)
-        return max(dp(46), int(max_text_px + dp(30)))
-
-    def _set_tick_compact_mode(self, compact: bool) -> None:
-        self._tick_compact_mode = bool(compact)
-        combo_width = int(self._tick_combo_compact_width if compact else self._tick_combo_width)
-        column_width = int(self._tick_column_compact_width if compact else self._tick_column_width)
-        for lbl in list(self._tick_labels):
-            lbl.setVisible(not compact)
-        for wid in list(self._tick_widgets):
-            wid.setFixedWidth(column_width)
-        for cmb_list in self._team_spd_tick_combo_by_unit.values():
-            for cmb in list(cmb_list or []):
-                cmb.setFixedWidth(combo_width)
 
     def _on_team_list_item_changed(
         self, source_list: QListWidget, current: QListWidgetItem | None

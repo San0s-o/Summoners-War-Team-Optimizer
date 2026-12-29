@@ -12,15 +12,14 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QDialog,
-    QDialogButtonBox,
     QFrame,
-    QGroupBox,
     QHBoxLayout,
+    QLabel,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
     QPushButton,
-    QSplitter,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -75,14 +74,18 @@ from desktop_app.services.cloud_learning_service import (
 from desktop_app.ui.dpi import dp
 from desktop_app.ui.async_worker import _TaskWorker
 from desktop_app.ui import theme as _theme
-from desktop_app.ui.widgets.single_team_order_editor import SingleTeamOrderEditor
+from desktop_app.ui.widgets.single_team_order_editor import SingleTeamOrderEditor, short_unit_name
 from desktop_app.ui.widgets.unit_build_editor_widget import (
+    SegmentedChoice,
     UnitBuildEditorWidget,
     UnitEditorRefs,
+    _current_stats,
     mark_community_suggestion,
     set_art_focus_combo_value,
     set_art_sub_combo_value,
+    unit_colour,
 )
+from desktop_app.ui.widgets.unit_slot_card import portrait_pixmap
 
 
 def _game_effects(stats: dict, key: str, slot: int) -> list[int]:
@@ -243,6 +246,8 @@ class BuildDialog(QDialog):
         self._artifact_substat_options_by_type = collect_artifact_substat_options_by_type(self._account)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
         self._opt_order_list: QListWidget | None = None
         self._order_section: SingleTeamOrderEditor | None = None
@@ -276,91 +281,89 @@ class BuildDialog(QDialog):
                 preset_store=preset_store,
                 unit_icon_fn=unit_icon_fn,
                 skill_icon_path=skill_icon_path,
+                spd_fn=self._current_speed,
+                colour_fn=lambda uid: unit_colour(self._account, uid),
             )
             self._order_section.unit_selected.connect(self._on_order_section_unit_selected)
-            layout.addWidget(self._order_section)
+            self._order_section.order_changed.connect(self._refresh_positions)
 
         self._unit_label_by_id: Dict[int, str] = {uid: lbl for uid, lbl in self._unit_rows}
-        editor_split = self._build_editor_split()
-        layout.addWidget(editor_split, 1)
+        self._unit_editor_stack = QStackedWidget()
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        body.addWidget(self._build_nav())
+        body.addWidget(self._unit_editor_stack, 1)
+        layout.addLayout(body, 1)
         self._load_unit_list()
         self._initial_snapshot = self._capture_initial_snapshot()
-        layout.addLayout(self._build_footer())
-        self._apply_styles(editor_split)
+        layout.addWidget(self._build_footer())
+        self._apply_styles()
 
         # Show only after the full UI is constructed to avoid a brief white flash.
         self.showMaximized()
         QTimer.singleShot(0, self._start_automatic_community_trends)
 
-    def _build_editor_split(self) -> QSplitter:
-        """Left: collapsible monster list (optimization order). Right: per-unit editor stack."""
-        self._unit_editor_stack = QStackedWidget()
+    def _current_speed(self, uid: int) -> int:
+        return int(_current_stats(self._account, uid, self._current_rune_mode or rune_mode_for_mode(self.mode)).get("SPD", 0))
+
+    def _build_nav(self) -> QFrame:
+        """One monster list with two views: by team in turn order, or in the order the optimizer deals out runes."""
         self._unit_list = QListWidget()
+        self._unit_list.setObjectName("buildUnitList")
         self._unit_list.setSelectionMode(QAbstractItemView.SingleSelection)
-        self._unit_list.setIconSize(QSize(dp(50), dp(50)))
+        self._unit_list.setIconSize(QSize(dp(44), dp(44)))
         self._unit_list.setDragDropMode(QAbstractItemView.InternalMove)
         self._unit_list.setDefaultDropAction(Qt.MoveAction)
         self._unit_list.setToolTip(tr("tooltip.optimize_order_priority"))
-        self._unit_list.setFrameShape(QFrame.NoFrame)
+        self._unit_list.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self._refresh_positions))
 
-        editor_split = QSplitter(Qt.Horizontal)
-        editor_split.setChildrenCollapsible(True)
-        editor_split.setHandleWidth(dp(3))
+        nav = QFrame()
+        nav.setObjectName("buildNav")
+        nav.setFixedWidth(dp(330))
+        layout = QVBoxLayout(nav)
+        layout.setContentsMargins(dp(12), dp(12), dp(12), dp(12))
+        layout.setSpacing(dp(10))
+        views = QStackedWidget()
+        self._nav_switch: SegmentedChoice | None = None
+        if self._order_section is not None:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            scroll.setWidget(self._order_section)
+            self._order_section.setAutoFillBackground(False)  # let the bar's own colour through
+            scroll.viewport().setAutoFillBackground(False)
+            if not self._turn_order_is_opt_order():
+                self._nav_switch = SegmentedChoice([(tr("build.nav_teams"), 0), (tr("build.nav_priority"), 1)])
+                self._nav_switch.setToolTip(tr("tooltip.optimize_order_priority"))
+                self._nav_switch.currentIndexChanged.connect(views.setCurrentIndex)
+                layout.addWidget(self._nav_switch)
+            views.addWidget(scroll)
+        else:
+            head = QLabel(tr("build.nav_priority"))
+            head.setObjectName("navTitle")
+            head.setToolTip(tr("tooltip.optimize_order_priority"))
+            layout.addWidget(head)
+        # Off-optimizer: the turn order is the optimization order there, a second list would only contradict it.
+        views.addWidget(self._unit_list)
+        layout.addWidget(views, 1)
+        return nav
 
-        list_title = tr("group.build_monster_list")
-        list_panel = QWidget()
-        list_panel.setObjectName("buildListPanel")
-        list_panel.setMinimumWidth(0)
-        list_panel_layout = QVBoxLayout(list_panel)
-        list_panel_layout.setContentsMargins(0, 0, 0, 0)
-        list_panel_layout.setSpacing(0)
-
-        list_toggle_btn = QPushButton("◀  " + list_title)
-        list_toggle_btn.setObjectName("buildUnitListToggle")
-        list_toggle_btn.setCheckable(True)
-        list_toggle_btn.setChecked(True)
-        list_toggle_btn.setMinimumWidth(0)
-        list_toggle_btn.setToolTip(tr("tooltip.optimize_order_priority"))
-        list_toggle_btn.setStyleSheet(
-            "QPushButton { text-align: left; padding: 4px 8px; border: none;"
-            " border-bottom: 1px solid palette(mid);"
-            " background: transparent; font-weight: bold; }"
-            "QPushButton:hover { background: rgba(255,255,255,0.05); }"
-        )
-
-        list_content = QWidget()
-        list_content.setObjectName("buildUnitListCard")
-        list_content_layout = QVBoxLayout(list_content)
-        list_content_layout.setContentsMargins(dp(8), dp(8), dp(8), dp(8))
-        self._unit_list.setObjectName("buildUnitList")
-        list_content_layout.addWidget(self._unit_list, 1)
-
-        def _on_unit_list_toggle(checked: bool) -> None:
-            list_content.setVisible(bool(checked))
-            list_toggle_btn.setText(("◀  " + list_title) if checked else "▶")
-            total = editor_split.width()
-            width = dp(340) if checked else dp(28)
-            editor_split.setSizes([width, max(0, total - width)])
-
-        list_toggle_btn.toggled.connect(_on_unit_list_toggle)
-        list_panel_layout.addWidget(list_toggle_btn)
-        list_panel_layout.addWidget(list_content, 1)
-        editor_split.addWidget(list_panel)
-        # Off-optimizer: the team list above is the turn order and already selects the monster;
-        # a second "optimization order" list would only contradict it.
-        list_panel.setVisible(not self._turn_order_is_opt_order())
-
-        detail_box = QGroupBox(tr("group.build_editor"))
-        detail_box.setObjectName("buildEditorBox")
-        detail_layout = QVBoxLayout(detail_box)
-        detail_layout.setContentsMargins(dp(8), dp(8), dp(8), dp(8))
-        self._unit_editor_stack.setObjectName("buildEditorStack")
-        detail_layout.addWidget(self._unit_editor_stack, 1)
-        editor_split.addWidget(detail_box)
-        editor_split.setStretchFactor(0, 0)
-        editor_split.setStretchFactor(1, 1)
-        editor_split.setSizes([340, 1100])
-        return editor_split
+    def _refresh_positions(self) -> None:
+        """Rune priority, team and turn of every monster, in the priority list and the editor headers."""
+        order = self._order_section
+        for row in range(self._unit_list.count()):
+            item = self._unit_list.item(row)
+            uid = int(item.data(Qt.UserRole) or 0)
+            place = order.position_text(uid) if order is not None else ""
+            speed = self._current_speed(uid)
+            info = " · ".join(filter(None, (place, f"{speed} SPD" if speed else "")))
+            name = f"{row + 1}.  {short_unit_name(self._unit_label_by_id.get(uid, ''))}"
+            item.setText(f"{name}\n{info}" if info else name)
+            editor = self._unit_editors.get(uid)
+            if editor is not None:
+                priority = "" if self._turn_order_is_opt_order() else tr("build.priority_n", n=row + 1)
+                editor.set_position(" · ".join(filter(None, (place, priority))))
 
     def _load_unit_list(self) -> None:
         """Fill the monster list in optimization order (explicit order first, then selection order)."""
@@ -380,10 +383,14 @@ class BuildDialog(QDialog):
             item = QListWidgetItem(label)
             icon = self._unit_icon_fn(unit_id)
             if not icon.isNull():
+                portrait = portrait_pixmap(icon, unit_colour(self._account, unit_id), dp(44))
+                icon = QIcon(portrait)
+                icon.addPixmap(portrait, QIcon.Selected)  # no tint on the selected row
                 item.setIcon(icon)
             item.setData(Qt.UserRole, int(unit_id))
             self._unit_list.addItem(item)
             self._uid_to_stack_index[int(unit_id)] = -1
+        self._refresh_positions()
         self._unit_list.currentRowChanged.connect(self._on_unit_row_changed)
         if self._unit_list.count() > 0:
             self._unit_list.setCurrentRow(0)
@@ -403,82 +410,44 @@ class BuildDialog(QDialog):
             team_effect_control_state=order.capture_effect_control_state() if order else {},
         )
 
-    def _build_footer(self) -> QHBoxLayout:
-        """Restore on the left, Save/Cancel on the right; the load actions sit in the editor cards."""
+    def _build_footer(self) -> QFrame:
+        """Restore on the left, Cancel/Save on the right; the load actions sit in the editor header."""
+        footer = QFrame()
+        footer.setObjectName("buildFooter")
+        row = QHBoxLayout(footer)
+        row.setContentsMargins(dp(16), dp(10), dp(16), dp(10))
+        row.setSpacing(dp(10))
         restore_btn = QPushButton(tr("btn.restore_saved_preset"))
         restore_btn.setToolTip(tr("tooltip.restore_saved_preset"))
         restore_btn.clicked.connect(lambda _checked=False: self._on_restore_saved_preset())
-        footer_row = QHBoxLayout()
-        footer_row.setContentsMargins(0, 0, 0, 0)
-        footer_row.setSpacing(dp(8))
-        footer_row.addWidget(restore_btn)
-        footer_row.addStretch(1)
-        btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        footer_row.addWidget(btns, 0, Qt.AlignRight)
-        return footer_row
+        cancel_btn = QPushButton(tr("btn.cancel"))
+        cancel_btn.clicked.connect(self.reject)
+        save_btn = QPushButton(tr("btn.save"))
+        save_btn.setProperty("primary", True)
+        save_btn.setDefault(True)
+        save_btn.setStyleSheet(f"font-size: 13pt; padding: {dp(8)}px {dp(26)}px;")
+        save_btn.clicked.connect(self.accept)
+        row.addWidget(restore_btn)
+        row.addStretch(1)
+        row.addWidget(cancel_btn)
+        row.addWidget(save_btn)
+        return footer
 
-    def _apply_styles(self, editor_split: QSplitter) -> None:
+    def _apply_styles(self) -> None:
         c = _theme.C
-        editor_split.setStyleSheet(
-            f"""
-            QSplitter::handle {{
-                background: transparent;
-                border: none;
-            }}
-            QSplitter::handle:horizontal {{
-                margin: {dp(2)}px 0;
-            }}
-            QSplitter::handle:hover {{
-                background: {c['border']};
-            }}
-            """
-        )
         self.setStyleSheet(
             f"""
-            QPushButton#buildUnitListToggle {{
-                text-align: left;
-                padding: {dp(6)}px {dp(10)}px;
-                border: none;
-                border-radius: 0px;
-                background: transparent;
-                font-weight: 600;
-            }}
-            QPushButton#buildUnitListToggle:hover {{
-                color: {c['text']};
-            }}
-            QWidget#buildListPanel {{
-                border: 1px solid {c['border']};
-                border-radius: {dp(8)}px;
-                background: transparent;
-            }}
-            QWidget#buildUnitListCard {{
-                background: transparent;
-                border: none;
-                border-radius: 0px;
-            }}
-            QListWidget#buildUnitList {{
-                background: {c['bg']};
-                border: none;
-                border-radius: 0px;
-                padding: 0px;
-            }}
+            QFrame#buildNav {{ background: {c['bg_mid']}; border: none; border-right: 1px solid {c['border']}; }}
+            QFrame#buildNav QScrollArea, QFrame#buildNav QStackedWidget {{ background: transparent; }}
+            QFrame#buildFooter {{ background: {c['bg_mid']}; border: none; border-top: 1px solid {c['border']}; }}
+            QLabel#navTitle {{ font-weight: 700; font-size: 12pt; }}
+            QListWidget#buildUnitList {{ background: transparent; border: none; padding: 0; outline: 0; }}
             QListWidget#buildUnitList::item {{
-                border-radius: {dp(6)}px;
-                margin: {dp(2)}px;
-                padding: {dp(4)}px {dp(6)}px;
+                border: 1px solid transparent; border-radius: {dp(9)}px; padding: {dp(5)}px {dp(8)}px;
             }}
-            QGroupBox#buildEditorBox {{
-                border: none;
-                margin-top: {dp(8)}px;
-                padding-top: {dp(10)}px;
-            }}
-            QGroupBox#buildEditorBox::title {{
-                subcontrol-origin: margin;
-                left: {dp(10)}px;
-                padding: 0 {dp(6)}px;
-                color: {c['text_dim']};
+            QListWidget#buildUnitList::item:hover {{ background: {c['bg_input']}; }}
+            QListWidget#buildUnitList::item:selected {{
+                background: {c['highlight_bg']}; border-color: {c['accent']}; color: {c['text']};
             }}
             """
         )
@@ -513,6 +482,8 @@ class BuildDialog(QDialog):
         stack_idx = self._ensure_editor_page(int(uid))
         if 0 <= stack_idx < self._unit_editor_stack.count():
             self._unit_editor_stack.setCurrentIndex(stack_idx)
+        if self._order_section is not None:
+            self._order_section.select_unit(uid)
 
     def _ensure_editor_page(self, unit_id: int) -> int:
         uid = int(unit_id or 0)
@@ -588,6 +559,7 @@ class BuildDialog(QDialog):
         )
         for item in items:
             self._unit_list.addItem(item)
+        self._refresh_positions()
 
         restore_uid = int(selected_uid or 0)
         if restore_uid <= 0 and target_order:
@@ -612,6 +584,9 @@ class BuildDialog(QDialog):
             community_status_text=self._community_status_text_for_unit(int(unit_id)),
             rune_mode=self._current_rune_mode or rune_mode_for_mode(self.mode),
             can_load_current=can_load_current_runes(self._account, self.mode),
+            name=short_unit_name(self._unit_label_by_id.get(int(unit_id), "")),
+            icon=self._unit_icon_fn(int(unit_id)),
+            tick_combo=self._order_section.tick_combo(int(unit_id)) if self._order_section is not None else None,
         )
         widget.load_current_runes_requested.connect(lambda uid: self._load_current_runes([int(uid)]))
         widget.load_current_runes_all_requested.connect(self._on_load_current_runes)
@@ -625,6 +600,7 @@ class BuildDialog(QDialog):
         widget.save_pref_artifacts_requested.connect(self._on_save_preferred_artifacts_for_unit)
         widget.set_constraints_changed.connect(self._sync_set_combo_constraints_for_unit)
         self._unit_editors[unit_id] = widget
+        self._refresh_positions()
         self._sync_set_combo_constraints_for_unit(int(unit_id))
         self._refresh_community_status_label(int(unit_id))
         return widget
@@ -651,11 +627,13 @@ class BuildDialog(QDialog):
         allow_set3 = self._is_set3_allowed_for_unit(int(unit_id))
         if allow_set3:
             c3.setEnabled(True)
+            c3.setVisible(True)
             c3.set_enforced_size(2)
         else:
             c3.clear_checked()
             c3.set_enforced_size(None)
             c3.setEnabled(False)
+            c3.setVisible(False)  # only two 2-sets leave room for a third
 
     # -- Rune preference access (delegated to RunePrefCache) --
 

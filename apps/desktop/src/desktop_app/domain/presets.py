@@ -42,6 +42,27 @@ SET_SIZES: dict[int, int] = {
     25: 4,  # Intangible
 }
 
+INTANGIBLE_SET_ID = 25
+
+
+def set_progress(set_ids) -> list[tuple[int, int, int, bool]]:
+    """(set id, pieces worn, pieces needed, active) per worn set, active sets first.
+
+    A single Intangible rune stands in for the missing piece if exactly one set lacks just that piece.
+    """
+    counts: dict[int, int] = {}
+    for sid in set_ids:
+        if int(sid or 0) in SET_SIZES:
+            counts[int(sid)] = counts.get(int(sid), 0) + 1
+    wild = counts.pop(INTANGIBLE_SET_ID, 0)
+    one_short = [sid for sid, n in counts.items() if (n + 1) % SET_SIZES[sid] == 0]
+    completed = one_short[0] if wild == 1 and len(one_short) == 1 else 0
+    out = [(sid, n, SET_SIZES[sid], n >= SET_SIZES[sid] or sid == completed) for sid, n in counts.items()]
+    if wild:
+        out.append((INTANGIBLE_SET_ID, wild, 1, bool(completed)))
+    return sorted(out, key=lambda s: (not s[3], s[0] == INTANGIBLE_SET_ID, -s[1], SET_NAMES[s[0]]))
+
+
 # Für UI: Set-Name
 SET_NAMES: dict[int, str] = {
     1: "Energy",

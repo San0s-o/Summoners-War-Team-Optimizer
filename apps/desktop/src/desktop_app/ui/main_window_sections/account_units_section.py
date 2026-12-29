@@ -15,7 +15,7 @@ from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui.main_window_sections.off_optimizer_actions import clear_result_preview
 from desktop_app.ui.widgets.selection_combos import _UnitSearchComboBox
-from desktop_app.ui.widgets.unit_slot_card import ELEMENT_ROLE
+from desktop_app.ui.widgets.unit_slot_card import ELEMENT_ROLE, NAME_ROLE, SPD_ROLE
 
 
 def on_import(window) -> None:
@@ -35,7 +35,7 @@ def apply_saved_account(window, account, source_label: str) -> None:
     window._unit_dropdowns_populated = False
     window._populated_unit_combo_ids = set()
     window._icon_cache = {}
-    window._unit_combo_model = None
+    window._unit_combo_models = {}
     window._unit_combo_index_by_uid = {}
     window._unit_text_cache_by_uid = {}
     window._loaded_current_runes_compare_by_mode = {}
@@ -207,7 +207,7 @@ def unit_text_cached(window, unit_id: int) -> str:
 def populate_combo_with_units(window, cmb: QComboBox) -> None:
     if not window.account:
         return
-    model = window._ensure_unit_combo_model()
+    model = window._ensure_unit_combo_model(getattr(cmb, "rune_mode", "pve"))
     prev_uid = int(cmb.currentData() or 0)
 
     cmb.blockSignals(True)
@@ -223,13 +223,15 @@ def populate_combo_with_units(window, cmb: QComboBox) -> None:
         cmb.setIconSize(QSize(dp(52), dp(52)))
     idx = cmb.findData(prev_uid, role=Qt.UserRole)
     cmb.setCurrentIndex(idx if idx >= 0 else 0)
+    cmb.blockSignals(False)
     if isinstance(cmb, _UnitSearchComboBox):
         cmb.set_filter_suspended(False)
-        cmb._reset_search_field()
-    cmb.blockSignals(False)
+        cmb._clear_filter()
+        cmb._sync_line_edit_to_current()  # tells the builder slot about the new portrait and speed
 
 
-def build_unit_combo_model(window) -> QStandardItemModel:
+def build_unit_combo_model(window, rune_mode: str = "pve") -> QStandardItemModel:
+    """All owned monsters for the builder dropdowns, with the speed they have in *rune_mode*'s runes."""
     model = QStandardItemModel()
     index_by_uid: Dict[int, int] = {}
 
@@ -239,7 +241,9 @@ def build_unit_combo_model(window) -> QStandardItemModel:
     index_by_uid[0] = 0
 
     if window.account:
-        # PvE speed tells apart duplicates (e.g. two Lushen) in the dropdown.
+        # The speed tells apart duplicates (e.g. two Lushen) in the dropdown.
+        runes_by_id = window.account.runes_by_id()
+        mode_equip = window.account.rune_equip_for_mode(rune_mode)
         runes_by_owner: Dict[int, List[Any]] = {}
         for r in window.account.runes:
             if int(r.occupied_type or 0) == 1 and int(r.occupied_id or 0) > 0:
@@ -254,11 +258,14 @@ def build_unit_combo_model(window) -> QStandardItemModel:
             name = window.monster_db.name_for(u.unit_master_id)
             elem = window.monster_db.element_for(u.unit_master_id)
             window._unit_text_cache_by_uid[int(uid)] = f"{name} ({elem}) | lvl {u.unit_level}"
-            spd = compute_unit_stats(u, runes_by_owner.get(int(uid), []))["SPD"]
+            worn = [runes_by_id[rid] for rid in mode_equip.get(int(uid), []) if rid in runes_by_id]
+            spd = compute_unit_stats(u, worn or runes_by_owner.get(int(uid), []))["SPD"]
             item = QStandardItem(f"{name} ({elem}) · Lv{u.unit_level} · {spd} SPD")
             item.setIcon(window._icon_for_master_id(u.unit_master_id))
             item.setData(int(uid), Qt.UserRole)
             item.setData(elem, ELEMENT_ROLE)
+            item.setData(name, NAME_ROLE)
+            item.setData(int(spd), SPD_ROLE)
             model.appendRow(item)
             index_by_uid[int(uid)] = model.rowCount() - 1
 
@@ -266,10 +273,10 @@ def build_unit_combo_model(window) -> QStandardItemModel:
     return model
 
 
-def ensure_unit_combo_model(window) -> QStandardItemModel:
-    if window._unit_combo_model is None:
-        window._unit_combo_model = window._build_unit_combo_model()
-    return window._unit_combo_model
+def ensure_unit_combo_model(window, rune_mode: str = "pve") -> QStandardItemModel:
+    if rune_mode not in window._unit_combo_models:
+        window._unit_combo_models[rune_mode] = window._build_unit_combo_model(rune_mode)
+    return window._unit_combo_models[rune_mode]
 
 
 def populate_all_dropdowns(window) -> None:

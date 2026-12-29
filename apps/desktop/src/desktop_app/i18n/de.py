@@ -83,7 +83,6 @@ STRINGS: dict[str, str] = {
     # -- Labels --------------------------------------------------
     "label.passes": "Durchläufe",
     "label.workers": "Kerne",
-    "order.status_ok": "OK",
     "order.turn_hint": "Zugreihenfolge: 1 zieht zuerst. Zeilen ziehen oder mit ▲▼ verschieben.",
     "order.turn_badge": "Zug-Position im Team",
     "order.move_up": "Früher ziehen",
@@ -102,10 +101,16 @@ STRINGS: dict[str, str] = {
     "label.team_name": "Team-Name",
     "label.units": "Monster",
     "label.defense": "Def {n}",
-    "label.team_slot_1_leader": "Slot 1 (Leader)",
-    "label.team_slot_2": "Slot 2",
-    "label.team_slot_3": "Slot 3",
-    "label.team_leader_hint": "Hinweis: Slot 1 bestimmt den Leader-Skill des Teams.",
+    "builder.lead": "Lead {stat} +{n} %",
+    "builder.also_in": "{name} auch in Def {n}",
+    "builder.pick": "Monster wählen",
+    "builder.paused": "pausiert",
+    "builder.add": "Def hinzufügen",
+    "builder.add_free": "noch {n} von {total} frei",
+    "builder.selected_one": "1 Def ausgewählt · {m} Monster",
+    "builder.selected": "{n} Defs ausgewählt · {m} Monster",
+    "builder.optimize_one": "1 Def optimieren",
+    "builder.optimize": "{n} Defs optimieren",
     "label.offense": "Offense {n}",
     "label.active": "Aktiv",
     "label.import_account_first": "Importiere zuerst ein Konto.",
@@ -121,14 +126,6 @@ STRINGS: dict[str, str] = {
     "tooltip.load_current_runes": "Übernimmt die aktuell angelegten Runen-Sets und Mainstats für alle Monster.",
     "tooltip.load_current_runes_unit": "Übernimmt die aktuell angelegten Runen-Sets und Mainstats für dieses Monster.",
     "tooltip.restore_saved_preset": "Stellt die beim Öffnen gespeicherten Build-Einstellungen wieder her.",
-    "tooltip.load_preferred_runes": "Lädt bevorzugte Runen-Kombis und Mainstats aus monster_rune_set_preferences.json für dieses Monster.",
-    "tooltip.load_preferred_runes_all": "Lädt bevorzugte Runen-Kombis und Mainstats aus monster_rune_set_preferences.json für alle Monster.",
-    "tooltip.load_preferred_runes_missing": "Keine Runen-Prefs für dieses Monster in monster_rune_set_preferences.json gefunden.",
-    "tooltip.save_preferred_runes": "Speichert die aktuell gewählten Runen-Sets und Mainstats als Monster-Prefs in monster_rune_set_preferences.json.",
-    "tooltip.load_preferred_artifacts": "Lädt bevorzugte Artefakt-Mainstats und Substats aus monster_rune_set_preferences.json für dieses Monster.",
-    "tooltip.load_preferred_artifacts_all": "Lädt bevorzugte Artefakt-Mainstats und Substats aus monster_rune_set_preferences.json für alle Monster.",
-    "tooltip.load_preferred_artifacts_missing": "Keine Artefakt-Prefs für dieses Monster in monster_rune_set_preferences.json gefunden.",
-    "tooltip.save_preferred_artifacts": "Speichert die aktuell gewählten Artefakt-Mainstats und Substats als Monster-Prefs in monster_rune_set_preferences.json.",
     "tooltip.load_community_trends": "Lädt Community-Build-Trends (Sets/Mainstats/Artefakte) für dieses Monster.",
     "tooltip.load_community_trends_all": "Lädt Community-Build-Trends (Sets/Mainstats/Artefakte) für alle Monster.",
     "tooltip.set_multi": "Mehrfachauswahl. Nach erster Auswahl nur gleich große Sets (2er/4er).",
@@ -142,12 +139,12 @@ STRINGS: dict[str, str] = {
     "tooltip.effect_spd_buff": "Wenn aktiv, wird nach diesem Zug ein SPD-Buff berücksichtigt.",
     "tooltip.effect_atb_boost": "Wenn aktiv, wird ein ATB-Push in % berücksichtigt.",
     "tooltip.team_slot_leader": "In Siege/WGB bestimmt das Monster in Slot 1 den Leader Skill des Teams.",
-    "tooltip.siege_optimize_check": "Wenn aktiviert, wird diese Verteidigung optimiert. Deaktivieren, um sie zu überspringen.",
+    "tooltip.siege_optimize_check": "An: Diese Def wird optimiert. Aus: Sie bleibt, wie sie ist.",
     "tooltip.clear_slot": "Diesen Slot leeren",
     "tooltip.clear_defense": "Gesamte Verteidigung leeren",
     "tooltip.builds": "Build-Presets bearbeiten (Runen-Sets, Mainstats, Substats)",
-    "tooltip.siege_block_excluded": "Runen und Artefakte von Monstern in nicht angehakten Defs bleiben, wo sie sind, und stehen dem Optimizer nicht zur Verfügung.",
-    "chk.siege_block_excluded": "Ausrüstung nicht angehakter Defs sperren",
+    "tooltip.siege_block_excluded": "Runen und Artefakte von Monstern in pausierten Defs bleiben, wo sie sind, und stehen dem Optimizer nicht zur Verfügung.",
+    "chk.siege_block_excluded": "Ausrüstung pausierter Defs sperren",
     "tooltip.optimize_order_priority": (
         "Drag & Drop Reihenfolge = Optimierungsreihenfolge. "
         "Bei Fast/Balanced besonders wichtig, weil vordere Monster zuerst "
@@ -157,25 +154,34 @@ STRINGS: dict[str, str] = {
     # -- Group Boxes ---------------------------------------------
     "group.opt_order": "Optimierungsreihenfolge (Drag & Drop)",
     "group.turn_order": "Turn Order pro Team (Drag & Drop)",
-    "group.siege_select": "Siege-Defs (bis zu 10 × 3 Monster)",
-    "group.wgb_select": "WGB-Defs (5 × 3 Monster)",
     "group.rta_select": "RTA-Zugreihenfolge (bis zu 25 Monster, per Drag & Drop)",
-    "group.build_monster_list": "Monster (Optimierungsreihenfolge)",
-    "group.build_editor": "Build-Editor",
     "group.build_runes": "Runen",
     "group.build_stat_targets": "Stat-Vorgaben",
     "build.stat_targets_hint": "Min = Gesamtwert im Monsterprofil (Basis + Runen + Relikt, ohne Leader-Skill und Totem). Priorität gewichtet den Stat im Optimierer (0 = egal, 0.5 = normal, 1 = doppelt).",
-    "build.load": "Laden",
-    "build.save": "Speichern",
+    "build.nav_teams": "Nach Team",
+    "build.nav_priority": "Runen-Priorität",
+    "build.priority_n": "Runen-Priorität {n}",
+    "build.turn": "Zug {n}",
+    "build.tick": "SPD-Tick",
+    "build.no_tick": "kein Tick",
+    "build.no_min": "kein Min",
+    "build.stat_targets_short": "Mindestwert und Wichtigkeit",
+    "build.weight_0": "egal",
+    "build.weight_1": "niedrig",
+    "build.weight_2": "normal",
+    "build.weight_3": "hoch",
+    "build.weight_4": "sehr hoch",
+    "tooltip.load_template": "Lädt deine gespeicherte Vorlage für dieses Monster (Runen und Artefakte).",
+    "tooltip.load_template_missing": "Für dieses Monster ist noch keine Vorlage gespeichert.",
+    "tooltip.load_template_all": "Lädt die gespeicherten Vorlagen für alle Monster.",
+    "tooltip.save_template": "Merkt sich Sets, Mainstats und Artefakte als Vorlage für dieses Monster.",
+    "build.load": "Vorlage laden",
+    "build.save": "Als Vorlage speichern",
     "build.community": "Community-Trend",
-    "build.current": "Aktuelle",
+    "build.current": "Aktuelle Runen",
     "build.for_all": "Für alle Monster",
     "build.col_base": "Basis",
-    "build.col_current": "Aktuell",
-    "build.col_min": "Min",
-    "build.col_weight": "Priorität",
     "build.use_current": "Klicken übernimmt den aktuellen Wert als Mindestwert.",
-    "build.main": "Main",
     "build.sub1": "Sub 1",
     "build.sub2": "Sub 2",
     "build.slot": "Slot {n}",
@@ -225,15 +231,15 @@ STRINGS: dict[str, str] = {
     "rune_opt.count_filtered": "Runen ab +12: {shown} / {total}",
     "rune_opt.sort_label": "Sortieren:",
     "rune_opt.card_max": "max {v}%",
+    "rune_opt.card_max_hero": "Hero max {v}%",
+    "rune_opt.plan_gem": "Gem {v}",
+    "rune_opt.plan_grind": "Grind +{v}",
 
     # -- Gem Vorschläge ------------------------------------------
     "gem_sug.account_pattern": "Account Gem-Muster ({total} Gems insgesamt): {stats}",
     "gem_sug.account_pattern_none": "Noch keine Gems im Account gefunden.",
     "gem_sug.count_filtered": "Gem-Vorschläge: {shown} / {total}",
     "gem_sug.hint_no_rows": "Keine Runen ab +12 ohne Gem gefunden.",
-    "rune_opt.card_max_hero": "Hero max {v}%",
-    "rune_opt.plan_gem": "Gem {v}",
-    "rune_opt.plan_grind": "Grind +{v}",
     "gem_sug.hint_no_filter_rows": "Keine Runen für den gewählten Filter gefunden.",
     "gem_sug.col.swap": "Gem-Tausch",
     "gem_sug.col.account_freq": "Häufigkeit",
@@ -326,8 +332,8 @@ STRINGS: dict[str, str] = {
     "relic_opt.engraved_fmt": "{n} Monster",
 
     # -- Status / Validation -------------------------------------
-    "status.siege_ready": "Bereit: Defs wählen → prüfen → Build-Einstellungen → optimieren.",
-    "status.wgb_ready": "Bereit: WGB-Defs wählen.",
+    "status.siege_ready": "Porträt anklicken, um ein Monster zu wählen.",
+    "status.wgb_ready": "Porträt anklicken, um ein Monster zu wählen.",
     "status.siege_taken": "Aktuelle Defs übernommen. Bitte prüfen.",
     "status.rta_taken": "{count} aktive RTA-Monster übernommen.",
     "status.pass_progress": "{prefix}: Durchlauf {current}/{total}…",
@@ -382,6 +388,16 @@ STRINGS: dict[str, str] = {
     "result.stats_heading": "Werte",
     "result.run_details": "Laufdetails",
     "result.unavailable_item": "Nicht im Import ({id})",
+    "card.eff": "Eff.",
+    "card.eff_average": "Ø Eff.",
+    "card.turn_order": "Zugfolge",
+    "card.set_incomplete": "Set nicht vollständig, kein Bonus",
+    "card.fold": "Zuklappen",
+    "card.unfold": "Alle Details zeigen",
+    "card.fold_all": "Alle zuklappen",
+    "card.unfold_all": "Alle aufklappen",
+    "card.battle_values": "Werte im Kampf (mit Lead)",
+    "card.battle_values_tip": "Rechnet Leader-Skill, SPD-Turm und den Relikt-Effekt zu Kampfbeginn mit ein. Aus: die Werte aus dem Monsterprofil.",
     "card.stats_with_lead": "Im Kampf",
     "card.relic": "Relikt",
     "card.relic_name": "+{level} {group}-Relikt",
@@ -390,7 +406,7 @@ STRINGS: dict[str, str] = {
     "card.relic_battle_start": "Wirkt zu Kampfbeginn; aktuell erreicht: {pct}%",
     "card.relic_level": "{tier} · Haltbarkeit {cur}/3",
     "card.bonus": "Bonus",
-    "card.sub_line": "Lv {level}  ·  {mains}  ·  Ø Eff. {eff}",
+    "card.sub_line": "{mains}  ·  Ø Eff. {eff}",
     "card.stats_breakdown": "Basis + Boni",
     "card.stats_switch": "Wertedarstellung wechseln: Gesamt (wie im Profil) · Im Kampf (mit Lead, SPD-Turm und Relikt-Effekt zu Kampfbeginn) · Basis + Boni",
     "card.rune_slot": "Runenplatz {slot}",
@@ -609,7 +625,7 @@ STRINGS: dict[str, str] = {
         " ein Set und anschließend einen Slot auswählen, um seine Hauptwerte zu sehen. Die"
         " <b>Monstersammlung</b> zeigt deine Monster und ihre Ausrüstung.</p><h3 style='color:#76d4c3; margin-top:14px;'>"
         "2 · Aktuelle Defs ansehen</h3><p><b>Siege → Aktuell</b>"
-        " zeigt deine Ingame-Defs als Karten mit Runen, Artefakten und Relikt. <b>RTA → Aktuell</b>"
+        " zeigt deine Ingame-Defs als Karten. Fährst du mit der Maus über Runen, Artefakte oder Relikt, siehst du deren Werte. <b>RTA → Aktuell</b>"
         " zeigt deine Ingame-RTA-Auswahl mit umschaltbarem SPD-Lead.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>3 · Teams im Builder</h3><p>Im <b>Builder</b>"
         " Teams zusammenstellen oder mit <b>Aktuelle … übernehmen</b>"
@@ -623,10 +639,10 @@ STRINGS: dict[str, str] = {
         " – Set 1 und 2 mit Mehrfachauswahl. Set 3 nur, wenn Set 1 und 2 beide 2er-Sets sind.</li>"
         "<li><b>Mainstats</b> – Slot 2/4/6, leer = beliebig.</li><li><b>Artefakte</b>"
         " – Mainstat und bis zu 2 Substats je Artefakt.</li><li><b>Min-Stats</b>"
-        " – z. B. min. 200 SPD. Relikte zählen mit.</li><li><b>Priorität</b>"
-        " – niedrigere Zahl bekommt zuerst die besten Runen.</li><li><b>Zugreihenfolge</b>"
+        " – z. B. min. 200 SPD. Relikte zählen mit. Der Regler daneben sagt, wie wichtig der Stat ist.</li><li><b>Runen-Priorität</b>"
+        " – links umschalten und Monster ziehen: niedrigere Zahl bekommt zuerst die besten Runen.</li><li><b>Zugreihenfolge</b>"
         " – die Nummern zeigen die Reihenfolge. Ändere sie per Ziehen oder über die Pfeile neben den Monstern."
-        " Ein SPD-Tick legt den Geschwindigkeitsbereich für den gewählten Modus fest.</li>"
+        " Der SPD-Tick neben dem Namen legt den Geschwindigkeitsbereich für den gewählten Modus fest.</li>"
         "</ul><h3 style='color:#76d4c3; margin-top:14px;'>5 · Optimieren</h3><p>Du kannst direkt auf"
         " <b>Optimieren</b> klicken. Ohne Set-Vorgaben bewertet SWTO vollständige Sets anhand deiner Runen,"
         " der Monsterrolle und verfügbarer Empfehlungen. Eigene Vorgaben bleiben verbindlich.</p><ul><li><b>Smart</b>"

@@ -20,6 +20,7 @@ from desktop_app.engine.efficiency import rune_efficiency, artifact_efficiency
 from desktop_app.domain.presets import (
     BuildStore,
     Build,
+    INTANGIBLE_SET_ID,
     SET_ID_BY_NAME,
     SET_SIZES,
     SET_STAT_BONUS,
@@ -89,7 +90,6 @@ SET_SCORE_BONUS: Dict[int, int] = {
 # Penalty weight for excessive turn-order speed gaps during multi-pass selection.
 # Applied on squared excess above the minimum legal gap (1 SPD).
 TURN_ORDER_GAP_PENALTY_WEIGHT = 35
-INTANGIBLE_SET_ID = 25
 ARTIFACT_BONUS_FOR_SAME_UNIT = 60
 ARTIFACT_BUILD_FOCUS_BONUS = 35
 ARTIFACT_BUILD_MATCH_BONUS = 140

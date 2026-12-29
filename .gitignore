@@ -73,6 +73,7 @@ tests/
 !/tests/test_rune_stats_sync.py
 !/tests/test_rune_upgrade_plan.py
 !/tests/test_swex_auto_import.py
+!/tests/test_team_builder.py
 !/tests/test_update_installer.py
 tools/
 !apps/desktop/src/desktop_app/tools/

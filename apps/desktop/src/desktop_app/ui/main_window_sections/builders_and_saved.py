@@ -8,13 +8,10 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
-    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QScrollArea,
-    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -25,10 +22,12 @@ from PySide6.QtWidgets import (
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui import theme as _theme
-from desktop_app.ui.siege_cards_widget import SiegeDefCardsWidget
+from desktop_app.ui.siege_cards_widget import SiegeDefCardsWidget, lead_text
+from desktop_app.ui.widgets.def_board import ActionBar, DefBoard, ToggleSwitch
 from desktop_app.ui.widgets.selection_combos import _UnitSearchComboBox
-from desktop_app.ui.widgets.close_button import CloseButton, close_icon
+from desktop_app.ui.widgets.close_button import close_icon
 from desktop_app.ui.widgets.rta_order_grid import RtaOrderGrid
+from desktop_app.ui.widgets.unit_build_editor_widget import SegmentedChoice
 from desktop_app.ui.widgets.unit_slot_card import UnitSlotCard
 from desktop_app.ui.main_window_sections.off_optimizer_actions import (
     on_edit_presets as _off_on_edit_presets,
@@ -37,27 +36,12 @@ from desktop_app.ui.main_window_sections.off_optimizer_actions import (
 from desktop_app.services.cloud_learning_service import delete_saved_optimization
 
 
-def _clear_combo(cmb: _UnitSearchComboBox) -> None:
-    """Reset a unit search combo to the empty (no selection) state."""
-    cmb.setCurrentIndex(0)
-    cmb._sync_line_edit_to_current()
-
-
 def _add_clear_action(cmb: _UnitSearchComboBox) -> None:
     le = cmb.lineEdit()
     if le is not None:
         act = le.addAction(close_icon(), QLineEdit.TrailingPosition)
         act.setToolTip(tr("tooltip.clear_slot"))
-        act.triggered.connect(lambda checked=False, c=cmb: _clear_combo(c))
-
-
-def _grid_with_bottom_slack(parent: QWidget) -> QGridLayout:
-    """Grid that grows with *parent* until its cards hit their maximum height; the rest stays below."""
-    box = QVBoxLayout(parent)
-    grid = QGridLayout()
-    box.addLayout(grid, 1)
-    box.addStretch(0)
-    return grid
+        act.triggered.connect(lambda checked=False, c=cmb: c.clear_selection())
 
 
 # ── shared toolbar styles ────────────────────────────────────
@@ -157,6 +141,10 @@ def init_saved_off_optimizer_tab(window) -> None:
     _init_saved_tab(window, "off_optimizer", window.tab_saved_off_optimizer)
 
 
+# Which equipment the monsters of a builder tab fight with; off-optimizer slots follow the content tile.
+_RUNE_MODE_BY_TAB = {"siege": "siege", "wgb": "siege", "rta": "rta"}
+
+
 def new_unit_search_combo(window, min_width: int = 300) -> _UnitSearchComboBox:
     """Create a standardized monster-search combo used across builder tabs."""
     if not hasattr(window, "_all_unit_combos"):
@@ -167,239 +155,140 @@ def new_unit_search_combo(window, min_width: int = 300) -> _UnitSearchComboBox:
     cmb.setMinimumWidth(int(min_width))
     window._all_unit_combos.append(cmb)
     tab_key = str(getattr(window, "_unit_combo_registration_tab", "") or "").strip().lower()
+    cmb.rune_mode = _RUNE_MODE_BY_TAB.get(tab_key, "pve")
     if tab_key:
         window._unit_combos_by_tab.setdefault(tab_key, []).append(cmb)
     return cmb
 
 
-def init_siege_builder_ui(window) -> None:
-    v = QVBoxLayout(window.tab_siege_builder)
+def _guild_lead_text(window, uid: int) -> str:
+    unit = window.account.units_by_id.get(int(uid)) if window.account else None
+    lead = window.monster_db.leader_skill_for(unit.unit_master_id) if unit else None
+    if lead is None or lead.area not in ("General", "Guild"):
+        return ""
+    return lead_text(lead)
 
-    window.box_siege_select = QGroupBox(tr("group.siege_select"))
-    v.addWidget(window.box_siege_select, 1)
-    box_layout = QVBoxLayout(window.box_siege_select)
-    siege_scroll = QScrollArea()
-    siege_scroll.setWidgetResizable(True)
-    box_layout.addWidget(siege_scroll)
-    siege_inner = QWidget()
-    grid = _grid_with_bottom_slack(siege_inner)
-    siege_scroll.setWidget(siege_inner)
 
-    window._all_unit_combos: List[QComboBox] = []
-    window._unit_combos_by_tab = {}
-    window.lbl_siege_defense: List[QLabel] = []
-    window.lbl_siege_slot_headers: List[QLabel] = []
-    # col 0 = checkbox, col 1 = defense label, cols 2-4 = unit slots
-    for col, key in enumerate(("label.team_slot_1_leader", "label.team_slot_2", "label.team_slot_3"), start=2):
-        hdr = QLabel(tr(key))
-        hdr.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)  # only card rows take height
-        if col == 2:
-            hdr.setToolTip(tr("tooltip.team_slot_leader"))
-        window.lbl_siege_slot_headers.append(hdr)
-        grid.addWidget(hdr, 0, col)
+def _master_id(window, uid: int) -> int:
+    unit = window.account.units_by_id.get(int(uid)) if window.account else None
+    return int(unit.unit_master_id) if unit else 0
 
-    window.siege_team_combos: List[List[QComboBox]] = []
-    window.siege_optimize_checks: List[QCheckBox] = []
-    window._unit_combo_registration_tab = "siege"
+
+def refresh_def_summary(window, mode: str) -> None:
+    """Action bar: how many defs are about to be optimized."""
+    teams = [card.unit_ids() for card in getattr(window, f"{mode}_board").cards if card.is_active()]
+    count, monsters = sum(1 for ids in teams if ids), sum(map(len, teams))
+    getattr(window, f"lbl_{mode}_summary").setText(
+        tr("builder.selected_one", m=monsters) if count == 1 else tr("builder.selected", n=count, m=monsters))
+    getattr(window, f"btn_optimize_{mode}").setText(
+        tr("btn.optimize") if count == 0 else tr("builder.optimize_one") if count == 1 else tr("builder.optimize", n=count))
+
+
+def _init_def_builder(window, mode: str, page: QWidget, count: int, with_checks: bool) -> QVBoxLayout:
+    """Def cards on top, one action bar below. *mode* ("siege" / "wgb") names the window attributes."""
+    v = QVBoxLayout(page)
+    v.setContentsMargins(dp(10), dp(10), dp(10), dp(10))
+    v.setSpacing(dp(10))
+
+    window._unit_combo_registration_tab = mode
     try:
-        for t in range(10):
-            chk = QCheckBox()
-            chk.setChecked(True)
-            chk.setToolTip(tr("tooltip.siege_optimize_check"))
-            window.siege_optimize_checks.append(chk)
-            grid.addWidget(chk, t + 1, 0, alignment=Qt.AlignCenter)
-
-            lbl = QLabel(tr("label.defense", n=t + 1))
-            lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-            window.lbl_siege_defense.append(lbl)
-            grid.addWidget(lbl, t + 1, 1)
-            row: List[QComboBox] = []
-            for s in range(3):
-                cmb = new_unit_search_combo(window, min_width=300)
-                if s == 0:
-                    cmb.setToolTip(tr("tooltip.team_slot_leader"))
-                _add_clear_action(cmb)
-                grid.addWidget(UnitSlotCard(cmb), t + 1, 2 + s)
-                row.append(cmb)
-            row_btn = CloseButton(tr("tooltip.clear_defense"), 28)
-            row_btn.clicked.connect(lambda checked=False, r=row: [_clear_combo(c) for c in r])
-            grid.addWidget(row_btn, t + 1, 5, Qt.AlignCenter)
-            grid.setRowStretch(t + 1, 1)  # rows share the tab height (cards cap their own size)
-            window.siege_team_combos.append(row)
+        rows = [[new_unit_search_combo(window, min_width=0) for _ in range(3)] for _ in range(count)]
     finally:
         window._unit_combo_registration_tab = ""
+    checks: List[QCheckBox] = []
+    if with_checks:
+        checks = [ToggleSwitch() for _ in range(count)]
+        for chk in checks:
+            chk.setChecked(True)
+    setattr(window, f"{mode}_team_combos", rows)
+    # In a guild war def the same monster may not appear twice at all, in siege only the same copy is a clash.
+    board = DefBoard(
+        rows, checks, lead_fn=lambda uid: _guild_lead_text(window, uid),
+        twin_key=(lambda uid: uid) if mode == "siege" else (lambda uid: _master_id(window, uid)),
+        name_fn=lambda uid: window.monster_db.name_for(_master_id(window, uid)),
+    )
+    setattr(window, f"{mode}_board", board)
+    v.addWidget(board, 1)
 
-    grid.setVerticalSpacing(dp(8))
-    grid.setColumnStretch(0, 0)  # checkbox column - minimal width
-    grid.setColumnStretch(1, 0)  # defense label - minimal width
-    grid.setColumnStretch(2, 1)
-    grid.setColumnStretch(3, 1)
-    grid.setColumnStretch(4, 1)
-    grid.setColumnStretch(5, 0)  # row clear button - minimal width
+    text_box = QWidget()
+    text = QVBoxLayout(text_box)
+    text.setContentsMargins(0, 0, 0, 0)
+    text.setSpacing(0)
+    controls: List[QWidget] = []
+    summary = QLabel()
+    summary.setStyleSheet("font-size: 13pt; font-weight: 700;")
+    status = QLabel("—")
+    status.setStyleSheet(_status_lbl_style())
+    status.setMinimumWidth(1)  # long messages give way to the buttons
+    text.addWidget(summary)
+    text.addWidget(status)
+    setattr(window, f"lbl_{mode}_summary", summary)
+    setattr(window, f"lbl_{mode}_validate", status)
 
-    window.chk_siege_block_excluded = QCheckBox(tr("chk.siege_block_excluded"))
-    window.chk_siege_block_excluded.setChecked(False)
-    window.chk_siege_block_excluded.setToolTip(tr("tooltip.siege_block_excluded"))
-    v.addWidget(window.chk_siege_block_excluded)
+    validate = QPushButton(tr("btn.validate_pools"))
+    validate.clicked.connect(getattr(window, f"on_validate_{mode}"))
+    validate.setEnabled(False)
+    validate.setVisible(False)
+    text.addWidget(validate)
+    setattr(window, f"btn_validate_{mode}", validate)
 
-    btn_row = QHBoxLayout()
-    v.addLayout(btn_row)
+    if mode == "siege":
+        window.chk_siege_block_excluded = ToggleSwitch(tr("chk.siege_block_excluded"))
+        window.chk_siege_block_excluded.setToolTip(tr("tooltip.siege_block_excluded"))
+        window.btn_take_current_siege = QPushButton(tr("btn.take_siege"))
+        window.btn_take_current_siege.setEnabled(False)
+        window.btn_take_current_siege.clicked.connect(window.on_take_current_siege)
+        controls += [window.chk_siege_block_excluded, window.btn_take_current_siege]
 
-    window.btn_take_current_siege = QPushButton(tr("btn.take_siege"))
-    window.btn_take_current_siege.setEnabled(False)
-    window.btn_take_current_siege.clicked.connect(window.on_take_current_siege)
-    btn_row.addWidget(window.btn_take_current_siege)
+    presets = QPushButton(tr("btn.builds"))
+    presets.setEnabled(False)
+    presets.setToolTip(tr("tooltip.builds"))
+    presets.clicked.connect(getattr(window, f"on_edit_presets_{mode}"))
+    controls.append(presets)
+    setattr(window, f"btn_edit_presets_{mode}", presets)
 
-    window.btn_validate_siege = QPushButton(tr("btn.validate_pools"))
-    window.btn_validate_siege.setEnabled(False)
-    window.btn_validate_siege.clicked.connect(window.on_validate_siege)
-    btn_row.addWidget(window.btn_validate_siege)
-    window.btn_validate_siege.setVisible(False)
-
-    window.btn_edit_presets_siege = QPushButton(tr("btn.builds"))
-    window.btn_edit_presets_siege.setEnabled(False)
-    window.btn_edit_presets_siege.setToolTip(tr("tooltip.builds"))
-    window.btn_edit_presets_siege.clicked.connect(window.on_edit_presets_siege)
-    btn_row.addWidget(window.btn_edit_presets_siege)
-
-    btn_row.addWidget(_vsep())
-
-    window.btn_optimize_siege = QPushButton(tr("btn.optimize"))
-    window.btn_optimize_siege.setEnabled(False)
-    window.btn_optimize_siege.setProperty("primary", True)
-    window.btn_optimize_siege.clicked.connect(window.on_optimize_siege)
-    btn_row.addWidget(window.btn_optimize_siege)
-
-    btn_row.addWidget(_vsep())
-
-    window.spin_multi_pass_siege = QSpinBox()
-    window.spin_multi_pass_siege.setRange(1, 10)
-    window.spin_multi_pass_siege.setValue(3)
-    window.spin_multi_pass_siege.setToolTip(tr("tooltip.passes"))
-    window.spin_multi_pass_siege.setButtonSymbols(QAbstractSpinBox.UpDownArrows)
-    window.lbl_siege_passes = QLabel(tr("label.passes"))
-    window.combo_workers_siege = QComboBox()
-    window._populate_worker_combo(window.combo_workers_siege)
-    window.lbl_siege_workers = QLabel(tr("label.workers"))
-    window.combo_quality_profile_siege = QComboBox()
-    window.combo_quality_profile_siege.addItem(tr("profile.smart"), "gpu_combo")
-    window.combo_quality_profile_siege.addItem(tr("profile.maximum"), "max_quality")
-    idx_gpu_siege = window.combo_quality_profile_siege.findData("gpu_combo")
-    window.combo_quality_profile_siege.setCurrentIndex(idx_gpu_siege if idx_gpu_siege >= 0 else 0)
-    window.combo_quality_profile_siege.currentIndexChanged.connect(window._sync_worker_controls)
-    window.lbl_siege_profile = QLabel(tr("label.mode"))
-    btn_row.addWidget(_make_settings_frame(
-        window.lbl_siege_passes, window.spin_multi_pass_siege,
-        window.lbl_siege_workers, window.combo_workers_siege,
-        window.lbl_siege_profile, window.combo_quality_profile_siege,
-    ))
+    passes = QSpinBox()
+    passes.setRange(1, 10)
+    passes.setValue(3)
+    passes.setToolTip(tr("tooltip.passes"))
+    passes.setButtonSymbols(QAbstractSpinBox.UpDownArrows)
+    workers = QComboBox()
+    window._populate_worker_combo(workers)
+    profile = SegmentedChoice([(tr("profile.smart"), "gpu_combo"), (tr("profile.maximum"), "max_quality")])
+    profile.currentIndexChanged.connect(window._sync_worker_controls)
+    labels = [QLabel(tr(key)) for key in ("label.passes", "label.workers", "label.mode")]
+    controls.append(_make_settings_frame(labels[0], passes, labels[1], workers, labels[2], profile))
+    setattr(window, f"spin_multi_pass_{mode}", passes)
+    setattr(window, f"combo_workers_{mode}", workers)
+    setattr(window, f"combo_quality_profile_{mode}", profile)
+    for name, label in zip(("passes", "workers", "profile"), labels):
+        setattr(window, f"lbl_{mode}_{name}", label)
     window._sync_worker_controls()
 
-    btn_row.addStretch(1)
+    optimize = QPushButton()
+    optimize.setEnabled(False)
+    optimize.setProperty("primary", True)
+    optimize.setStyleSheet(f"font-size: 13pt; padding: {dp(9)}px {dp(22)}px;")
+    optimize.clicked.connect(getattr(window, f"on_optimize_{mode}"))
+    setattr(window, f"btn_optimize_{mode}", optimize)
+    v.addWidget(ActionBar(text_box, controls, optimize))
 
-    window.lbl_siege_validate = QLabel("—")
-    window.lbl_siege_validate.setStyleSheet(_status_lbl_style())
-    btn_row.addWidget(window.lbl_siege_validate)
+    if with_checks:
+        setattr(window, f"{mode}_optimize_checks", checks)
+    board.changed.connect(lambda: refresh_def_summary(window, mode))
+    board.changed.connect(lambda: status.setText(tr(f"status.{mode}_ready")))  # the last check no longer applies
+    refresh_def_summary(window, mode)
+    return v
+
+
+def init_siege_builder_ui(window) -> None:
+    window._all_unit_combos: List[QComboBox] = []
+    window._unit_combos_by_tab = {}
+    _init_def_builder(window, "siege", window.tab_siege_builder, 10, with_checks=True)
 
 
 def init_wgb_builder_ui(window) -> None:
-    v = QVBoxLayout(window.tab_wgb_builder)
-
-    window.box_wgb_select = QGroupBox(tr("group.wgb_select"))
-    v.addWidget(window.box_wgb_select, 1)
-    grid = _grid_with_bottom_slack(window.box_wgb_select)
-
-    window.wgb_team_combos: List[List[QComboBox]] = []
-    window.lbl_wgb_defense: List[QLabel] = []
-    window.lbl_wgb_slot_headers: List[QLabel] = []
-    for col, key in enumerate(("label.team_slot_1_leader", "label.team_slot_2", "label.team_slot_3"), start=1):
-        hdr = QLabel(tr(key))
-        hdr.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)  # only card rows take height
-        if col == 1:
-            hdr.setToolTip(tr("tooltip.team_slot_leader"))
-        window.lbl_wgb_slot_headers.append(hdr)
-        grid.addWidget(hdr, 0, col)
-    window._unit_combo_registration_tab = "wgb"
-    try:
-        for t in range(5):
-            lbl = QLabel(tr("label.defense", n=t + 1))
-            lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-            window.lbl_wgb_defense.append(lbl)
-            grid.addWidget(lbl, t + 1, 0)
-            row: List[QComboBox] = []
-            for s in range(3):
-                cmb = new_unit_search_combo(window, min_width=300)
-                if s == 0:
-                    cmb.setToolTip(tr("tooltip.team_slot_leader"))
-                _add_clear_action(cmb)
-                grid.addWidget(UnitSlotCard(cmb), t + 1, 1 + s)
-                row.append(cmb)
-            row_btn = CloseButton(tr("tooltip.clear_defense"), 28)
-            row_btn.clicked.connect(lambda checked=False, r=row: [_clear_combo(c) for c in r])
-            grid.addWidget(row_btn, t + 1, 4, Qt.AlignCenter)
-            grid.setRowStretch(t + 1, 1)
-            window.wgb_team_combos.append(row)
-    finally:
-        window._unit_combo_registration_tab = ""
-    grid.setVerticalSpacing(dp(8))
-    grid.setColumnStretch(0, 0)
-    for col in (1, 2, 3):
-        grid.setColumnStretch(col, 1)
-
-    btn_row = QHBoxLayout()
-    v.addLayout(btn_row)
-
-    window.btn_validate_wgb = QPushButton(tr("btn.validate_pools"))
-    window.btn_validate_wgb.setEnabled(False)
-    window.btn_validate_wgb.clicked.connect(window.on_validate_wgb)
-    btn_row.addWidget(window.btn_validate_wgb)
-    window.btn_validate_wgb.setVisible(False)
-
-    window.btn_edit_presets_wgb = QPushButton(tr("btn.builds"))
-    window.btn_edit_presets_wgb.setEnabled(False)
-    window.btn_edit_presets_wgb.setToolTip(tr("tooltip.builds"))
-    window.btn_edit_presets_wgb.clicked.connect(window.on_edit_presets_wgb)
-    btn_row.addWidget(window.btn_edit_presets_wgb)
-
-    btn_row.addWidget(_vsep())
-
-    window.btn_optimize_wgb = QPushButton(tr("btn.optimize"))
-    window.btn_optimize_wgb.setEnabled(False)
-    window.btn_optimize_wgb.setProperty("primary", True)
-    window.btn_optimize_wgb.clicked.connect(window.on_optimize_wgb)
-    btn_row.addWidget(window.btn_optimize_wgb)
-
-    btn_row.addWidget(_vsep())
-
-    window.spin_multi_pass_wgb = QSpinBox()
-    window.spin_multi_pass_wgb.setRange(1, 10)
-    window.spin_multi_pass_wgb.setValue(3)
-    window.spin_multi_pass_wgb.setToolTip(tr("tooltip.passes"))
-    window.spin_multi_pass_wgb.setButtonSymbols(QAbstractSpinBox.UpDownArrows)
-    window.lbl_wgb_passes = QLabel(tr("label.passes"))
-    window.combo_workers_wgb = QComboBox()
-    window._populate_worker_combo(window.combo_workers_wgb)
-    window.lbl_wgb_workers = QLabel(tr("label.workers"))
-    window.combo_quality_profile_wgb = QComboBox()
-    window.combo_quality_profile_wgb.addItem(tr("profile.smart"), "gpu_combo")
-    window.combo_quality_profile_wgb.addItem(tr("profile.maximum"), "max_quality")
-    idx_gpu_wgb = window.combo_quality_profile_wgb.findData("gpu_combo")
-    window.combo_quality_profile_wgb.setCurrentIndex(idx_gpu_wgb if idx_gpu_wgb >= 0 else 0)
-    window.combo_quality_profile_wgb.currentIndexChanged.connect(window._sync_worker_controls)
-    window.lbl_wgb_profile = QLabel(tr("label.mode"))
-    btn_row.addWidget(_make_settings_frame(
-        window.lbl_wgb_passes, window.spin_multi_pass_wgb,
-        window.lbl_wgb_workers, window.combo_workers_wgb,
-        window.lbl_wgb_profile, window.combo_quality_profile_wgb,
-    ))
-    window._sync_worker_controls()
-
-    btn_row.addStretch(1)
-
-    window.lbl_wgb_validate = QLabel("—")
-    window.lbl_wgb_validate.setStyleSheet(_status_lbl_style())
-    btn_row.addWidget(window.lbl_wgb_validate)
-
+    v = _init_def_builder(window, "wgb", window.tab_wgb_builder, 5, with_checks=False)
     window.wgb_preview_cards = SiegeDefCardsWidget()
     window.wgb_preview_cards.setVisible(False)
     v.addWidget(window.wgb_preview_cards, 2)

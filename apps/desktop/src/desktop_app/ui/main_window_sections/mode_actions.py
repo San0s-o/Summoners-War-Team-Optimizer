@@ -466,9 +466,7 @@ def on_rta_add_monster(window) -> None:
         if int(window.rta_selected_list.item(i).data(Qt.UserRole) or 0) == uid:
             return
     window.rta_selected_list.addItem(_rta_monster_item(window, uid))
-    window.rta_add_combo.setCurrentIndex(0)
-    if hasattr(window.rta_add_combo, "_reset_search_field"):
-        window.rta_add_combo._reset_search_field()
+    window.rta_add_combo.clear_selection()
 
 
 def on_rta_remove_monster(window) -> None:

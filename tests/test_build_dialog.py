@@ -33,6 +33,8 @@ def test_selecting_an_unopened_monster_never_shows_an_extra_window(tmp_path, mon
         lambda uid: QIcon(), order_teams=[units],
     )
     app.processEvents()
+    dialog._nav_switch.setCurrentIndex(1)  # the priority view shows the monsters of all teams in one list
+    app.processEvents()
     monitor = WindowShows()
     app.installEventFilter(monitor)
     try:
@@ -43,6 +45,9 @@ def test_selecting_an_unopened_monster_never_shows_an_extra_window(tmp_path, mon
             app.processEvents()
             editor = dialog._unit_editor_stack.currentWidget()
             assert editor._unit_id == units[row][0]
+            # the team view follows, and the header says where the monster stands
+            assert dialog._order_section._team_order_lists[0].currentRow() == row
+            assert editor._position.text() == f"{tr('build.turn', n=row + 1)} · {tr('build.priority_n', n=row + 1)}"
             assert editor.refs.min_hp.isVisible()
         assert not monitor.windows
     finally:

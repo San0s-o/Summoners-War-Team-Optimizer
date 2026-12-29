@@ -68,7 +68,7 @@ Im Tab **Übersicht** siehst du:
 
 ### 3. Aktuelle Aufstellungen ansehen
 
-- **Siege → Aktuell** – Deine aktuell angelegten Siege-Defs als Karten mit Runen-Details
+- **Siege → Aktuell** – Deine aktuell angelegten Siege-Defs als Karten. Werte von Runen, Artefakten und Relikt stehen im Tooltip.
 - **RTA → Aktuell** – Deine Ingame-RTA-Auswahl mit Speed-Lead-Umschalter
 
 ### 4. Teams zusammenstellen
@@ -79,7 +79,7 @@ Wechsle zum **Builder**-Unter-Tab des gewünschten Modus:
 - Bis zu 10 Verteidigungen mit je 3 Monstern
 - Slot 1 bestimmt den Leader-Skill des Teams
 - **Aktuelle Siege-Defs übernehmen** lädt die Ingame-Aufstellung.
-- **Ausrüstung nicht angehakter Defs sperren** hält deren Runen und Artefakte aus dem verfügbaren Pool heraus.
+- **Ausrüstung pausierter Defs sperren** hält deren Runen und Artefakte aus dem verfügbaren Pool heraus.
 
 **WGB Builder** (`World Guild Battle → Builder`)
 - 5 Verteidigungen mit je 3 Monstern
@@ -104,12 +104,12 @@ Mit **Build-Einstellungen** legst du Vorgaben pro Monster fest.
 | Einstellung | Beschreibung |
 |---|---|
 | **Set 1 / Set 2** | Erlaubte Runen-Sets, Mehrfachauswahl. Nur gleichgroße Sets pro Slot (2er oder 4er). |
-| **Set 3** | Nur aktiv wenn Set 1 und Set 2 beide 2er-Sets sind. |
+| **Set 3** | Erscheint nur, wenn Set 1 und Set 2 beide 2er-Sets sind. |
 | **Mainstats** | Erlaubte Mainstats für Slot 2, 4, 6. Mehrfachauswahl möglich, leer = beliebig. |
 | **Artefakte** | Attribut- und Typ-Artefakt: Fokus (HP/ATK/DEF) und bis zu 2 Substats, leer = beliebig. |
-| **Min-Stats** | Mindestwerte (z.B. Min SPD 200). Optional mit Base-Stats-Modus. |
-| **Priorität** | Niedrigere Zahl = bekommt zuerst die besten Runen aus dem Pool. |
-| **Zugreihenfolge** | Nummerierte Reihenfolge pro Team. Ziehe Monster oder nutze die Pfeile neben ihnen. Ein optionaler SPD-Tick legt den Geschwindigkeitsbereich für den gewählten Modus fest. |
+| **Min-Stats** | Mindestwerte (z.B. Min SPD 200). Ein Klick auf den aktuellen Wert übernimmt ihn. Der Regler daneben bestimmt, wie wichtig der Stat ist. |
+| **Runen-Priorität** | Links umschalten und Monster ziehen. Niedrigere Zahl = bekommt zuerst die besten Runen aus dem Pool. |
+| **Zugreihenfolge** | Nummerierte Reihenfolge pro Team. Ziehe Monster oder nutze die Pfeile neben ihnen. Ein optionaler SPD-Tick neben dem Namen legt den Geschwindigkeitsbereich für den gewählten Modus fest. |
 
 Den Optimierungsmodus wählst du im Builder neben **Optimieren**. Siehe [Optimierungsmodi](#optimierungsmodi).
 

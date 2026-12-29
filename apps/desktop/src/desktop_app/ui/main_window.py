@@ -204,7 +204,7 @@ class MainWindow(QMainWindow):
 
         self.account: Optional[AccountData] = None
         self._icon_cache: Dict[int, QIcon] = {}
-        self._unit_combo_model: Optional[QStandardItemModel] = None
+        self._unit_combo_models: Dict[str, QStandardItemModel] = {}  # per rune mode
         self._unit_combo_index_by_uid: Dict[int, int] = {}
         self._unit_text_cache_by_uid: Dict[int, str] = {}
         self._siege_optimization_running = False
@@ -547,11 +547,11 @@ class MainWindow(QMainWindow):
     def _populate_combo_with_units(self, cmb: QComboBox):
         return _sec_populate_combo_with_units(self, cmb)
 
-    def _build_unit_combo_model(self) -> QStandardItemModel:
-        return _sec_build_unit_combo_model(self)
+    def _build_unit_combo_model(self, rune_mode: str = "pve") -> QStandardItemModel:
+        return _sec_build_unit_combo_model(self, rune_mode)
 
-    def _ensure_unit_combo_model(self) -> QStandardItemModel:
-        return _sec_ensure_unit_combo_model(self)
+    def _ensure_unit_combo_model(self, rune_mode: str = "pve") -> QStandardItemModel:
+        return _sec_ensure_unit_combo_model(self, rune_mode)
 
     def _populate_all_dropdowns(self):
         return _sec_populate_all_dropdowns(self)
