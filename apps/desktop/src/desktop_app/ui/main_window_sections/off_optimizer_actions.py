@@ -18,10 +18,12 @@ from desktop_app.engine.off_optimizer import (
     OpeningTurnEffect,
     STRATEGY_BOOSTED_DAMAGE,
     STRATEGY_FIRST_TURN,
+    STRATEGY_FIRST_TURN_DAMAGE,
     STRATEGY_SECOND_TURN,
     OffOptimizerRequest,
     StrategyRole,
     optimize_off_optimizer,
+    openers_first,
     strategy_roles,
 )
 from desktop_app.i18n import tr
@@ -436,11 +438,14 @@ def on_edit_presets(window) -> None:
     ids = _units_for_action(window)
     if not ids:
         return
+    strategy = str(window.combo_off_optimizer_strategy.currentData() or STRATEGY_FIRST_TURN)
+    leader = ctx.off_leader_uid(window, ids)
+    if strategy == STRATEGY_FIRST_TURN_DAMAGE:
+        ids = openers_first(ids, _opening_effects(_turn_effects_with_defaults(window, ids)))
     unit_rows = [(uid, window._unit_text(uid)) for uid in ids]
     effect_caps = ctx.effect_capabilities_by_unit(window, ids)
     order_turn_effects = [_turn_effects_with_defaults(window, ids)]
     team_size = _team_size(ids)
-    strategy = str(window.combo_off_optimizer_strategy.currentData() or STRATEGY_FIRST_TURN)
     # Second Turn: no opening race, so opening effects are not asked for (saved values stay).
     opening = strategy != STRATEGY_SECOND_TURN
     archetypes = ctx.optimizer_archetype_by_uid(window, ids)
@@ -468,7 +473,7 @@ def on_edit_presets(window) -> None:
         order_turn_effects=order_turn_effects,
         show_turn_effect_controls=opening,
         order_turn_effect_capabilities=effect_caps,
-        leaders=[ctx.off_leader_uid(window, ids)],
+        leaders=[leader],
         lead_texts={uid: lead_value(lead) if (lead := ctx.lead_of(window, uid, window.off_pool_mode)) else "" for uid in ids},
         skill_icon_path=lambda name: window.monster_db.asset_path(Path("skills") / name, window.assets_dir),
         current_rune_mode=ctx.off_rune_mode(window),

@@ -392,6 +392,7 @@ def init_off_optimizer_builder_ui(window) -> None:
 
     window.combo_off_optimizer_strategy = _NoScrollComboBox()
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_first_turn"), "first_turn")
+    window.combo_off_optimizer_strategy.addItem(tr("off.strategy_first_turn_damage"), "first_turn_damage")
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_boosted"), "boosted_damage")
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_second_turn"), "second_turn")
     window.combo_workers_off_optimizer = QComboBox()

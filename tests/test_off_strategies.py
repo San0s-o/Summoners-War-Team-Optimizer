@@ -11,8 +11,8 @@ from desktop_app.domain.presets import Build, BuildStore
 from desktop_app.engine import greedy_optimizer
 from desktop_app.engine import off_optimizer as off
 from desktop_app.engine.off_optimizer import (
-    STRATEGY_BOOSTED_DAMAGE, STRATEGY_FIRST_TURN, STRATEGY_SECOND_TURN, OffOptimizerRequest, OpeningTurnEffect,
-    strategy_roles,
+    STRATEGY_BOOSTED_DAMAGE, STRATEGY_FIRST_TURN, STRATEGY_FIRST_TURN_DAMAGE, STRATEGY_SECOND_TURN, OffOptimizerRequest,
+    OpeningTurnEffect, fast_enough_speeds, strategy_roles,
 )
 from desktop_app.ui.dialogs.build_dialog import BuildDialog
 
@@ -75,6 +75,68 @@ def test_boosted_damage_keeps_the_dealer_on_damage_with_own_settings(tmp_path):
 def test_boosted_damage_dealer_in_front_does_not_slow_the_team_down(tmp_path):
     speeds = _speeds(STRATEGY_BOOSTED_DAMAGE, _store(tmp_path), order=(DEALER, SUPPORT))
     assert speeds[SUPPORT] > 200 and speeds[DEALER] == 95
+
+
+def _moves_before_the_enemy(speeds, effects):
+    turns = off._simulate_mirror_opening(list(speeds), speeds, effects, max_actions=len(speeds))
+    return [t.side for t in turns] == ["off"] * len(speeds)
+
+
+def test_speed_after_the_boost_is_the_lowest_that_still_moves_before_the_enemy():
+    boost = {1: OpeningTurnEffect(atb_boost_pct=30.0)}
+    needed = fast_enough_speeds([1, 2, 3], {1: 300}, boost)
+    assert _moves_before_the_enemy({1: 300, **needed}, boost)
+    for uid in (2, 3):
+        assert not _moves_before_the_enemy({1: 300, **needed, uid: needed[uid] - 1}, boost)
+    assert fast_enough_speeds([1, 2, 3], {1: 300}, {}) == {}  # nothing pulls the team past an equally fast enemy
+    only_2 = {1: OpeningTurnEffect(atb_boost_pct=30.0, single_target=True, target_uid=2)}
+    assert list(fast_enough_speeds([1, 2, 3], {1: 300}, only_2)) == [2]
+
+
+def _first_turn_damage(account, profile="gpu_combo", effects=None):
+    # The dealer leads the deck, but whoever boosts has to move first.
+    req = OffOptimizerRequest(
+        unit_ids=[DEALER, SUPPORT], strategy=STRATEGY_FIRST_TURN_DAMAGE, expected_opening_order=[DEALER, SUPPORT],
+        workers=2, time_limit_per_unit_s=2.0, quality_profile=profile, pass_count=1,
+        turn_effects_by_unit={SUPPORT: OpeningTurnEffect(atb_boost_pct=30.0)} if effects is None else effects,
+    )
+    result = off.optimize_off_optimizer(account, BuildStore(), req)
+    assert all(r.ok for r in result.optimization.results), [r.message for r in result.optimization.results]
+    return result, {r.unit_id: r.final_speed for r in result.optimization.results}
+
+
+@pytest.mark.parametrize("profile", ["gpu_combo", "max_quality"])
+def test_first_turn_damage_gives_the_dealer_just_enough_speed(profile):
+    result, speeds = _first_turn_damage(_account(), profile)
+    assert result.ok and speeds[SUPPORT] == 280  # every fast rune
+    needed = fast_enough_speeds([SUPPORT, DEALER], {SUPPORT: 280}, {SUPPORT: OpeningTurnEffect(atb_boost_pct=30.0)})[DEALER]
+    assert needed <= speeds[DEALER] < needed + 30  # one fast rune less would be too slow
+
+
+def test_a_support_behind_the_dealer_does_not_push_its_speed_up():
+    account = _account()
+    account.units_by_id[3] = replace(account.units_by_id[SUPPORT], unit_id=3)
+    account.runes += [replace(r, rune_id=r.rune_id + 100) for r in account.runes]
+    account.artifacts += [replace(a, artifact_id=a.artifact_id + 100) for a in account.artifacts]
+    req = OffOptimizerRequest(
+        unit_ids=[SUPPORT, DEALER, 3], strategy=STRATEGY_FIRST_TURN_DAMAGE, workers=2, time_limit_per_unit_s=2.0, pass_count=1,
+        turn_effects_by_unit={SUPPORT: OpeningTurnEffect(atb_boost_pct=70.0)},
+    )
+    store = BuildStore()
+    store.set_unit_builds(MODE, 3, [Build(id="d", name="d", stat_weights={"SPD": 1.0})])  # would take every fast rune
+    result = off.optimize_off_optimizer(account, store, req)
+    # Both need 156; a fast rune is worth 30: 95 + 3 * 30 for the dealer, 100 + 2 * 30 for the support behind it.
+    assert result.ok and {r.unit_id: r.final_speed for r in result.optimization.results} == {SUPPORT: 280, DEALER: 185, 3: 160}
+
+
+@pytest.mark.parametrize("profile", ["gpu_combo", "max_quality"])
+def test_first_turn_damage_still_builds_a_team_that_cannot_be_fast_enough(profile):
+    account = _account()
+    account.runes = [r for r in account.runes if r.sec_eff[0][0] != 8 or r.rune_id % 10 == 0]  # one fast rune per slot
+    result, speeds = _first_turn_damage(account, profile)
+    assert not result.ok and speeds == {SUPPORT: 280, DEALER: 95}
+    result, speeds = _first_turn_damage(_account(), profile, effects={})  # no boost: the first in the order races
+    assert not result.ok and speeds[DEALER] > speeds[SUPPORT]
 
 
 @pytest.mark.parametrize("profile", ["gpu_combo", "max_quality"])
@@ -142,6 +204,11 @@ def test_roles_say_what_counts():
     assert _role_names(STRATEGY_FIRST_TURN, fill)[DEALER] == ("filled", True, True)
     assert _role_names(STRATEGY_BOOSTED_DAMAGE) == {SUPPORT: ("speed", True, True), DEALER: ("damage", False, False)}
     assert _role_names(STRATEGY_BOOSTED_DAMAGE, boost)[DEALER] == ("speed", True, True)  # opens, so it needs speed
+    assert _role_names(STRATEGY_FIRST_TURN_DAMAGE) == {
+        SUPPORT: ("speed", True, True), DEALER: ("fast_enough_damage", False, False)}
+    assert _role_names(STRATEGY_FIRST_TURN_DAMAGE, boost) == {
+        SUPPORT: ("fast_enough", True, False), DEALER: ("speed", True, True)}
+    assert _role_names(STRATEGY_FIRST_TURN_DAMAGE, fill)[DEALER][0] == "damage"  # moves on the fill
     assert _role_names(STRATEGY_SECOND_TURN) == {SUPPORT: ("survival", True, False), DEALER: ("damage", True, False)}
 
 
@@ -186,6 +253,8 @@ def test_dialog_hides_what_the_strategy_ignores(dialog, tmp_path):
     dlg._order_section._team_effect_controls[(0, DEALER)][1].setChecked(True)
     assert _shown(dlg, DEALER) == (True, True)
     assert _shown(dialog(STRATEGY_SECOND_TURN, _store(tmp_path)), SUPPORT) == (False, True)
+    tuned = dialog(STRATEGY_FIRST_TURN_DAMAGE, _store(tmp_path))
+    assert _shown(tuned, SUPPORT) == (True, True) and _shown(tuned, DEALER) == (False, False)
 
 
 def test_leader_can_be_chosen_in_every_strategy(dialog, tmp_path):

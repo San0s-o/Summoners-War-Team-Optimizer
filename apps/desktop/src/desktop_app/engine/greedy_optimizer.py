@@ -1769,6 +1769,8 @@ class GreedyRequest:
     enforce_turn_order: bool = True
     unit_team_index: Dict[int, int] | None = None
     unit_team_turn_order: Dict[int, int] | None = None
+    # Who picks runes first inside a team, where that is not the turn order (lowest first).
+    unit_solve_rank: Dict[int, int] | None = None
     unit_spd_leader_bonus_flat: Dict[int, int] | None = None
     # Combat-only bonus (leader skill) per unit: CR/RES/ACC to spot wasted overcap, ATK/CD/CR for expected damage.
     unit_leader_stat_bonus: Dict[int, Dict[str, int]] | None = None
@@ -3648,6 +3650,7 @@ def _reorder_for_turn_order(req: GreedyRequest, unit_ids: List[int]) -> List[int
     # the speed cap mechanism works correctly (unit with turn_order=1 is
     # optimized first -> gets fastest runes -> turn_order=2 is capped below it).
     if req.enforce_turn_order and req.unit_team_index and req.unit_team_turn_order:
+        rank = req.unit_solve_rank or req.unit_team_turn_order
         team_queues: Dict[int, List[int]] = {}
         for uid in unit_ids:
             team = req.unit_team_index.get(int(uid))
@@ -3658,7 +3661,7 @@ def _reorder_for_turn_order(req: GreedyRequest, unit_ids: List[int]) -> List[int
             orig_pos: Dict[int, int] = {int(u): idx for idx, u in enumerate(orig)}
             team_queues[team].sort(
                 key=lambda u, _pos=orig_pos: (
-                    int(req.unit_team_turn_order.get(u, 0) or 0) or 999,
+                    int(rank.get(u, 0) or 0) or 999,
                     int(_pos.get(int(u), 10**9)),
                 )
             )
@@ -3938,8 +3941,9 @@ def _run_pass_with_profile(
             team_turn_map = req.unit_team_turn_order or {}
             my_team = team_idx_map.get(int(uid))
             my_turn = int(team_turn_map.get(int(uid), 0) or 0)
-            if my_team is not None and my_turn > 1:
+            if my_team is not None and my_turn > 0:
                 prev_caps: List[int] = []
+                next_floors: List[int] = []  # only with a solve rank: later turns that picked their runes already
                 for prev in results:
                     if not prev.ok:
                         continue
@@ -3949,12 +3953,15 @@ def _run_pass_with_profile(
                     pturn = int(team_turn_map.get(puid, 0) or 0)
                     if pturn > 0 and pturn < my_turn and int(prev.final_speed or 0) > 1:
                         prev_caps.append(int(prev.final_speed) - 1)
+                    elif pturn > my_turn:
+                        next_floors.append(int(prev.final_speed or 0) + 1)
                 if prev_caps:
                     max_speed_cap = min(prev_caps)
+                min_speed_floor = max(next_floors, default=None)
         min_floor_map = dict(req.unit_min_final_speed or {})
         min_speed_value = int(min_floor_map.get(int(uid), 0) or 0)
         if min_speed_value > 0:
-            min_speed_floor = int(min_speed_value)
+            min_speed_floor = max(int(min_speed_value), int(min_speed_floor or 0))
         max_cap_map = dict(req.unit_max_final_speed or {})
         max_speed_value = int(max_cap_map.get(int(uid), 0) or 0)
         if max_speed_value > 0:

@@ -51,7 +51,10 @@ if TYPE_CHECKING:
 
 _TABLE_STATS = ("HP", "ATK", "DEF", "SPD", "CR", "CD", "RES", "ACC")
 _PCT_STATS = ("CR", "CD", "RES", "ACC")
-_ROLE_COLOURS = {"speed": "elem_water", "filled": "accent", "damage": "orange", "survival": "green"}
+_ROLE_COLOURS = {
+    "speed": "elem_water", "filled": "accent", "damage": "orange", "survival": "green",
+    "fast_enough": "accent", "fast_enough_damage": "orange",
+}
 # Slot-specific mains first, then the %/flat mains every even slot can roll.
 _SLOT_MAINS = {2: ["SPD"], 4: ["CR", "CD"], 6: ["RES", "ACC"]}
 _ASSETS = str(Path(__file__).resolve().parents[2] / "assets")
@@ -425,7 +428,7 @@ class UnitBuildEditorWidget(QScrollArea):
     def set_role(self, role: "StrategyRole") -> None:
         """Name what the strategy builds the monster for and hide the settings that do not count for it."""
         self._role.setText(tr(f"build.role_{role.name}"))
-        self._role.setToolTip(tr(f"build.role_tip_{role.name if role.uses_weights else 'damage_only'}"))
+        self._role.setToolTip(tr("build.role_tip_damage_only" if role.name == "damage" and not role.uses_weights else f"build.role_tip_{role.name}"))
         self._role.setStyleSheet(pill_style(_theme.C[_ROLE_COLOURS[role.name]]))
         self._role.show()
         if self._tick_combo is not None:
