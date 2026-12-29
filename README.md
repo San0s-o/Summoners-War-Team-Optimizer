@@ -14,7 +14,7 @@ Runen-Optimierer und Team-Builder für Summoners War. Verteilt Runen und Artefak
 | **WGB Builder** | 5 Verteidigungsteams (je 3 Monster) für World Guild Battle |
 | **RTA Builder** | Bis zu 25 Monster per Drag & Drop in beliebiger Reihenfolge – mit aktuellem RTA-Snapshot |
 | **Off-Optimierer** | Angriffsteams zusammenstellen, gespeicherte Ingame-Decks übernehmen und die Zugreihenfolge simulieren |
-| **Runen & Artefakte** | Runen (ab +12), Artefakte und Relikte filtern und vergleichen |
+| **Runen & Artefakte** | Runen (ab +12), Artefakte und Relikte filtern und vergleichen, mit den fehlenden Gems und Grinds bis zur Max-Effizienz |
 | **Build-Einstellungen** | Sets, Hauptwerte, Artefakt-Vorgaben, Mindestwerte und Zugreihenfolge festlegen |
 | **Runen-Optimierung** | Automatische Zuweisung via Constraint Solver, inkl. Artefakt-Zuweisung |
 | **Cloud Learning (Full)** | Full-Lizenzen können anonymisierte Lernmetriken und Build-Präferenzen teilen; daraus werden globale Trends geladen |

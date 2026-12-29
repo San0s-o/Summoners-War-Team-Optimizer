@@ -71,6 +71,7 @@ tests/
 !/tests/test_off_content_picker.py
 !/tests/test_rta_order_grid.py
 !/tests/test_rune_stats_sync.py
+!/tests/test_rune_upgrade_plan.py
 !/tests/test_swex_auto_import.py
 !/tests/test_update_installer.py
 tools/

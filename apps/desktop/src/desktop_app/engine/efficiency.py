@@ -17,10 +17,15 @@ from desktop_app.domain.models import Rune, Artifact
 # Only substats (sec_eff incl. grinds) + prefix_eff. Main stat excluded.
 # Returns percentage, e.g. 85.3  (max ~137.5 for perfect Legend with innate).
 
-_GRINDABLE_EFF_IDS = {1, 2, 3, 4, 5, 6, 8}
+# The formula above as weight per point of each stat (effect id).
+_EFF_WEIGHT: Dict[int, float] = {
+    1: 0.35 / 1875, 2: 1 / 40, 3: 0.35 / 100, 4: 1 / 40, 5: 0.35 / 100, 6: 1 / 40,
+    8: 1 / 30, 9: 1 / 30, 10: 1 / 35, 11: 1 / 40, 12: 1 / 40,
+}
+
 _ANCIENT_RUNE_CLASSES = {11, 12, 13, 14, 15, 16}
 
-_GEM_MAX: Dict[Literal["hero", "legend"], Dict[int, float]] = {
+_GEM_MAX: Dict[Literal["hero", "legend"], Dict[int, int]] = {
     "hero": {
         1: 500, 2: 10, 3: 27, 4: 10, 5: 27, 6: 10, 8: 11, 9: 8, 10: 9, 11: 10, 12: 10,
     },
@@ -29,14 +34,14 @@ _GEM_MAX: Dict[Literal["hero", "legend"], Dict[int, float]] = {
     },
 }
 
-_GRIND_MAX: Dict[Literal["hero", "legend"], Dict[int, float]] = {
+_GRIND_MAX: Dict[Literal["hero", "legend"], Dict[int, int]] = {
     "hero": {1: 430, 2: 7, 3: 22, 4: 7, 5: 22, 6: 7, 8: 4},
     "legend": {1: 550, 2: 10, 3: 30, 4: 10, 5: 30, 6: 10, 8: 5},
 }
 
 # Ancient rune caps (community-verified values, e.g. SWOP/SWRT references):
 # https://www.reddit.com/r/summonerswar/comments/sf5f79/ancient_grindsgems_table/
-_GEM_MAX_ANCIENT: Dict[Literal["hero", "legend"], Dict[int, float]] = {
+_GEM_MAX_ANCIENT: Dict[Literal["hero", "legend"], Dict[int, int]] = {
     "hero": {
         1: 480, 2: 13, 3: 34, 4: 13, 5: 34, 6: 13, 8: 9, 9: 8, 10: 10, 11: 11, 12: 11,
     },
@@ -45,7 +50,7 @@ _GEM_MAX_ANCIENT: Dict[Literal["hero", "legend"], Dict[int, float]] = {
     },
 }
 
-_GRIND_MAX_ANCIENT: Dict[Literal["hero", "legend"], Dict[int, float]] = {
+_GRIND_MAX_ANCIENT: Dict[Literal["hero", "legend"], Dict[int, int]] = {
     "hero": {1: 510, 2: 9, 3: 26, 4: 9, 5: 26, 6: 9, 8: 5},
     "legend": {1: 610, 2: 12, 3: 34, 4: 12, 5: 34, 6: 12, 8: 6},
 }
@@ -58,108 +63,73 @@ def _is_ancient_rune(rune: Rune) -> bool:
     return cls in _ANCIENT_RUNE_CLASSES
 
 
+@dataclasses.dataclass(frozen=True)
+class SubUpgrade:
+    """What one substat still needs for the max efficiency; 0 = leave it."""
+
+    gem: int = 0    # value of the enchanted gem that replaces the roll (its old grind is lost)
+    grind: int = 0  # grind to put on
+
+
+def _parsed_subs(rune: Rune) -> List[tuple[int, float, int, float]]:
+    """(effect id, rolled value, enchanted, grind), one entry per rune.sec_eff item."""
+    subs: List[tuple[int, float, int, float]] = []
+    for sec in (rune.sec_eff or []):
+        try:
+            subs.append((
+                int(sec[0] or 0),
+                float(sec[1] or 0),
+                int(sec[2] or 0) if len(sec) >= 3 else 0,
+                float(sec[3] or 0) if len(sec) >= 4 else 0.0,
+            ))
+        except Exception:
+            subs.append((0, 0.0, 0, 0.0))
+    return subs
+
+
+def rune_upgrade_plan(rune: Rune, tier: Literal["hero", "legend"]) -> List[SubUpgrade]:
+    """The gem and grinds behind rune_efficiency_max, one entry per rune.sec_eff item."""
+    ancient = _is_ancient_rune(rune)
+    grind_caps = (_GRIND_MAX_ANCIENT if ancient else _GRIND_MAX)[tier]
+    gem_caps = (_GEM_MAX_ANCIENT if ancient else _GEM_MAX)[tier]
+    subs = _parsed_subs(rune)
+
+    # 1) Max grinds on existing grindable substats
+    plan = [SubUpgrade(grind=cap) if (cap := grind_caps.get(eff_id, 0)) > grind else SubUpgrade()
+            for eff_id, _val, _enchanted, grind in subs]
+
+    # 2) At most one gem upgrade, where it adds the most efficiency, and only if no sub was already enchanted
+    #    (prevents unrealistic stacking and aligns with in-game one-gem behavior)
+    if any(enchanted == 1 for _, _, enchanted, _ in subs):
+        return plan
+    best_idx, best_delta = -1, 0.0
+    for i, (eff_id, val, _enchanted, grind) in enumerate(subs):
+        gem_cap = gem_caps.get(eff_id, 0)
+        if gem_cap <= val:
+            continue
+        delta = (gem_cap + grind_caps.get(eff_id, 0) - val - (plan[i].grind or grind)) * _EFF_WEIGHT[eff_id]
+        if delta > best_delta:
+            best_idx, best_delta = i, delta
+    if best_idx >= 0:
+        eff_id = subs[best_idx][0]
+        plan[best_idx] = SubUpgrade(gem=gem_caps[eff_id], grind=grind_caps.get(eff_id, 0))
+    return plan
+
+
 def _rune_efficiency_internal(rune: Rune, max_tier: Literal["hero", "legend"] | None = None) -> float:
-    hp_pct = atk_pct = def_pct = acc = res = 0.0
-    spd = cr = cd = 0.0
-    hp_flat = atk_flat = def_flat = 0.0
-
-    def _acc_stat(eff_id: int, value: float) -> None:
-        nonlocal hp_pct, atk_pct, def_pct, acc, res
-        nonlocal spd, cr, cd, hp_flat, atk_flat, def_flat
-        if eff_id == 1:
-            hp_flat += value
-        elif eff_id == 2:
-            hp_pct += value
-        elif eff_id == 3:
-            atk_flat += value
-        elif eff_id == 4:
-            atk_pct += value
-        elif eff_id == 5:
-            def_flat += value
-        elif eff_id == 6:
-            def_pct += value
-        elif eff_id == 8:
-            spd += value
-        elif eff_id == 9:
-            cr += value
-        elif eff_id == 10:
-            cd += value
-        elif eff_id == 11:
-            res += value
-        elif eff_id == 12:
-            acc += value
-
+    score = 1.0
     # prefix (innate) stat
     try:
-        _acc_stat(int(rune.prefix_eff[0] or 0), float(rune.prefix_eff[1] or 0))
+        score += float(rune.prefix_eff[1] or 0) * _EFF_WEIGHT.get(int(rune.prefix_eff[0] or 0), 0.0)
     except Exception:
         pass
 
-    subs: List[tuple[int, float, int, float]] = []
-    # substats (including grinds)
-    for sec in (rune.sec_eff or []):
-        if not sec:
-            continue
-        try:
-            eff_id = int(sec[0] or 0)
-            val = float(sec[1] or 0)
-            enchanted = int(sec[2] or 0) if len(sec) >= 3 else 0
-            grind = float(sec[3] or 0) if len(sec) >= 4 else 0.0
-            subs.append((eff_id, val, enchanted, grind))
-        except Exception:
-            continue
-
-    if max_tier in ("hero", "legend"):
-        grind_caps = _GRIND_MAX_ANCIENT if _is_ancient_rune(rune) else _GRIND_MAX
-        gem_caps = _GEM_MAX_ANCIENT if _is_ancient_rune(rune) else _GEM_MAX
-
-        # 1) Max grinds on existing grindable substats
-        totals: List[float] = []
-        for eff_id, val, _enchanted, grind in subs:
-            if eff_id in _GRINDABLE_EFF_IDS:
-                grind_cap = float(grind_caps[max_tier].get(eff_id, 0.0))
-                totals.append(val + max(grind, grind_cap))
-            else:
-                totals.append(val)
-
-        # 2) At most one gem upgrade, and only if no sub was already enchanted
-        #    (prevents unrealistic stacking and aligns with in-game one-gem behavior)
-        has_enchanted = any(ench == 1 for _, _, ench, _ in subs)
-        if not has_enchanted:
-            best_idx = -1
-            best_delta = 0.0
-            for i, (eff_id, val, _enchanted, _grind) in enumerate(subs):
-                gem_cap = float(gem_caps[max_tier].get(eff_id, val))
-                if gem_cap <= val:
-                    continue
-                target = gem_cap
-                if eff_id in _GRINDABLE_EFF_IDS:
-                    target += float(grind_caps[max_tier].get(eff_id, 0.0))
-                delta = target - totals[i]
-                if delta > best_delta:
-                    best_delta = delta
-                    best_idx = i
-            if best_idx >= 0 and best_delta > 0:
-                eff_id, val, _enchanted, _grind = subs[best_idx]
-                target = float(gem_caps[max_tier].get(eff_id, val))
-                if eff_id in _GRINDABLE_EFF_IDS:
-                    target += float(grind_caps[max_tier].get(eff_id, 0.0))
-                totals[best_idx] = target
-
-        for (eff_id, _val, _enchanted, _grind), total in zip(subs, totals):
-            _acc_stat(eff_id, total)
-    else:
-        for eff_id, val, _enchanted, grind in subs:
-            _acc_stat(eff_id, val + grind)
-
-    score = (
-        1
-        + (hp_pct + atk_pct + def_pct + acc + res) / 40
-        + (spd + cr) / 30
-        + cd / 35
-        + hp_flat / 1875 * 0.35
-        + (atk_flat + def_flat) / 100 * 0.35
-    )
+    # substats: as they are (incl. grinds), or after following the upgrade plan
+    subs = _parsed_subs(rune)
+    plan = rune_upgrade_plan(rune, max_tier) if max_tier else [SubUpgrade()] * len(subs)
+    for (eff_id, val, _enchanted, grind), up in zip(subs, plan):
+        total = up.gem + up.grind if up.gem else val + (up.grind or grind)
+        score += total * _EFF_WEIGHT.get(eff_id, 0.0)
     return round(score / 2.8 * 100, 2)
 
 

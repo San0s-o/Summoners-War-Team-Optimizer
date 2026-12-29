@@ -231,6 +231,9 @@ STRINGS: dict[str, str] = {
     "gem_sug.account_pattern_none": "Noch keine Gems im Account gefunden.",
     "gem_sug.count_filtered": "Gem-Vorschläge: {shown} / {total}",
     "gem_sug.hint_no_rows": "Keine Runen ab +12 ohne Gem gefunden.",
+    "rune_opt.card_max_hero": "Hero max {v}%",
+    "rune_opt.plan_gem": "Gem {v}",
+    "rune_opt.plan_grind": "Grind +{v}",
     "gem_sug.hint_no_filter_rows": "Keine Runen für den gewählten Filter gefunden.",
     "gem_sug.col.swap": "Gem-Tausch",
     "gem_sug.col.account_freq": "Häufigkeit",
@@ -634,7 +637,8 @@ STRINGS: dict[str, str] = {
         " Ausgangsausrüstung vorher und nachher vergleichen. Mit <b>Speichern</b> legst du das Ergebnis unter <b>Gespeichert</b> ab.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>7 · Runen, Artefakte &amp; Relikte</h3><p>"
         "Unter <b>Runen &amp; Artefakte</b> kannst du dein Inventar filtern, die Effizienz von Runen und Artefakten"
-        " vergleichen und sehen, auf welchen Monstern Relikte graviert sind.</p>"
+        " vergleichen und sehen, auf welchen Monstern Relikte graviert sind. In Blau steht neben jedem Sub, welcher Gem"
+        " und Grind bis zur maximalen Effizienz fehlt. Sortierst du nach einem Hero-Wert, gilt das für Hero, sonst für Legend.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>8 · Spielstatistiken teilen</h3><p>Wähle im Spiel unter"
         " <b>Monster-Info → Statistiken</b> die Runen oder Artefakte. Das SWEX-Plugin übernimmt die Statistik."
         " In den <b>Einstellungen</b> kannst du das Teilen der aggregierten Werte einzeln aktivieren. Dein Account-Export"

@@ -231,6 +231,9 @@ STRINGS: dict[str, str] = {
     "gem_sug.account_pattern_none": "No gems found in account yet.",
     "gem_sug.count_filtered": "Gem suggestions: {shown} / {total}",
     "gem_sug.hint_no_rows": "No runes at +12 or higher without a gem found.",
+    "rune_opt.card_max_hero": "Hero max {v}%",
+    "rune_opt.plan_gem": "Gem {v}",
+    "rune_opt.plan_grind": "Grind +{v}",
     "gem_sug.hint_no_filter_rows": "No runes match the selected filter.",
     "gem_sug.col.swap": "Suggested Gem Swap",
     "gem_sug.col.account_freq": "Acct. Freq.",
@@ -629,7 +632,8 @@ STRINGS: dict[str, str] = {
         " before and after. Use <b>Save</b> to keep the result under <b>Saved</b>.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>7 · Runes, artifacts &amp; relics</h3><p>"
         "In <b>Runes &amp; Artifacts</b>, filter your inventory, compare rune and artifact efficiency,"
-        " and see which monsters have engraved relics.</p>"
+        " and see which monsters have engraved relics. The blue text next to a substat shows the gem and grind it still needs"
+        " for the maximum efficiency: Hero values when you sort by a Hero value, otherwise Legend.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>8 · Share in-game statistics</h3><p>In the game, go to"
         " <b>Monster Info → Statistics</b> and select runes or artifacts. The SWEX plugin captures the statistics."
         " In <b>Settings</b>, you can choose separately which aggregate values to share. Your account export stays on your device."
