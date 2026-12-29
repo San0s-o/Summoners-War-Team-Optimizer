@@ -5,7 +5,6 @@ from typing import Dict, List, Optional
 
 from PySide6.QtWidgets import QMessageBox
 
-from desktop_app.domain.models import Artifact, Rune
 from desktop_app.domain.optimization_store import SavedUnitResult
 from desktop_app.engine.greedy_optimizer import GreedyUnitResult
 from desktop_app.i18n import tr
@@ -29,54 +28,33 @@ def show_optimize_results(
     if not window.account:
         QMessageBox.warning(window, tr("result.title_siege"), tr("dlg.load_import_first"))
         return
-    rune_lookup: Dict[int, Rune] = {r.rune_id: r for r in window.account.runes}
-    artifact_lookup: Dict[int, Artifact] = {int(a.artifact_id): a for a in window.account.artifacts}
     deck_mode = "siege" if mode in ("siege", "guild", "wgb") else str(mode or "")
     if mode == "off_optimizer":
         deck_mode = off_rune_mode(window)
-    # rune_id -> unit currently wearing it in this mode's deck ("aktuell auf ..." in the result cards)
-    mode_rune_owner: Dict[int, int] = {
-        int(rid): int(uid) for uid, rids in window.account.rune_equip_for_mode(deck_mode).items() for rid in rids
-    }
+    # what every monster wears right now in this mode's deck: to compare with, and to know whom to take an item from
+    account, uids = window.account, [int(r.unit_id) for r in results]
+    before_runes = {uid: {int(r.slot_no): r.rune_id for r in account.equipped_runes_for(uid, deck_mode)} for uid in uids}
+    before_artifacts = {uid: {k: a.artifact_id for k, a in account.equipped_artifacts_for(uid, deck_mode).items()} for uid in uids}
+    rune_owner = {int(i): int(uid) for uid, ids in account.rune_equip_for_mode(deck_mode).items() for i in ids}
+    artifact_owner = {int(i): int(uid) for uid, ids in account.artifact_equip_for_mode(deck_mode).items() for i in ids}
     prev_result_mode_ctx = getattr(window, "_result_mode_context", "")
     window._result_mode_context = str(mode or "").strip().lower()
     mode_key = str(mode or "").strip().lower()
-    compare_store = dict(getattr(window, "_loaded_current_runes_compare_by_mode", {}) or {})
-    compare_snapshot = dict(compare_store.get(mode_key, {}) or {})
-    baseline_runes_by_unit: Dict[int, Dict[int, int]] = {
-        int(uid): {int(slot): int(rid) for slot, rid in dict(by_slot or {}).items()}
-        for uid, by_slot in dict(compare_snapshot.get("runes_by_unit") or {}).items()
-        if int(uid or 0) > 0
-    }
-    baseline_artifacts_by_unit: Dict[int, Dict[int, int]] = {
-        int(uid): {int(t): int(aid) for t, aid in dict(by_type or {}).items()}
-        for uid, by_type in dict(compare_snapshot.get("artifacts_by_unit") or {}).items()
-        if int(uid or 0) > 0
-    }
     try:
         dlg = OptimizeResultDialog(
             window,
             title,
             summary,
             results,
-            rune_lookup,
-            artifact_lookup,
-            window._unit_text,
-            window._unit_icon_for_unit_id,
-            window._unit_final_spd_value,
-            window._unit_final_stats_values,
-            window._rune_set_icon,
-            window._unit_base_stats,
-            window._unit_leader_bonus,
-            window._unit_totem_bonus,
+            before_runes=before_runes,
+            before_artifacts=before_artifacts,
+            rune_owner=rune_owner,
+            artifact_owner=artifact_owner,
+            leader_uid_fn=lambda ids: off_leader_uid(window, ids) if mode_key == "off_optimizer" else ids[0],
             unit_team_index=unit_team_index,
             unit_display_order=unit_display_order,
-            mode_rune_owner=mode_rune_owner,
             team_header_by_index=team_header_by_index,
-            group_size=int(group_size),
-            baseline_runes_by_unit=baseline_runes_by_unit,
-            baseline_artifacts_by_unit=baseline_artifacts_by_unit,
-            show_extra_info=bool(window._show_extra_info_enabled()),
+            group_size=group_size,
         )
         dlg.exec()
     finally:

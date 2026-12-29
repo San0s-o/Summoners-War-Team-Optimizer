@@ -13,7 +13,7 @@ from desktop_app.domain.presets import SET_NAMES
 from desktop_app.importer.sw_json_importer import load_account_from_data
 from desktop_app.ui.main_window_sections import off_optimizer_actions as off
 from desktop_app.ui.main_window_sections import optimizer_context as ctx
-from desktop_app.ui.widgets.unit_build_editor_widget import MainstatPicker, SetPicker
+from desktop_app.ui.widgets.unit_build_editor_widget import MainstatPicker, SetPicker, UnitBuildEditorWidget
 
 
 @pytest.fixture
@@ -163,6 +163,22 @@ def test_loaded_deck_decides_the_equipment_until_the_content_changes(app, tmp_pa
     assert ctx.off_rune_mode(w) == "deck_22_2"
     off._load_deck(w, 3, [1])
     assert ctx.off_rune_mode(w) == "siege"
+
+
+@pytest.mark.parametrize("key, value, shown", [("SPD", 0, 200), ("SPD", 150, 200), ("CR", 85, 70)])
+@pytest.mark.parametrize("clicks", [1, 2])
+def test_minimum_can_be_typed_right_after_a_click(app, key, value, shown, clicks):
+    spin = UnitBuildEditorWidget._make_min_stat_spin(key, value)
+    spin.setSpecialValueText("kein Min")
+    spin.show()
+    spin.activateWindow()
+    edit = spin.lineEdit()
+    for _ in range(clicks if not value else 1):  # a second click into a number places the cursor, as everywhere
+        QTest.mouseClick(edit, Qt.LeftButton, pos=edit.rect().center())
+        app.processEvents()
+        QTest.qWait(QApplication.doubleClickInterval() + 20 if clicks > 1 else 0)
+    QTest.keyClicks(app.focusWidget(), str(shown))
+    assert spin.value() == shown
 
 
 def test_set_picker_offers_every_set_and_locks_the_other_size(app):

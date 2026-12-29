@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, TYPE_CHECKING
 
-from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
@@ -347,6 +347,19 @@ class UnitEditorRefs:
         }
 
 
+class _MinSpin(QSpinBox):
+    """A click selects the content, so typing replaces it. Qt rejects digits typed into the "no min" text."""
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        QTimer.singleShot(0, self.selectAll)  # after the click has placed its cursor
+
+    def keyPressEvent(self, event) -> None:
+        if self.value() == self.minimum() and self.text() == self.specialValueText():
+            self.selectAll()  # a second click has removed the selection
+        super().keyPressEvent(event)
+
+
 class UnitBuildEditorWidget(QScrollArea):
     """Self-contained per-unit build editor page.
 
@@ -472,7 +485,7 @@ class UnitBuildEditorWidget(QScrollArea):
 
     @staticmethod
     def _make_min_stat_spin(key: str, value: int) -> QSpinBox:
-        spin = QSpinBox()
+        spin = _MinSpin()
         spin.setRange(0, 99999)
         spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
         spin.setAlignment(Qt.AlignRight | Qt.AlignVCenter)

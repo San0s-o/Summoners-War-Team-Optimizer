@@ -72,6 +72,7 @@ tests/
 !/tests/test_build_dialog.py
 !/tests/test_off_content_picker.py
 !/tests/test_off_strategies.py
+!/tests/test_optimize_result.py
 !/tests/test_rta_order_grid.py
 !/tests/test_rune_stats_sync.py
 !/tests/test_rune_upgrade_plan.py

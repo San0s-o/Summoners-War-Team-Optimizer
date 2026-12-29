@@ -1,7 +1,7 @@
 """Card grid for rune/artifact inventories: a virtualised QListView plus shared card painting."""
 from __future__ import annotations
 
-from typing import Any, Callable, List, Sequence
+from typing import Any, Callable, List, Sequence, Tuple
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen
@@ -104,6 +104,37 @@ class CardGridView(QListView):
         size = QSize(avail // cols, self._card_h + self.gap)
         if size != self.gridSize():
             self.setGridSize(size)
+
+
+class CardStrip(CardGridView):
+    """The cards of the inventory pages, as high as its rows: the sheet scrolls, not the grid."""
+
+    _count = 0
+    _columns: Tuple[int, ...] = (1,)
+
+    def __init__(self, columns: Tuple[int, ...], min_card_width: int, card_height: int, tooltip_fn):
+        super().__init__(min_card_width, card_height)
+        self._columns = columns  # allowed columns, widest first
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        edge = -(self.gap // 2)  # the grid keeps half a gap beside the cards and a whole one below them
+        self.setViewportMargins(edge, 0, edge, -self.gap)
+        self._cards = CardListModel(tooltip_fn, self)
+        self.setModel(self._cards)
+
+    def set_rows(self, rows: List[Any]) -> None:
+        self._count = len(rows)
+        self._cards.set_rows(rows)
+        self._fit_grid()
+
+    def _fit_grid(self) -> None:
+        avail = max(self._min_w, self.viewport().width() - dp(2))
+        cols = next((n for n in self._columns if n * (self._min_w + self.gap) <= avail), 1)
+        self.setGridSize(QSize(avail // cols, self._card_h + self.gap))
+        self.setFixedHeight(max(0, -(-self._count // cols) * self.gridSize().height() - self.gap))
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        event.ignore()
 
 
 class CardDelegate(QStyledItemDelegate):

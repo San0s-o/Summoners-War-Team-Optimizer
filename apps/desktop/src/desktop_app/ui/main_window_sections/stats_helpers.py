@@ -6,6 +6,7 @@ from desktop_app.domain.models import projected_mainstat_value
 from desktop_app.domain.monster_db import leader_bonus
 from desktop_app.domain.presets import SET_SIZES, SET_STAT_BONUS
 from desktop_app.ui.main_window_sections.optimizer_context import lead_of, off_leader_uid
+from desktop_app.ui.siege_cards_widget import _artifact_stat_bonus
 
 def unit_base_stats(window, unit_id: int) -> Dict[str, int]:
     if not window.account:
@@ -173,6 +174,8 @@ def unit_final_stats_values(
     spd_from_totem = int(base_spd * int(window.account.sky_tribe_totem_spd_pct or 0) / 100)
 
     lead = window._unit_leader_bonus(unit_id, team_unit_ids)
+    worn = set((artifacts_by_unit or {}).get(unit_id, {}).values())
+    art = _artifact_stat_bonus([a for a in window.account.artifacts if a.artifact_id in worn])
     total = {
         "HP": base_hp + flat_hp + int(base_hp * pct_hp / 100),
         "ATK": base_atk + flat_atk + int(base_atk * pct_atk / 100),
@@ -183,7 +186,7 @@ def unit_final_stats_values(
         "RES": base_res + add_res,
         "ACC": base_acc + add_acc,
     }
-    return {stat: int(value + lead.get(stat, 0)) for stat, value in total.items()}
+    return {stat: int(value + lead.get(stat, 0) + art[stat]) for stat, value in total.items()}
 
 
 def team_leader_skill(window, team_unit_ids: List[int]):

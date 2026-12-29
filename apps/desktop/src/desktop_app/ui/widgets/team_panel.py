@@ -79,9 +79,20 @@ class StatTile(QFrame):
         grid.addWidget(self._bonus, 0, 1)
         grid.addWidget(self._total, 1, 0, 1, 2)
 
-    def set_value(self, total: int, base: int) -> None:
+    def set_value(self, total: int, base: int, before: Optional[int] = None) -> None:
+        """With *before*, the corner shows the change instead of the bonus."""
         self._total.setText(_number(self._stat, total))
-        self._bonus.setText(_number(self._stat, total - base, "+"))
+        if before is None:
+            self._bonus.setText(_number(self._stat, total - base, "+"))
+            self._bonus.setStyleSheet("")
+            return
+        c, change = _theme.C, total - before
+        self._bonus.setText(_number(self._stat, change, "+" if change > 0 else "") if change else "=")
+        self._bonus.setStyleSheet(f"color: {c['green'] if change > 0 else c['red'] if change else c['text_dim']}; font-weight: 700;")
+        if change:
+            self._total.setTextFormat(Qt.RichText)
+            self._total.setText(f"<span style='color:{c['text_dim']}; font-size:10pt; font-weight:400'>"
+                                f"{_number(self._stat, before)} ›</span> {_number(self._stat, total)}")
 
 
 class _MonsterColumn(QFrame):

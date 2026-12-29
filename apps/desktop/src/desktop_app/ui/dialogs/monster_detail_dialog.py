@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout,
     QWidget,
 )
 
-from desktop_app.domain.models import AccountData, Unit, compute_unit_stats
+from desktop_app.domain.models import AccountData, Relic, Unit, compute_unit_stats
 from desktop_app.domain.monster_db import MonsterDB, MonsterInfo
 from desktop_app.i18n import tr
 from desktop_app.ui import artifact_optimization_widget as artifact_cards
@@ -21,7 +21,7 @@ from desktop_app.ui.dpi import dp
 from desktop_app.ui.siege_cards_widget import (
     RuneStar, _build_stat_breakdown, _icon_for, _relic_tier_colour, _relic_tooltip, _set_chips,
 )
-from desktop_app.ui.widgets.card_grid import CardGridView, CardListModel, eff_colour
+from desktop_app.ui.widgets.card_grid import CardStrip, eff_colour
 from desktop_app.ui.widgets.chips import FlowLayout
 from desktop_app.ui.widgets.close_button import _mix
 from desktop_app.ui.widgets.def_board import pill_style
@@ -30,35 +30,29 @@ from desktop_app.ui.widgets.unit_build_editor_widget import SegmentedChoice
 from desktop_app.ui.widgets.unit_slot_card import _Portrait, element_colour
 
 
-class _CardStrip(CardGridView):
-    """The cards of the inventory pages, as high as its rows: the sheet scrolls, not the grid."""
+def header_style(accent: QColor) -> str:
+    """The frame "detailHeader" in the element colour."""
+    c = _theme.C
+    return (
+        f"QFrame#detailHeader {{ background: qlineargradient(x1:0, y1:0, x2:0.6, y2:1,"
+        f" stop:0 {_mix(QColor(c['card_bg']), accent, 0.26).name()}, stop:1 {c['card_bg']});"
+        f" border: 1px solid {c['card_border']}; border-radius: {dp(13)}px; }}"
+    )
 
-    _count = 0
-    _columns: Tuple[int, ...] = (1,)
 
-    def __init__(self, columns: Tuple[int, ...], min_card_width: int, card_height: int, tooltip_fn):
-        super().__init__(min_card_width, card_height)
-        self._columns = columns  # allowed columns, widest first
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        edge = -(self.gap // 2)  # the grid keeps half a gap beside the cards and a whole one below them
-        self.setViewportMargins(edge, 0, edge, -self.gap)
-        self._cards = CardListModel(tooltip_fn, self)
-        self.setModel(self._cards)
-
-    def set_rows(self, rows: List[Any]) -> None:
-        self._count = len(rows)
-        self._cards.set_rows(rows)
-        self._fit_grid()
-
-    def _fit_grid(self) -> None:
-        avail = max(self._min_w, self.viewport().width() - dp(2))
-        cols = next((n for n in self._columns if n * (self._min_w + self.gap) <= avail), 1)
-        self.setGridSize(QSize(avail // cols, self._card_h + self.gap))
-        self.setFixedHeight(max(0, -(-self._count // cols) * self.gridSize().height() - self.gap))
-
-    def wheelEvent(self, event) -> None:  # noqa: N802
-        event.ignore()
+def show_relic(label: QLabel, relic: Optional[Relic], stats: Dict[str, int]) -> None:
+    """The relic as a card like the runes and artifacts next to it."""
+    label.setVisible(relic is not None)
+    if relic is None:
+        return
+    c = _theme.C
+    label.setTextFormat(Qt.RichText)
+    label.setAlignment(Qt.AlignTop)
+    label.setWordWrap(True)
+    label.setText(_relic_tooltip(relic, stats))
+    label.setStyleSheet(
+        f"background: {c['card_bg']}; border: 1px solid {c['card_border']}; border-radius: {dp(10)}px;"
+        f" border-left: {dp(4)}px solid {_relic_tier_colour(relic)}; padding: {dp(10)}px {dp(12)}px;")
 
 
 class MonsterDetailDialog(QDialog):
@@ -91,18 +85,15 @@ class MonsterDetailDialog(QDialog):
         scroll.setWidget(content)
 
         root.addWidget(self._build_header())
-        self._runes = _CardStrip((6, 3, 2), dp(300), dp(244), rune_cards._row_tooltip)
+        self._runes = CardStrip((6, 3, 2), dp(300), dp(244), rune_cards._row_tooltip)
         self._runes.setItemDelegate(rune_cards._RuneCardDelegate(self._runes, None))
         root.addWidget(self._runes)
         row = QHBoxLayout()
         row.setSpacing(dp(10))
-        self._artifacts = _CardStrip((2,), dp(360), dp(248), artifact_cards._row_tooltip)
+        self._artifacts = CardStrip((2,), dp(360), dp(248), artifact_cards._row_tooltip)
         self._artifacts.setItemDelegate(artifact_cards._ArtifactCardDelegate(self._artifacts, None))
         row.addWidget(self._artifacts, 2, Qt.AlignTop)
         self._relic = QLabel()
-        self._relic.setTextFormat(Qt.RichText)
-        self._relic.setAlignment(Qt.AlignTop)
-        self._relic.setWordWrap(True)
         row.addWidget(self._relic, 1)
         root.addLayout(row)
         self._add_skills(root)
@@ -122,11 +113,7 @@ class MonsterDetailDialog(QDialog):
         accent = element_colour(element)
         frame = QFrame()
         frame.setObjectName("detailHeader")
-        frame.setStyleSheet(
-            f"QFrame#detailHeader {{ background: qlineargradient(x1:0, y1:0, x2:0.6, y2:1,"
-            f" stop:0 {_mix(QColor(c['card_bg']), accent, 0.26).name()}, stop:1 {c['card_bg']});"
-            f" border: 1px solid {c['card_border']}; border-radius: {dp(13)}px; }}"
-        )
+        frame.setStyleSheet(header_style(accent))
         head = QHBoxLayout(frame)
         head.setContentsMargins(dp(16), dp(14), dp(16), dp(14))
         head.setSpacing(dp(20))
@@ -222,14 +209,7 @@ class MonsterDetailDialog(QDialog):
             self._unit, artifacts, compute_unit_stats(self._unit, runes, relic_pct=account.relic_stat_pct(uid)), {})
         for stat, tile in zip(STATS, self._tiles):
             tile.set_value(stats[stat]["total"], stats[stat]["base"])
-        relic = account.unit_relics.get(uid)
-        self._relic.setVisible(relic is not None)
-        if relic is not None:
-            c = _theme.C
-            self._relic.setText(_relic_tooltip(relic, {stat: v["battle"] for stat, v in stats.items()}))
-            self._relic.setStyleSheet(
-                f"background: {c['card_bg']}; border: 1px solid {c['card_border']}; border-radius: {dp(10)}px;"
-                f" border-left: {dp(4)}px solid {_relic_tier_colour(relic)}; padding: {dp(10)}px {dp(12)}px;")
+        show_relic(self._relic, account.unit_relics.get(uid), {stat: v["battle"] for stat, v in stats.items()})
 
     # ── skills ───────────────────────────────────────────────
     def _add_skills(self, root: QVBoxLayout) -> None:

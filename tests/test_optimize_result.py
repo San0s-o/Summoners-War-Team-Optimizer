@@ -1,0 +1,85 @@
+"""Result window: every monster is compared with what it wears now in the chosen team."""
+from types import SimpleNamespace
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QWidget
+
+from desktop_app.domain.models import AccountData, Artifact, Rune, Unit
+from desktop_app.engine.greedy_optimizer import GreedyUnitResult
+from desktop_app.ui.dialogs import optimize_result_dialog as dialog
+from desktop_app.ui.main_window_sections import results_section, stats_helpers
+
+
+class _Window(QWidget):
+    """The parts of the main window the result window asks for."""
+
+    def __init__(self, account, assets_dir):
+        super().__init__()
+        self.account, self.assets_dir, self.off_pool_mode, self.off_deck = account, assets_dir, "siege", "deck_22_1"
+        self.off_optimizer_leader_uid = 0
+        self.monster_db = SimpleNamespace(element_for=lambda _mid: "Fire", leader_skill_for=lambda _mid: None)
+        self._unit_icon_for_unit_id = lambda _uid: QIcon()
+        self._monster_name_for_unit_id = lambda uid: f"M{uid}"
+        self._spd_from_stat_tuple = lambda stat: 0
+        self._team_leader_skill = lambda ids: stats_helpers.team_leader_skill(self, ids)
+        self._unit_leader_bonus = lambda uid, ids: stats_helpers.unit_leader_bonus(self, uid, ids)
+        self._unit_totem_bonus = lambda uid: stats_helpers.unit_totem_bonus(self, uid)
+        self._unit_base_stats = lambda uid: stats_helpers.unit_base_stats(self, uid)
+        self._unit_final_stats_values = lambda *a: stats_helpers.unit_final_stats_values(self, *a)
+
+
+def _rune(rid, slot, main, upgrade=15):
+    return Rune(rune_id=rid, slot_no=slot, set_id=1, rank=5, rune_class=6, upgrade_curr=upgrade, pri_eff=main,
+                prefix_eff=(0, 0), sec_eff=[], occupied_type=0, occupied_id=0)
+
+
+@pytest.fixture
+def shown(monkeypatch, tmp_path):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    units = {uid: Unit(uid, 30000 + uid, 1, 40, 6, 700, 700, 700, 100, 15, 0, 15, 50) for uid in (1, 2, 3)}
+    runes = [_rune(11, 2, (8, 42)), _rune(12, 4, (4, 63)), _rune(13, 4, (10, 68), upgrade=12)]
+    artifacts = [Artifact(rid, 0, 1, 1, 1, 5, 15, 5, main) for rid, main in ((21, (100, 1500)), (22, (101, 100)))]
+    account = AccountData(units_by_id=units, runes=runes, artifacts=artifacts)
+    account.deck_equip = {"deck_22_1": ({1: [11, 12], 2: [13]}, {1: [21]})}
+    opened = []
+    monkeypatch.setattr(dialog.OptimizeResultDialog, "exec", lambda self: opened.append(self))
+    window = _Window(account, tmp_path)
+    results = [
+        GreedyUnitResult(1, True, "", runes_by_slot={2: 11, 4: 13}, artifacts_by_type={1: 22}),
+        GreedyUnitResult(2, False, "keine passenden Runen"),
+        GreedyUnitResult(3, True, "", runes_by_slot={4: 12}),
+    ]
+    results_section.show_optimize_results(window, "Off", "ok\nDetails", results, mode="off_optimizer")
+    [dlg] = opened
+    yield dlg, app
+    dlg.close()
+
+
+def _member(dlg, i):
+    return dlg.members.model().index(i, 0).data(Qt.UserRole)
+
+
+def test_result_is_compared_with_the_gear_of_the_loaded_deck(shown):
+    dlg, _app = shown
+    first, _failed, third = (_member(dlg, i) for i in range(3))
+    assert (first.before["SPD"], first.after["SPD"]) == (142, 142)
+    assert first.before["ATK"] - first.after["ATK"] == int(700 * 0.63) - 100  # ATK% rune out, ATK artifact in
+    assert first.before["HP"] - first.after["HP"] == 1500  # the old artifact
+    assert first.after["CD"] == 50 + 80  # the +12 rune counts as +15
+    damage = first.metrics[1]
+    assert damage.now == dialog._damage(first.after) and damage.before == dialog._damage(first.before)
+    assert third.before == {} and third.metrics[0].before is None  # wears nothing in this team: nothing to compare
+
+
+def test_cards_say_what_stays_and_whom_to_take_the_rest_from(shown):
+    dlg, _app = shown
+    kept, swapped = dlg._runes.model()._rows
+    assert kept.monster_uid == 1 and kept.monster == dialog.tr("result.stays")
+    assert (swapped.monster_uid, swapped.monster, swapped.level) == (2, "M2", "+12→15")
+    dlg.members.setCurrentIndex(dlg.members.model().index(1, 0))
+    assert dlg._sheet.isHidden() and "keine passenden Runen" in dlg._error.text()
+    dlg.members.setCurrentIndex(dlg.members.model().index(2, 0))
+    assert not dlg._sheet.isHidden() and dlg._old.isHidden()  # no star "before" without runes

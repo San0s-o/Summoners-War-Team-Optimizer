@@ -142,6 +142,7 @@ class _RuneRow:
     subs: List[_Sub] = field(default_factory=list)
     monster_uid: int = 0
     monster: str = ""
+    level: str = ""   # instead of the rune's own level, e.g. "+12→15"
     search: str = ""
 
 
@@ -218,12 +219,12 @@ class _RuneCardDelegate(CardDelegate):
         shift = (badge - side) / 2
         p.drawPixmap(QRectF(x + shift, y + shift, side, side).toRect(), rune_icon(row.rune).pixmap(side * 2, side * 2))
         tx = x + badge + dp(10)
-        right_w = dp(64)
+        right_w = dp(84 if row.level else 64)
         draw_text(p, QRectF(tx, y, w - badge - dp(10) - right_w, badge / 2), row.set_name, font(base, 1.5, True), text)
         draw_text(p, QRectF(tx, y + badge / 2, w - badge - dp(10) - right_w, badge / 2), row.quality,
                   font(base, -0.5), row.quality_colour)
-        draw_text(p, QRectF(r.right() - right_w, y, right_w, badge / 2), f"+{int(row.rune.upgrade_curr or 0)}",
-                  font(base, 1.5, True), text, Qt.AlignRight | Qt.AlignVCenter)
+        draw_text(p, QRectF(r.right() - right_w, y, right_w, badge / 2), row.level or f"+{int(row.rune.upgrade_curr or 0)}",
+                  font(base, 1.5, True), QColor(c["orange"]) if row.level else text, Qt.AlignRight | Qt.AlignVCenter)
         draw_text(p, QRectF(r.right() - right_w, y + badge / 2, right_w, badge / 2),
                   f"{tr('ui.slot')} {int(row.rune.slot_no or 0)}", font(base, -0.5), dim, Qt.AlignRight | Qt.AlignVCenter)
 
