@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
 from desktop_app.domain.artifact_effects import artifact_effect_is_legacy
+from desktop_app.domain.monster_db import LeaderSkill, lead_areas_for_pool, lead_counts  # noqa: F401
 from desktop_app.i18n import tr
 from desktop_app.ui.siege_cards_widget import lead_text
 
@@ -325,46 +326,28 @@ def effect_capabilities_by_unit(window, unit_ids: List[int]) -> Dict[int, Dict[s
     return out
 
 
-def lead_areas_for_pool(pool_mode: str) -> Tuple[str, ...]:
-    """Leader-skill areas active in a pool: Arena leads only work in Arena, Guild leads in Siege/WGB."""
-    return ("Arena", "General") if str(pool_mode or "").strip().lower() == "arena" else ("Guild", "General")
+def lead_of(window, uid: int, pool_mode: str) -> LeaderSkill | None:
+    """The monster's leader skill, None if it does nothing in this pool."""
+    unit = window.account.units_by_id.get(int(uid)) if window.account else None
+    lead = window.monster_db.leader_skill_for(unit.unit_master_id) if unit else None
+    return lead if lead_counts(lead, pool_mode) else None
 
 
 def lead_pill_text(window, uid: int, pool_mode: str) -> str:
     """"Lead SPD +24 %" for the team's leader, empty if the skill does nothing in this pool."""
-    unit = window.account.units_by_id.get(int(uid)) if window.account else None
-    lead = window.monster_db.leader_skill_for(unit.unit_master_id) if unit else None
-    return lead_text(lead) if lead is not None and lead.area in lead_areas_for_pool(pool_mode) else ""
+    lead = lead_of(window, uid, pool_mode)
+    return lead_text(lead) if lead else ""
 
 
-def speed_leader_bonus_map(
-    window,
-    team_unit_ids: List[int],
-    leader_uid: int = 0,
-    lead_pct_override: int = 0,
-    pool_mode: str = "arena",
-) -> Dict[int, int]:
-    """Flat SPD each unit gets from the team's speed lead (override % or the leader's own skill)."""
-    out: Dict[int, int] = {}
-    ids = [int(uid) for uid in (team_unit_ids or []) if int(uid) > 0]
-    if not ids or not window.account:
-        return out
-    candidate_leader_uid = int(leader_uid or 0)
-    if candidate_leader_uid <= 0 or candidate_leader_uid not in ids:
-        candidate_leader_uid = int(ids[0])
-    pct = int(lead_pct_override or 0)
-    if pct <= 0:
-        leader = window.account.units_by_id.get(int(candidate_leader_uid))
-        if leader is None:
-            return out
-        ls = window.monster_db.leader_skill_for(int(leader.unit_master_id))
-        if not ls or str(ls.stat) != "SPD%" or str(ls.area) not in lead_areas_for_pool(pool_mode):
-            return out
-        pct = int(ls.amount or 0)
-    if pct <= 0:
-        return out
-    for uid in ids:
-        u = window.account.units_by_id.get(int(uid))
-        if u is not None:
-            out[int(uid)] = int(int(u.base_spd or 0) * pct / 100)
-    return out
+def off_rune_mode(window) -> str:
+    """Whose equipment the off optimizer's team wears: the loaded in-game deck's own, otherwise that of the content."""
+    deck = getattr(window, "off_deck", "")
+    if window.account and deck in window.account.deck_equip:
+        return deck
+    return "arena" if window.off_pool_mode == "arena" else "siege"
+
+
+def off_leader_uid(window, team_unit_ids: List[int]) -> int:
+    """Leader chosen for the off optimizer's team, otherwise slot 1 as in the game."""
+    chosen = int(window.off_optimizer_leader_uid or 0)
+    return chosen if chosen in team_unit_ids else next(iter(team_unit_ids), 0)

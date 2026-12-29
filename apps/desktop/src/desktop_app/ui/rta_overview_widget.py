@@ -11,8 +11,8 @@ from PySide6.QtWidgets import (
 )
 
 from desktop_app.domain.models import AccountData, Unit, Rune, Artifact, Relic, compute_unit_stats
-from desktop_app.domain.monster_db import MonsterDB
-from desktop_app.ui.siege_cards_widget import MonsterCard, _icon_for, _build_stat_breakdown
+from desktop_app.domain.monster_db import MonsterDB, leader_bonus
+from desktop_app.ui.siege_cards_widget import LeadPicker, MonsterCard, _icon_for, _build_stat_breakdown
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 
@@ -24,8 +24,7 @@ MAX_COLUMNS = 6
 class RtaOverviewWidget(QWidget):
     """Shows all fully-equipped RTA monsters in a sortable RTA grid by SPD.
 
-    A row of speed-lead buttons at the top lets the user toggle different
-    speed leads and see how the turn order changes.
+    The lead at the top can be switched to see how stats and turn order change.
     Grid columns can be adjusted with Ctrl + mouse wheel (4..6).
     """
 
@@ -34,21 +33,15 @@ class RtaOverviewWidget(QWidget):
         self._account: Optional[AccountData] = None
         self._monster_db: Optional[MonsterDB] = None
         self._assets_dir: Optional[Path] = None
-        self._current_speed_lead_pct = 0
         self._columns = MIN_COLUMNS
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(dp(4), dp(4), dp(4), dp(4))
         outer.setSpacing(dp(4))
 
-        # ── speed-lead button bar ────────────────────────────
-        self._lead_bar = QHBoxLayout()
-        self._lead_bar.setSpacing(dp(4))
-        self._lead_label = QLabel(tr("rta.spd_lead"))
-        self._lead_label.setTextFormat(Qt.RichText)
-        self._lead_bar.addWidget(self._lead_label)
-        self._lead_bar.addStretch()
-        outer.addLayout(self._lead_bar)
+        self._lead_picker = LeadPicker()
+        self._lead_picker.changed.connect(self._render_grid)
+        outer.addWidget(self._lead_picker)
 
         # ── scrollable card grid ─────────────────────────────
         self._scroll = QScrollArea()
@@ -63,8 +56,7 @@ class RtaOverviewWidget(QWidget):
         self._grid.setSpacing(dp(6))
         self._scroll.setWidget(self._container)
 
-        self._lead_buttons: List[QPushButton] = []
-        self._build_speed_lead_buttons()
+        self._fill_leads()
         self._render_grid()
 
     def eventFilter(self, watched, event) -> bool:
@@ -84,73 +76,18 @@ class RtaOverviewWidget(QWidget):
         self._account = account
         self._monster_db = monster_db
         self._assets_dir = assets_dir
-        self._current_speed_lead_pct = 0
-        self._build_speed_lead_buttons()
+        self._fill_leads()
         self._render_grid()
 
     def retranslate(self) -> None:
-        self._lead_label.setText(tr("rta.spd_lead"))
-        self._build_speed_lead_buttons()
+        self._fill_leads()
         self._render_grid()
 
-    # ── speed-lead buttons ───────────────────────────────────
-    def _build_speed_lead_buttons(self) -> None:
-        # Remove old buttons
-        for btn in self._lead_buttons:
-            self._lead_bar.removeWidget(btn)
-            btn.deleteLater()
-        self._lead_buttons.clear()
-        self._lead_label.setVisible(bool(self._account and self._monster_db))
-
-        if not self._account or not self._monster_db:
-            return
-
-        active_uids = self._account.rta_active_unit_ids()
-
-        # Collect unique speed leads: pct -> list of monster names
-        leads: Dict[int, List[str]] = {}
-        for uid in active_uids:
-            unit = self._account.units_by_id.get(uid)
-            if not unit:
-                continue
-            pct = self._monster_db.rta_speed_lead_percent_for(unit.unit_master_id)
-            if pct > 0:
-                name = self._monster_db.name_for(unit.unit_master_id)
-                leads.setdefault(pct, []).append(name)
-
-        # "Kein Lead" button always first
-        btn_none = QPushButton(tr("rta.no_lead"))
-        active = self._current_speed_lead_pct == 0
-        btn_none.setProperty("chip", True)
-        btn_none.setCheckable(True)
-        btn_none.setChecked(active)
-        btn_none.clicked.connect(lambda: self._on_lead_clicked(0, btn_none))
-        # Insert before the stretch
-        self._lead_bar.insertWidget(self._lead_bar.count() - 1, btn_none)
-        self._lead_buttons.append(btn_none)
-
-        # One button per unique speed-lead percentage (sorted descending)
-        for pct in sorted(leads.keys(), reverse=True):
-            names = leads[pct]
-            label = ", ".join(sorted(set(names)))
-            if len(label) > 30:
-                label = label[:29] + "…"
-            btn = QPushButton(f"{label} ({pct}%)")
-            active = self._current_speed_lead_pct == pct
-            btn.setProperty("chip", True)
-            btn.setCheckable(True)
-            btn.setChecked(active)
-            btn.clicked.connect(lambda checked, p=pct, b=btn: self._on_lead_clicked(p, b))
-            self._lead_bar.insertWidget(self._lead_bar.count() - 1, btn)
-            self._lead_buttons.append(btn)
-
-    def _on_lead_clicked(self, pct: int, clicked_btn: QPushButton) -> None:
-        self._current_speed_lead_pct = pct
-        for btn in self._lead_buttons:
-            is_active = btn is clicked_btn
-            btn.setChecked(is_active)
-        self._render_grid()
-
+    def _fill_leads(self) -> None:
+        ready = bool(self._account and self._monster_db)
+        self._lead_picker.setVisible(ready)
+        if ready:
+            self._lead_picker.fill(self._account.rta_active_unit_ids(), self._account, self._monster_db)
 
     # ── grid rendering ───────────────────────────────────────
     def _render_grid(self) -> None:
@@ -179,23 +116,10 @@ class RtaOverviewWidget(QWidget):
             icon = _icon_for(self._monster_db, unit.unit_master_id, self._assets_dir)
             runes = self._account.equipped_runes_for(uid, mode="rta")
             artifacts = self._equipped_artifacts_for(uid)
-            stats = compute_unit_stats(
-                unit,
-                runes,
-                self._current_speed_lead_pct,
-                0,  # buildings (SPD totem) don't apply in RTA
-                self._account.relic_stat_pct(uid),
-            )
-            leader_bonus: Dict[str, int] = {}
-            if int(self._current_speed_lead_pct or 0) > 0:
-                leader_bonus["SPD"] = int(int(unit.base_spd or 0) * int(self._current_speed_lead_pct) / 100)
-            breakdown = _build_stat_breakdown(
-                unit=unit,
-                artifacts=artifacts,
-                total_with_tower_and_leader=stats,
-                leader_bonus=leader_bonus,
-            )
-            entries.append((unit, name, element, icon, runes, artifacts, breakdown, int(stats.get("SPD", 0)), self._account.unit_relics.get(uid)))
+            # buildings (SPD totem) don't apply in RTA
+            stats = compute_unit_stats(unit, runes, relic_pct=self._account.relic_stat_pct(uid))
+            breakdown = _build_stat_breakdown(unit, artifacts, stats, leader_bonus(self._lead_picker.lead(), unit, element))
+            entries.append((unit, name, element, icon, runes, artifacts, breakdown, breakdown["SPD"]["battle"], self._account.unit_relics.get(uid)))
 
         # Sort by SPD descending (turn order: fastest first)
         entries.sort(key=lambda e: int(e[7]), reverse=True)

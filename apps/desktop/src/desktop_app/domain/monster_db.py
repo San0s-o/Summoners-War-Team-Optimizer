@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Optional, Any, List, Tuple
 
+from desktop_app.domain.models import Unit
 from desktop_app.domain.monster_catalog import CATALOG_FILENAME, decode_catalog
 
 
@@ -13,7 +14,27 @@ class LeaderSkill:
     stat: str       # "HP%", "ATK%", "DEF%", "SPD%", "CR%", "CD%", "RES%", "ACC%"
     amount: int     # percentage value
     area: str       # "General", "Arena", "Guild", "Dungeon", "Element"
-    element: str    # only for area=="Element", e.g. "Fire"; otherwise ""
+    element: str    # only monsters of this element get it, e.g. "Fire"; "" = everyone
+
+
+def lead_areas_for_pool(pool_mode: str) -> Tuple[str, ...]:
+    """Arena leads only work in Arena (and RTA), Guild leads in Siege/WGB."""
+    arena = str(pool_mode or "").strip().lower() in ("arena", "rta")
+    return ("Arena", "General") if arena else ("Guild", "General")
+
+
+def lead_counts(lead: Optional[LeaderSkill], pool_mode: str) -> bool:
+    """Element leads work in every content, Dungeon leads in none of ours."""
+    return lead is not None and (lead.area == "Element" or lead.area in lead_areas_for_pool(pool_mode))
+
+
+def leader_bonus(lead: Optional[LeaderSkill], unit: Unit, element: str) -> Dict[str, int]:
+    """What the team's leader skill adds to one monster: {"ATK": 297}, in points for CR/CD/RES/ACC."""
+    if lead is None or (lead.element and lead.element != element):
+        return {}
+    stat = lead.stat.rstrip("%")
+    base = {"HP": unit.base_con * 15, "ATK": unit.base_atk, "DEF": unit.base_def, "SPD": unit.base_spd}.get(stat)
+    return {stat: int(lead.amount) if base is None else int(base * lead.amount / 100)}
 
 
 @dataclass(frozen=True)
@@ -303,19 +324,6 @@ class MonsterDB:
             "atb_boost_skill_icon": str(raw.get("atb_boost_skill_icon", "") or ""),
             "atb_boost_single_target": bool(raw.get("atb_boost_single_target", False)),
         }
-
-    def speed_lead_percent_for(self, com2us_id: int) -> int:
-        ls = self.leader_skill_for(com2us_id)
-        if ls and ls.stat == "SPD%":
-            return ls.amount
-        return 0
-
-    def rta_speed_lead_percent_for(self, com2us_id: int) -> int:
-        """SPD lead % that applies in RTA (General or Arena area only)."""
-        ls = self.leader_skill_for(com2us_id)
-        if ls and ls.stat == "SPD%" and ls.area in ("General", "Arena"):
-            return ls.amount
-        return 0
 
     @staticmethod
     def _parse_leader_skill(raw: Dict[str, Any]) -> Optional[LeaderSkill]:

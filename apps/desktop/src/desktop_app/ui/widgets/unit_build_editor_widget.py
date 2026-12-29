@@ -39,16 +39,19 @@ from desktop_app.ui.rune_optimization_widget import _main_label
 from desktop_app.ui.siege_cards_widget import _artifact_type_icon, _rune_set_icon_cached
 from desktop_app.ui.widgets import chips
 from desktop_app.ui.widgets.close_button import _mix
+from desktop_app.ui.widgets.def_board import pill_style
 from desktop_app.ui.widgets.picker_field import PickerField
 from desktop_app.ui.widgets.selection_combos import _NoScrollComboBox
 from desktop_app.ui.widgets.unit_slot_card import _Portrait, element_colour
 
 if TYPE_CHECKING:
     from desktop_app.domain.models import AccountData
+    from desktop_app.engine.off_optimizer import StrategyRole
 
 
 _TABLE_STATS = ("HP", "ATK", "DEF", "SPD", "CR", "CD", "RES", "ACC")
 _PCT_STATS = ("CR", "CD", "RES", "ACC")
+_ROLE_COLOURS = {"speed": "elem_water", "filled": "accent", "damage": "orange", "survival": "green"}
 # Slot-specific mains first, then the %/flat mains every even slot can roll.
 _SLOT_MAINS = {2: ["SPD"], 4: ["CR", "CD"], 6: ["RES", "ACC"]}
 _ASSETS = str(Path(__file__).resolve().parents[2] / "assets")
@@ -380,8 +383,10 @@ class UnitBuildEditorWidget(QScrollArea):
         name: str = "",
         icon: QIcon | None = None,
         tick_combo: QComboBox | None = None,
+        weight_start: Dict[str, float] | None = None,
     ) -> None:
         super().__init__(parent)
+        self._weight_start = dict(weight_start or {})  # slider positions where the build has no weight of its own
         self._name, self._icon, self._tick_combo = name, icon or QIcon(), tick_combo
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
@@ -403,6 +408,18 @@ class UnitBuildEditorWidget(QScrollArea):
 
     def set_position(self, text: str) -> None:
         self._position.setText(text)
+
+    def set_role(self, role: "StrategyRole") -> None:
+        """Name what the strategy builds the monster for and hide the settings that do not count for it."""
+        self._role.setText(tr(f"build.role_{role.name}"))
+        self._role.setToolTip(tr(f"build.role_tip_{role.name if role.uses_weights else 'damage_only'}"))
+        self._role.setStyleSheet(pill_style(_theme.C[_ROLE_COLOURS[role.name]]))
+        self._role.show()
+        if self._tick_combo is not None:
+            self._tick_box.setVisible(role.uses_tick)
+        for widget in self._weight_widgets:
+            widget.setVisible(role.uses_weights)
+        self._stats_hint.setText(tr("build.stat_targets_short" if role.uses_weights else "build.stat_targets_damage"))
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -545,7 +562,7 @@ class UnitBuildEditorWidget(QScrollArea):
         min_totals = min_totals_for_build(dict(getattr(build, "min_stats", {}) or {}), base_stats)
         min_spins: Dict[str, QSpinBox] = {key: self._make_min_stat_spin(key, min_totals[key]) for key in _TABLE_STATS}
         # 0.0 = ignore, 0.5 = neutral (default), 1.0 = double weight in optimizer
-        current_weights = dict(getattr(build, "stat_weights", {}) or {})
+        current_weights = {**self._weight_start, **(getattr(build, "stat_weights", {}) or {})}
         weights: Dict[str, QSlider] = {
             key: self._make_stat_weight_slider(float(current_weights.get(key, 0.5))) for key in _TABLE_STATS
         }
@@ -561,6 +578,7 @@ class UnitBuildEditorWidget(QScrollArea):
             current_btns[key].setStyleSheet(f"color: {_theme.C['red']};" if short else "")
             min_spins[key].setStyleSheet("" if min_spins[key].value() else f"color: {_theme.C['text_dim']};")
 
+        self._weight_widgets: List[QWidget] = []
         stats_grid = QGridLayout()
         stats_grid.setHorizontalSpacing(dp(12))
         stats_grid.setVerticalSpacing(dp(5))
@@ -594,6 +612,7 @@ class UnitBuildEditorWidget(QScrollArea):
             word.setFixedWidth(dp(70))
             stats_grid.addWidget(weights[key], 2 * row, 3)
             stats_grid.addWidget(word, 2 * row, 4)
+            self._weight_widgets += [weights[key], word]
             weights[key].valueChanged.connect(lambda _v, s=weights[key], w=word: _show_weight(s, w))
             _show_weight(weights[key], word)
         stats_grid.setColumnStretch(3, 1)
@@ -651,20 +670,28 @@ class UnitBuildEditorWidget(QScrollArea):
         title = QLabel(self._name)
         title.setObjectName("editorName")
         title_col.addWidget(title)
+        place_row = QHBoxLayout()
+        place_row.setSpacing(dp(8))
+        title_col.addLayout(place_row)
         self._position = QLabel()
         self._position.setObjectName("editorDim")
-        title_col.addWidget(self._position)
+        place_row.addWidget(self._position)
+        self._role = QLabel()
+        self._role.hide()  # only the off optimizer has strategies
+        place_row.addWidget(self._role)
+        place_row.addStretch(1)
         title_col.addStretch(1)
         head.addLayout(title_col)
         if self._tick_combo is not None:
-            tick_col = QVBoxLayout()
+            self._tick_box = QWidget()
+            tick_col = QVBoxLayout(self._tick_box)
+            tick_col.setContentsMargins(dp(12), 0, 0, 0)
             tick_col.setSpacing(dp(3))
             tick_col.addStretch(1)
             tick_col.addWidget(_sub_head(tr("build.tick")))
             tick_col.addWidget(self._tick_combo)
             tick_col.addStretch(1)
-            head.addSpacing(dp(12))
-            head.addLayout(tick_col)
+            head.addWidget(self._tick_box)
             self._tick_combo.show()
         head.addStretch(1)
         self._actions = QWidget()
@@ -693,9 +720,9 @@ class UnitBuildEditorWidget(QScrollArea):
         runes_lay.addStretch(1)
 
         # ---- Layout: stat targets card ----
-        hint = QLabel(tr("build.stat_targets_short"))
-        hint.setObjectName("editorSmall")
-        stats_card, stats_lay = _card(tr("group.build_stat_targets"), hint)
+        self._stats_hint = QLabel(tr("build.stat_targets_short"))
+        self._stats_hint.setObjectName("editorSmall")
+        stats_card, stats_lay = _card(tr("group.build_stat_targets"), self._stats_hint)
         stats_card.setToolTip(tr("build.stat_targets_hint"))
         stats_lay.addLayout(stats_grid)
         stats_lay.addStretch(1)

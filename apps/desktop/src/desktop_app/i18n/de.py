@@ -90,6 +90,8 @@ STRINGS: dict[str, str] = {
     "order.move_down": "Später ziehen",
     "order.status_tick_missing": "Tick fehlt",
     "order.status_lead_missing": "Lead fehlt",
+    "order.lead_none": "kein Lead",
+    "order.lead_tip": "Welches Monster führt das Team? Arena-Leads zählen nur in Arena-Inhalten, Gilden-Leads nur in Belagerung und WGB.",
     "order.status_tick_lead_missing": "Tick+Lead fehlt",
     "label.mode": "Modus",
     "profile.smart": "Smart",
@@ -102,7 +104,8 @@ STRINGS: dict[str, str] = {
     "label.team_name": "Team-Name",
     "label.units": "Monster",
     "label.defense": "Def {n}",
-    "builder.lead": "Lead {stat} +{n} %",
+    "builder.lead": "Lead {value}",
+    "builder.lead_value": "{stat} +{n} %",
     "builder.also_in": "{name} auch in Def {n}",
     "builder.pick": "Monster wählen",
     "builder.paused": "pausiert",
@@ -168,6 +171,16 @@ STRINGS: dict[str, str] = {
     "build.no_tick": "kein Tick",
     "build.no_min": "kein Min",
     "build.stat_targets_short": "Mindestwert und Wichtigkeit",
+    "build.stat_targets_damage": "Mindestwert, Runen nach Schaden",
+    "build.role_speed": "Tempo",
+    "build.role_filled": "ATB-Füllung",
+    "build.role_damage": "Schaden",
+    "build.role_survival": "Überleben",
+    "build.role_tip_speed": "Wird möglichst schnell gebaut.",
+    "build.role_tip_filled": "Zieht durch die volle ATB-Füllung, eigenes Tempo hat keinen Vorrang.",
+    "build.role_tip_damage": "ATK, CR und CD zählen doppelt, solange du nichts anderes einstellst.",
+    "build.role_tip_damage_only": "Runen zählen nur nach erwartetem Schaden (ATK, CD, CR bis 100 %). SPD-Tick und Stat-Prioritäten gelten hier nicht.",
+    "build.role_tip_survival": "HP, DEF und RES zählen doppelt, solange du nichts anderes einstellst.",
     "build.weight_0": "egal",
     "build.weight_1": "niedrig",
     "build.weight_2": "normal",
@@ -430,12 +443,16 @@ STRINGS: dict[str, str] = {
     "off.teams_one": "1 Team",
     "off.teams_none": "Keine Teams",
     "off.decks_empty": "Keine gespeicherten Teams im Import. Monster unten selbst wählen.",
+    "off.ingame_team": "Aktuell im Spiel",
     "off.deck_loaded": "Deck {n} geladen: {names}",
     "off.need_unit": "Off-Optimierer: Bitte mindestens ein Monster auswählen.",
     "off.label_strategy": "Strategie",
     "off.strategy_first_turn": "First Turn / Speed Tune",
     "off.strategy_boosted": "Boosted Damage",
     "off.strategy_second_turn": "Second Turn",
+    "off.hint_first_turn": "Dein Team zieht zuerst, alle auf Tempo.",
+    "off.hint_boosted_damage": "Eröffner auf Tempo, Angreifer nur auf Schaden.",
+    "off.hint_second_turn": "Der Gegner zieht zuerst, die Reihenfolge gilt danach.",
     "off.built": "{ok}/{total} Monster gebaut",
     "off.not_built": "nicht gebaut: {names}",
     "off.turn_ok": "Turnorder passt",
@@ -625,7 +642,7 @@ STRINGS: dict[str, str] = {
         " <b>Monstersammlung</b> zeigt deine Monster und ihre Ausrüstung.</p><h3 style='color:#76d4c3; margin-top:14px;'>"
         "2 · Aktuelle Defs ansehen</h3><p><b>Siege → Aktuell</b>"
         " zeigt deine Ingame-Defs als Karten. Fährst du mit der Maus über Runen, Artefakte oder Relikt, siehst du deren Werte. <b>RTA → Aktuell</b>"
-        " zeigt deine Ingame-RTA-Auswahl mit umschaltbarem SPD-Lead.</p>"
+        " zeigt deine Ingame-RTA-Auswahl mit umschaltbarem Lead.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>3 · Teams im Builder</h3><p>Im <b>Builder</b>"
         " Teams zusammenstellen oder mit <b>Aktuelle … übernehmen</b>"
         " die Ingame-Aufstellung laden. Bei RTA Monster per <b>Hinzufügen</b>"
@@ -804,7 +821,7 @@ STRINGS: dict[str, str] = {
     "collection.detail_form_title": "Form {index}",
 
     # -- RTA overview --------------------------------------------
-    "rta.spd_lead": "<b>SPD Lead:</b>",
+    "rta.lead": "<b>Lead:</b>",
     "rta.no_lead": "Ohne Lead",
 
     # -- RTA validation messages ---------------------------------

@@ -3,11 +3,12 @@ from __future__ import annotations
 import math
 import re
 import weakref
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 from typing import ClassVar, List, Dict, Optional, Tuple, Any
 
-from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPoint, QRect, QRectF, Qt
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPoint, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame,
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from desktop_app.domain.models import AccountData, Rune, Unit, Artifact, Relic, compute_unit_stats
-from desktop_app.domain.monster_db import MonsterDB
+from desktop_app.domain.monster_db import LeaderSkill, MonsterDB, lead_counts, leader_bonus
 from desktop_app.domain.optimization_store import SavedOptimization
 from desktop_app.domain.presets import EFFECT_ID_TO_MAINSTAT_KEY, INTANGIBLE_SET_ID, SET_NAMES, set_progress
 from desktop_app.domain.artifact_effects import (
@@ -28,6 +29,7 @@ from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui.relic_overview_widget import _main_property_text, _unique_property_text, relic_icon
 from desktop_app.ui.widgets.def_board import ToggleSwitch
+from desktop_app.ui.widgets.selection_combos import _NoScrollComboBox
 from desktop_app.ui.widgets.unit_slot_card import _Portrait
 
 from desktop_app.ui import theme as _theme
@@ -290,34 +292,6 @@ def _unit_base_stats(unit: Unit) -> Dict[str, int]:
     }
 
 
-def _leader_bonus_for_unit(unit: Unit, leader_skill: Any) -> Dict[str, int]:
-    out: Dict[str, int] = {}
-    if leader_skill is None:
-        return out
-    stat = str(getattr(leader_skill, "stat", "") or "").upper()
-    amount = int(getattr(leader_skill, "amount", 0) or 0)
-    if amount <= 0:
-        return out
-    base = _unit_base_stats(unit)
-    if stat == "HP%":
-        out["HP"] = int(base["HP"] * amount / 100)
-    elif stat == "ATK%":
-        out["ATK"] = int(base["ATK"] * amount / 100)
-    elif stat == "DEF%":
-        out["DEF"] = int(base["DEF"] * amount / 100)
-    elif stat == "SPD%":
-        out["SPD"] = int(base["SPD"] * amount / 100)
-    elif stat == "CR%":
-        out["CR"] = int(amount)
-    elif stat == "CD%":
-        out["CD"] = int(amount)
-    elif stat == "RES%":
-        out["RES"] = int(amount)
-    elif stat == "ACC%":
-        out["ACC"] = int(amount)
-    return out
-
-
 def _artifact_stat_bonus(artifacts: List[Artifact]) -> Dict[str, int]:
     out: Dict[str, int] = {k: 0 for k in ("HP", "ATK", "DEF", "SPD", "CR", "CD", "RES", "ACC")}
 
@@ -342,19 +316,18 @@ def _artifact_stat_bonus(artifacts: List[Artifact]) -> Dict[str, int]:
 def _build_stat_breakdown(
     unit: Unit,
     artifacts: List[Artifact],
-    total_with_tower_and_leader: Dict[str, int],
+    total_with_tower: Dict[str, int],
     leader_bonus: Dict[str, int],
     sky_tribe_totem_spd_pct: int = 0,
 ) -> Dict[str, Dict[str, int]]:
     base = _unit_base_stats(unit)
     totem_spd = int(base["SPD"] * int(sky_tribe_totem_spd_pct or 0) / 100)
-    total = {k: int(total_with_tower_and_leader.get(k, 0)) for k in base.keys()}
+    total = {k: int(total_with_tower.get(k, 0)) for k in base.keys()}
     # subtract totem bonus from SPD so card shows only rune values
     total["SPD"] -= totem_spd
     leader = {k: int(leader_bonus.get(k, 0)) for k in base.keys()}
-    total_no_leader = {k: int(total[k] - leader[k]) for k in base.keys()}
     art = _artifact_stat_bonus(artifacts)
-    total_no_leader = {k: int(total_no_leader[k] + art.get(k, 0)) for k in base.keys()}
+    total_no_leader = {k: int(total[k] + art.get(k, 0)) for k in base.keys()}
     total_with_leader = {k: int(total_no_leader[k] + leader[k]) for k in base.keys()}
     rune_art: Dict[str, int] = {}
     for k in base.keys():
@@ -419,8 +392,55 @@ def _leader_badge() -> QLabel:
     return lead
 
 
-def lead_text(leader_skill: Any) -> str:
-    return tr("builder.lead", stat=_card_stat_label(str(leader_skill.stat).rstrip("%")), n=int(leader_skill.amount))
+def lead_value(lead: LeaderSkill) -> str:
+    """"ATK +33 %", with the element if only that element gets it."""
+    text = tr("builder.lead_value", stat=_card_stat_label(lead.stat.rstrip("%")), n=int(lead.amount))
+    return f"{text} ({lead.element})" if lead.element else text
+
+
+def lead_text(lead: LeaderSkill) -> str:
+    return tr("builder.lead", value=lead_value(lead))
+
+
+class LeadPicker(QWidget):
+    """RTA: the leader is only known after the draft, so every lead of the given monsters can be tried."""
+
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(dp(6))
+        self._label = QLabel()
+        row.addWidget(self._label)
+        self._box = _NoScrollComboBox()
+        self._box.setMinimumWidth(dp(320))
+        self._box.currentIndexChanged.connect(lambda _i: self.changed.emit())
+        row.addWidget(self._box)
+        row.addStretch(1)
+
+    def lead(self) -> Optional[LeaderSkill]:
+        return self._box.currentData()
+
+    def fill(self, uids: List[int], account: AccountData, monster_db: MonsterDB) -> None:
+        """Offer the leads that work in RTA; the current choice stays if it is still there."""
+        names: Dict[LeaderSkill, set] = {}
+        for uid in uids:
+            unit = account.units_by_id.get(int(uid))
+            lead = monster_db.leader_skill_for(unit.unit_master_id) if unit else None
+            if lead_counts(lead, "rta"):
+                names.setdefault(replace(lead, area=""), set()).add(monster_db.name_for(unit.unit_master_id))
+        chosen = self.lead()
+        self._label.setText(tr("rta.lead"))
+        self._box.blockSignals(True)
+        self._box.clear()
+        self._box.addItem(tr("rta.no_lead"), None)
+        for lead in sorted(names, key=lambda x: (x.stat != "SPD%", x.stat, -x.amount, x.element)):  # speed decides the turn order
+            self._box.addItem(f"{lead_value(lead)} · {', '.join(sorted(names[lead]))}", lead)
+            if lead == chosen:
+                self._box.setCurrentIndex(self._box.count() - 1)
+        self._box.blockSignals(False)
 
 
 def _main_stat_key(rune: Rune) -> str:
@@ -942,19 +962,11 @@ class SiegeDefCardsWidget(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
-        # ── speed-lead button bar (hidden by default, shown for RTA) ──
-        self._lead_bar = QHBoxLayout()
-        self._lead_bar.setSpacing(dp(4))
-        self._lead_label = QLabel(tr("rta.spd_lead"))
-        self._lead_label.setTextFormat(Qt.RichText)
-        self._lead_bar.addWidget(self._lead_label)
-        self._lead_bar.addStretch()
-        self._lead_bar_widget = QWidget()
-        self._lead_bar_widget.setLayout(self._lead_bar)
-        self._lead_bar_widget.setVisible(False)
-        outer.addWidget(self._lead_bar_widget)
-        self._lead_buttons: List[QPushButton] = []
-        self._current_speed_lead_pct = 0
+        # ── lead selection (only shown for RTA) ──
+        self._lead_picker = LeadPicker()
+        self._lead_picker.changed.connect(self._rebuild_flat_grid)
+        self._lead_picker.setVisible(False)
+        outer.addWidget(self._lead_picker)
 
         # ── team panels: values with or without lead, open or fold all ──
         self._team_bar = QWidget()
@@ -1020,14 +1032,9 @@ class SiegeDefCardsWidget(QWidget):
                 w.deleteLater()
         self._panels = []
         self._team_bar.setVisible(False)
-        self._lead_bar_widget.setVisible(False)
-        for btn in self._lead_buttons:
-            self._lead_bar.removeWidget(btn)
-            btn.deleteLater()
-        self._lead_buttons.clear()
+        self._lead_picker.setVisible(False)
         self._rta_grid_params = None
         self._rta_flat_grid_active = False
-        self._current_speed_lead_pct = 0
 
     def render(self, account: AccountData, monster_db: MonsterDB, assets_dir: Path,
                rune_mode: str = "siege"):
@@ -1048,7 +1055,8 @@ class SiegeDefCardsWidget(QWidget):
                                rune_overrides: Optional[Dict[int, List[Rune]]] = None,
                                artifact_overrides: Optional[Dict[int, List[Artifact]]] = None,
                                team_label_prefix: str = "",
-                               team_titles: Optional[List[str]] = None):
+                               team_titles: Optional[List[str]] = None,
+                               leaders: Optional[List[int]] = None):
         """Render manually selected teams (e.g. WGB builder).
 
         *teams* is a list of unit-id lists, e.g. [[uid1, uid2, uid3], ...].
@@ -1058,7 +1066,7 @@ class SiegeDefCardsWidget(QWidget):
             return
         self._render_teams(teams, account, monster_db, assets_dir, rune_mode,
                            rune_overrides, artifact_overrides, team_label_prefix,
-                           team_titles=team_titles)
+                           team_titles=team_titles, leaders=leaders)
 
     def render_saved_optimization(self, opt: SavedOptimization,
                                   account: AccountData, monster_db: MonsterDB,
@@ -1105,6 +1113,7 @@ class SiegeDefCardsWidget(QWidget):
                 rune_overrides,
                 artifact_overrides,
                 team_label_prefix=tr("label.team") if opt.mode == "off_optimizer" else "",
+                leaders=opt.leaders,
             )
 
     def _render_teams(self, teams: List[List[int]], account: AccountData,
@@ -1112,28 +1121,17 @@ class SiegeDefCardsWidget(QWidget):
                       rune_overrides: Optional[Dict[int, List[Rune]]] = None,
                       artifact_overrides: Optional[Dict[int, List[Artifact]]] = None,
                       team_label_prefix: str = "",
-                      team_titles: Optional[List[str]] = None):
+                      team_titles: Optional[List[str]] = None,
+                      leaders: Optional[List[int]] = None):
         from desktop_app.ui.widgets.team_panel import TeamPanel  # it is built from this module's card parts
 
         self._rta_flat_grid_active = False
         for ti, team in enumerate(teams, start=1):
-            team_leader = None
-            if team:
-                lead_unit = account.units_by_id.get(int(team[0]))
-                if lead_unit:
-                    ls = monster_db.leader_skill_for(lead_unit.unit_master_id)
-                    if ls:
-                        area = str(getattr(ls, "area", "") or "")
-                        if rune_mode in ("rta", "arena"):
-                            if area in ("General", "Arena"):
-                                team_leader = ls
-                        else:
-                            if area in ("General", "Guild"):
-                                team_leader = ls
-
-            speed_lead_pct = 0
-            if team_leader and str(getattr(team_leader, "stat", "") or "").upper() == "SPD%":
-                speed_lead_pct = int(getattr(team_leader, "amount", 0) or 0)
+            leader_uid = int(leaders[ti - 1]) if leaders and leaders[ti - 1] in team else int(team[0]) if team else 0
+            lead_unit = account.units_by_id.get(leader_uid)
+            lead = monster_db.leader_skill_for(lead_unit.unit_master_id) if lead_unit else None
+            if not lead_counts(lead, rune_mode):
+                lead = None
 
             unit_data: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]], Optional[Relic]]] = []
             for uid in team:
@@ -1154,16 +1152,14 @@ class SiegeDefCardsWidget(QWidget):
                 stats = compute_unit_stats(
                     u,
                     equipped,
-                    speed_lead_pct,
-                    int(account.sky_tribe_totem_spd_pct or 0),
-                    account.relic_stat_pct(uid),
+                    sky_tribe_totem_spd_pct=int(account.sky_tribe_totem_spd_pct or 0),
+                    relic_pct=account.relic_stat_pct(uid),
                 )
-                leader_bonus = _leader_bonus_for_unit(u, team_leader)
                 stat_breakdown = _build_stat_breakdown(
                     unit=u,
                     artifacts=equipped_artifacts,
-                    total_with_tower_and_leader=stats,
-                    leader_bonus=leader_bonus,
+                    total_with_tower=stats,
+                    leader_bonus=leader_bonus(lead, u, element),
                     sky_tribe_totem_spd_pct=int(account.sky_tribe_totem_spd_pct or 0),
                 )
                 unit_data.append((u, name, element, icon, equipped, equipped_artifacts, stat_breakdown, account.unit_relics.get(uid)))
@@ -1174,8 +1170,8 @@ class SiegeDefCardsWidget(QWidget):
                     prefix = team_label_prefix or tr("card.defense", n="").strip()
                     title = f"{prefix} {ti}"
                 skills = {int(u.unit_id): _skills_for(account, monster_db, assets_dir, u) for u, *_rest in unit_data}
-                panel = TeamPanel(title, unit_data, assets_dir, lead=lead_text(team_leader) if team_leader else "",
-                                  leader_uid=int(team[0]) if team_leader else 0, skills_by_uid=skills,
+                panel = TeamPanel(title, unit_data, assets_dir, lead=lead_text(lead) if lead else "",
+                                  leader_uid=leader_uid if lead else 0, skills_by_uid=skills,
                                   expanded=not self._panels, battle=self._battle_switch.isChecked())
                 panel.toggled.connect(self._sync_team_bar)
                 self._panels.append(panel)
@@ -1206,19 +1202,19 @@ class SiegeDefCardsWidget(QWidget):
                           rune_overrides: Optional[Dict[int, List[Rune]]] = None,
                           artifact_overrides: Optional[Dict[int, List[Artifact]]] = None):
         """Render all units from all teams in a flat RTA grid sorted by SPD."""
-        # Store params so we can re-render when the speed lead changes
+        # Store params so we can re-render when the lead changes
         self._rta_grid_params = dict(
             teams=teams, account=account, monster_db=monster_db,
             assets_dir=assets_dir, rune_mode=rune_mode,
             rune_overrides=rune_overrides, artifact_overrides=artifact_overrides,
         )
-        self._build_speed_lead_buttons(teams, account, monster_db)
-        self._lead_bar_widget.setVisible(True)
+        self._lead_picker.fill([uid for team in teams for uid in team], account, monster_db)
+        self._lead_picker.setVisible(True)
         self._rta_flat_grid_active = True
         self._rebuild_flat_grid()
 
     def _rebuild_flat_grid(self) -> None:
-        """(Re)build the flat card grid using stored params and current speed lead."""
+        """(Re)build the flat card grid using stored params and the chosen lead."""
         # Clear existing grid content only
         while self._layout.count():
             item = self._layout.takeAt(0)
@@ -1238,7 +1234,7 @@ class SiegeDefCardsWidget(QWidget):
         rune_mode = p["rune_mode"]
         rune_overrides = p["rune_overrides"]
         artifact_overrides = p["artifact_overrides"]
-        speed_lead_pct = self._current_speed_lead_pct
+        lead = self._lead_picker.lead()
 
         all_units: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]], int, Optional[Relic]]] = []
         for team in teams:
@@ -1260,21 +1256,17 @@ class SiegeDefCardsWidget(QWidget):
                 stats = compute_unit_stats(
                     u,
                     equipped,
-                    speed_lead_pct,
-                    int(account.sky_tribe_totem_spd_pct or 0),
-                    account.relic_stat_pct(uid),
+                    sky_tribe_totem_spd_pct=int(account.sky_tribe_totem_spd_pct or 0),
+                    relic_pct=account.relic_stat_pct(uid),
                 )
-                leader_bonus: Dict[str, int] = {}
-                if speed_lead_pct > 0:
-                    leader_bonus["SPD"] = int(int(u.base_spd or 0) * speed_lead_pct / 100)
                 stat_breakdown = _build_stat_breakdown(
                     unit=u,
                     artifacts=equipped_artifacts,
-                    total_with_tower_and_leader=stats,
-                    leader_bonus=leader_bonus,
+                    total_with_tower=stats,
+                    leader_bonus=leader_bonus(lead, u, element),
                     sky_tribe_totem_spd_pct=int(account.sky_tribe_totem_spd_pct or 0),
                 )
-                all_units.append((u, name, element, icon, equipped, equipped_artifacts, stat_breakdown, int(stats.get("SPD", 0)), account.unit_relics.get(uid)))
+                all_units.append((u, name, element, icon, equipped, equipped_artifacts, stat_breakdown, stat_breakdown["SPD"]["battle"], account.unit_relics.get(uid)))
 
         all_units.sort(key=lambda e: e[7], reverse=True)
 
@@ -1301,55 +1293,6 @@ class SiegeDefCardsWidget(QWidget):
         self._rta_grid_columns = int(new_columns)
         if self._rta_flat_grid_active:
             self._rebuild_flat_grid()
-
-    # ── speed-lead buttons (RTA flat grid) ────────────────────
-    def _build_speed_lead_buttons(self, teams: List[List[int]],
-                                   account: AccountData, monster_db: MonsterDB) -> None:
-        for btn in self._lead_buttons:
-            self._lead_bar.removeWidget(btn)
-            btn.deleteLater()
-        self._lead_buttons.clear()
-        self._current_speed_lead_pct = 0
-
-        # Collect unique speed leads from the optimization's units
-        all_uids = [uid for team in teams for uid in team]
-        leads: Dict[int, List[str]] = {}
-        for uid in all_uids:
-            unit = account.units_by_id.get(uid)
-            if not unit:
-                continue
-            pct = monster_db.rta_speed_lead_percent_for(unit.unit_master_id)
-            if pct > 0:
-                name = monster_db.name_for(unit.unit_master_id)
-                leads.setdefault(pct, []).append(name)
-
-        btn_none = QPushButton(tr("rta.no_lead"))
-        btn_none.setProperty("chip", True)
-        btn_none.setCheckable(True)
-        btn_none.setChecked(True)
-        btn_none.clicked.connect(lambda: self._on_lead_clicked(0, btn_none))
-        self._lead_bar.insertWidget(self._lead_bar.count() - 1, btn_none)
-        self._lead_buttons.append(btn_none)
-
-        for pct in sorted(leads.keys(), reverse=True):
-            names = leads[pct]
-            label = ", ".join(sorted(set(names)))
-            if len(label) > 30:
-                label = label[:29] + "…"
-            btn = QPushButton(f"{label} ({pct}%)")
-            btn.setProperty("chip", True)
-            btn.setCheckable(True)
-            btn.clicked.connect(lambda checked, p=pct, b=btn: self._on_lead_clicked(p, b))
-            self._lead_bar.insertWidget(self._lead_bar.count() - 1, btn)
-            self._lead_buttons.append(btn)
-
-    def _on_lead_clicked(self, pct: int, clicked_btn: QPushButton) -> None:
-        self._current_speed_lead_pct = pct
-        for btn in self._lead_buttons:
-            is_active = btn is clicked_btn
-            btn.setChecked(is_active)
-        self._rebuild_flat_grid()
-
 
     def _equipped_artifacts_for(self, account: AccountData, unit_id: int, rune_mode: str) -> List[Artifact]:
         arts = account.equipped_artifacts_for(int(unit_id), rune_mode, fill_missing_from_pve=False)

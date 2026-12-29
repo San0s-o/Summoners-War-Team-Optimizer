@@ -366,8 +366,8 @@ def init_off_optimizer_builder_ui(window) -> None:
     v.setContentsMargins(dp(16), dp(14), dp(16), dp(12))
     v.setSpacing(dp(12))
     window.off_optimizer_turn_effects = {}
-    window.off_optimizer_speed_lead_uid = 0
-    window.off_optimizer_speed_lead_pct = 0
+    window.off_optimizer_leader_uid = 0  # 0 = slot 1
+    window.off_deck = ""  # deck_equip key of the loaded in-game team
 
     window._unit_combo_registration_tab = "off_optimizer"
     try:
@@ -484,7 +484,7 @@ def on_saved_opt_changed(window, mode: str) -> None:
     if not opt:
         cards.show_empty(tr("card.no_saved_result"))
         return
-    rune_mode = "rta" if mode == "rta" else "siege"
+    rune_mode = "rta" if mode == "rta" else opt.pool or "siege"
     cards.render_saved_optimization(opt, window.account, window.monster_db, window.assets_dir, rune_mode=rune_mode)
 
 

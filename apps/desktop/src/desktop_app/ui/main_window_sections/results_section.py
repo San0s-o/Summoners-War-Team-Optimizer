@@ -11,6 +11,7 @@ from desktop_app.engine.greedy_optimizer import GreedyUnitResult
 from desktop_app.i18n import tr
 from desktop_app.services.cloud_learning_service import upload_saved_optimization
 from desktop_app.ui.dialogs.optimize_result_dialog import OptimizeResultDialog
+from desktop_app.ui.main_window_sections.optimizer_context import off_leader_uid, off_rune_mode
 
 
 def show_optimize_results(
@@ -30,9 +31,9 @@ def show_optimize_results(
         return
     rune_lookup: Dict[int, Rune] = {r.rune_id: r for r in window.account.runes}
     artifact_lookup: Dict[int, Artifact] = {int(a.artifact_id): a for a in window.account.artifacts}
-    deck_mode = "siege" if mode in ("siege", "guild", "wgb", "off_optimizer") else str(mode or "")
-    if mode == "off_optimizer" and window.off_pool_mode == "arena":
-        deck_mode = "arena"
+    deck_mode = "siege" if mode in ("siege", "guild", "wgb") else str(mode or "")
+    if mode == "off_optimizer":
+        deck_mode = off_rune_mode(window)
     # rune_id -> unit currently wearing it in this mode's deck ("aktuell auf ..." in the result cards)
     mode_rune_owner: Dict[int, int] = {
         int(rid): int(uid) for uid, rids in window.account.rune_equip_for_mode(deck_mode).items() for rid in rids
@@ -93,7 +94,10 @@ def show_optimize_results(
                     artifacts_by_type=dict(result.artifacts_by_type or {}),
                     final_speed=result.final_speed,
                 ))
-        saved_opt = window.opt_store.upsert(mode, name, teams, saved_results)
+        off = dict(
+            leaders=[off_leader_uid(window, team) for team in teams], pool=window.off_pool_mode,
+        ) if mode_key == "off_optimizer" else {}
+        saved_opt = window.opt_store.upsert(mode, name, teams, saved_results, **off)
         window.opt_store.save(window.opt_store_path)
         try:
             upload_saved_optimization(

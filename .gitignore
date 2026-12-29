@@ -66,10 +66,12 @@ tests/
 !tests/
 /tests/*
 !/tests/test_home_and_settings.py
+!/tests/test_leader_skills.py
 !/tests/test_monster_catalog.py
 !/tests/test_auto_rune_sets.py
 !/tests/test_build_dialog.py
 !/tests/test_off_content_picker.py
+!/tests/test_off_strategies.py
 !/tests/test_rta_order_grid.py
 !/tests/test_rune_stats_sync.py
 !/tests/test_rune_upgrade_plan.py

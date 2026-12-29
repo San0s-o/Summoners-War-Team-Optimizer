@@ -157,6 +157,9 @@ class AccountData:
     arena_artifact_equip: Dict[int, List[int]] = field(default_factory=dict)
     # RTA artifact equipment: unit_id -> [artifact_id, ...]
     rta_artifact_equip: Dict[int, List[int]] = field(default_factory=dict)
+    # Equipment saved with each in-game deck: "deck_<type>_<number>", "arena_def", "server_def" -> (unit -> rune ids,
+    # unit -> artifact ids). The same runes sit on other monsters from deck to deck. Relics stay with the monster.
+    deck_equip: Dict[str, Tuple[Dict[int, List[int]], Dict[int, List[int]]]] = field(default_factory=dict)
 
     def siege_def_teams(self) -> List[List[int]]:
         ids = self.guildsiege_defense_unit_list
@@ -203,8 +206,10 @@ class AccountData:
         return {r.rune_id: r for r in self.runes}
 
     def rune_equip_for_mode(self, mode: str) -> Dict[int, List[int]]:
-        """unit_id -> rune ids of the mode's deck: "siege"/"guild", "arena", "rta"; {} for PvE."""
+        """unit_id -> rune ids of the mode's deck: "siege"/"guild", "arena", "rta", a deck_equip key; {} for PvE."""
         key = str(mode or "").strip().lower()
+        if key in self.deck_equip:
+            return self.deck_equip[key][0]
         if key in ("siege", "guild"):
             return self.guild_rune_equip
         if key == "arena":
@@ -216,6 +221,8 @@ class AccountData:
     def artifact_equip_for_mode(self, mode: str) -> Dict[int, List[int]]:
         """unit_id -> artifact ids of the mode's deck (same modes as rune_equip_for_mode)."""
         key = str(mode or "").strip().lower()
+        if key in self.deck_equip:
+            return self.deck_equip[key][1]
         if key in ("siege", "guild"):
             return self.guild_artifact_equip
         if key == "arena":
@@ -236,7 +243,9 @@ class AccountData:
             art_type = int(getattr(art, "type_", 0) or 0) if art is not None else 0
             if art_type in (1, 2) and art_type not in out:
                 out[art_type] = art
-        if len(out) >= 2 or (out and not fill_missing_from_pve):
+        if len(out) >= 2 or (out and not fill_missing_from_pve) or (
+            mode in self.deck_equip and int(unit_id) in self.deck_equip[mode][0]  # a saved deck is complete as it is
+        ):
             return out
         for art in (self.artifacts or []):
             art_type = int(getattr(art, "type_", 0) or 0)

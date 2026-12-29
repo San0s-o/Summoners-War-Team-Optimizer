@@ -1426,15 +1426,16 @@ def _rune_quality_score_defensive(
 
 def _stat_multipliers_for(builds: List[Build], default_weights: Optional[Dict[str, float]] = None) -> Optional[Dict[int, float]]:
     """Per-effect-ID multipliers from the first active build's stat_weights (0.5 = neutral -> 1.0, 0.0 = ignore).
-    default_weights stand in when that build sets no non-neutral weight."""
+    default_weights fill the stats that build says nothing about, so changing one keeps the others."""
     weights: Dict[str, float] = {}
     for b in builds:
         if getattr(b, "enabled", True):
             weights = dict(getattr(b, "stat_weights", {}) or {})
             break
-    if default_weights and not any(float(v) != 0.5 for v in weights.values()):
-        weights = dict(default_weights)
-    out = {sid: float(w) * 2.0 for name, w in weights.items() for sid in _STAT_NAME_TO_IDS.get(str(name), [])}
+    weights = {**(default_weights or {}), **weights}
+    out = {
+        sid: float(w) * 2.0 for name, w in weights.items() if float(w) != 0.5 for sid in _STAT_NAME_TO_IDS.get(str(name), [])
+    }
     return out or None
 
 
@@ -1769,7 +1770,7 @@ class GreedyRequest:
     unit_team_index: Dict[int, int] | None = None
     unit_team_turn_order: Dict[int, int] | None = None
     unit_spd_leader_bonus_flat: Dict[int, int] | None = None
-    # Combat-only CR/RES/ACC (leader skill) per unit: only used to spot wasted overcap.
+    # Combat-only bonus (leader skill) per unit: CR/RES/ACC to spot wasted overcap, ATK/CD/CR for expected damage.
     unit_leader_stat_bonus: Dict[int, Dict[str, int]] | None = None
     # Stat weights (Build.stat_weights scale, 0.5 = neutral) for units whose build sets none, e.g. the off strategy.
     unit_stat_weights_by_uid: Dict[int, Dict[str, float]] | None = None
@@ -2105,6 +2106,7 @@ def _add_damage_parts(
     xas: Dict[Tuple[int, int], Any],
     set_piece_vars: Dict[int, List[Any]],
     base_cr_total: int,
+    lead: Dict[str, int],
 ) -> _DamageParts:
     terms: Dict[int, List[Any]] = {3: [], 4: [], 9: [], 10: []}
     for slot in range(1, 7):
@@ -2121,7 +2123,7 @@ def _add_damage_parts(
                 terms[3].append(int(art.pri_effect[1] or 0) * xas[(art_type, int(art.artifact_id))])
     cr = model.NewIntVar(0, 100, f"dmg_cr_u{uid}")
     model.Add(cr <= int(base_cr_total) + sum(terms[9]))
-    return _DamageParts(sum(terms[4]), sum(terms[3]), sum(terms[10]), cr)
+    return _DamageParts(sum(terms[4]), sum(terms[3]) + int(lead.get("ATK", 0)), sum(terms[10]) + int(lead.get("CD", 0)), cr)
 
 
 def _damage_objective(parts: _DamageParts, base_atk: int, ref: Tuple[float, float, float]) -> Any:
@@ -2146,7 +2148,9 @@ def _damage_ref_from(solver: cp_model.CpSolver, parts: _DamageParts, base_atk: i
     )
 
 
-def _expected_damage(runes: List[Rune], artifacts: List[Artifact], base_atk: int, base_cd: int, base_cr_total: int) -> float:
+def _expected_damage(
+    runes: List[Rune], artifacts: List[Artifact], base_atk: int, base_cd: int, base_cr: int, lead: Dict[str, int]
+) -> float:
     """Same quantity the damage objective maximises, for a finished build."""
     total = {eff_id: sum(_rune_stat_total(r, eff_id) for r in runes) for eff_id in (3, 4, 9, 10)}
     set_ids = [int(r.set_id or 0) for r in runes]
@@ -2154,8 +2158,9 @@ def _expected_damage(runes: List[Rune], artifacts: List[Artifact], base_atk: int
         if int(eff_id) in total:
             total[int(eff_id)] += int(bonus) * (set_ids.count(int(sid)) // int(SET_SIZES.get(int(sid), 2) or 2))
     total[3] += sum(int(a.pri_effect[1] or 0) for a in artifacts if a.pri_effect and int(a.pri_effect[0] or 0) == _ARTIFACT_FLAT_ATK_MAIN)
-    atk = base_atk * (1 + total[4] / 100.0) + total[3]
-    return atk * (1 + (base_cd + total[10]) * min(100, base_cr_total + total[9]) / 10000.0)
+    atk = base_atk * (1 + total[4] / 100.0) + total[3] + lead.get("ATK", 0)
+    cd = base_cd + total[10] + lead.get("CD", 0)
+    return atk * (1 + cd * min(100, base_cr + total[9] + lead.get("CR", 0)) / 10000.0)
 
 
 def _max_set_stat_bonus(eff_id: int) -> int:
@@ -2246,6 +2251,8 @@ def _unit_is_turn_or_position_one(req: GreedyRequest, uid: int) -> bool:
 def _force_swift_speed_priority(req: GreedyRequest, uid: int, builds: List[Build]) -> bool:
     if not _unit_is_turn_or_position_one(req, uid):
         return False
+    if (req.unit_speed_tiebreak_weight or {}).get(int(uid), 1) == 0:
+        return False  # no speed race for this unit: Swift is just a set
     if not builds:
         return False
     # "Nothing further in min stats": allow SPD min, but no other min-stat requirements.
@@ -3267,9 +3274,9 @@ def _solve_single_unit_best(
     overcap_acc = int(base_acc or 0) + int(combat_bonus.get("ACC", 0) or 0)
     overcap_penalty_expr = _add_overcap_penalty(model, uid, overcap_cr, overcap_res, overcap_acc, sm, set_choice_vars)
     damage_parts = None
-    damage_ref = (3.2 * int(base_atk or 0), 250.0, 100.0)  # start: a typical nuker, refined after each solve
+    damage_ref = (3.2 * int(base_atk or 0) + int(combat_bonus.get("ATK", 0) or 0), 250.0, 100.0)  # start: a typical nuker, refined after each solve
     if damage_focus:
-        damage_parts = _add_damage_parts(model, uid, runes_by_slot, x, artifacts_by_type, xa, set_choice_vars, overcap_cr)
+        damage_parts = _add_damage_parts(model, uid, runes_by_slot, x, artifacts_by_type, xa, set_choice_vars, overcap_cr, combat_bonus)
 
     # quality objective (2nd phase after speed is pinned)
     unit_role = _arena_role_from_archetype(str(unit_archetype or ""))
@@ -3776,11 +3783,11 @@ def _evaluate_pass_score(
             )
             unit_eff_scaled += int(round(float(artifact_efficiency(art)) * 10.0))
         if int(uid) in (req.unit_damage_focus_uids or set()):
-            combat_cr = int(((req.unit_leader_stat_bonus or {}).get(int(uid)) or {}).get("CR", 0) or 0)
             focus_damage += _expected_damage(
                 [runes_by_id[int(rid)] for rid in res.runes_by_slot.values() if int(rid) in runes_by_id],
                 [artifacts_by_id[int(aid)] for aid in (res.artifacts_by_type or {}).values() if int(aid) in artifacts_by_id],
-                base_atk, int((unit.crit_dmg or 50) if unit else 50), int((unit.crit_rate or 15) if unit else 15) + combat_cr,
+                base_atk, int((unit.crit_dmg or 50) if unit else 50), int((unit.crit_rate or 15) if unit else 15),
+                (req.unit_leader_stat_bonus or {}).get(int(uid)) or {},
             )
         ok_count += 1
         unit_scores.append(int(unit_quality))

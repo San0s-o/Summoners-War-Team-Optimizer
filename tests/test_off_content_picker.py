@@ -12,6 +12,7 @@ from desktop_app.domain.models import AccountData, Unit
 from desktop_app.domain.presets import SET_NAMES
 from desktop_app.importer.sw_json_importer import load_account_from_data
 from desktop_app.ui.main_window_sections import off_optimizer_actions as off
+from desktop_app.ui.main_window_sections import optimizer_context as ctx
 from desktop_app.ui.widgets.unit_build_editor_widget import MainstatPicker, SetPicker
 
 
@@ -38,7 +39,8 @@ def _window(tmp_path):
     strategy.addItem("first", "first_turn")
     window = SimpleNamespace(
         account=account, off_optimizer_combos=combos, combo_off_optimizer_strategy=strategy,
-        lbl_off_optimizer_validate=QLabel(), config_dir=tmp_path,
+        lbl_off_optimizer_validate=QLabel(), config_dir=tmp_path, assets_dir=tmp_path, off_optimizer_leader_uid=0,
+        off_optimizer_result_cards=SimpleNamespace(render_from_selections=lambda *_a, **_k: None), off_optimizer_opening=QLabel(),
         monster_db=SimpleNamespace(element_for=lambda _mid: "Fire", name_for=str),
         _unit_icon_for_unit_id=lambda _uid: QIcon(),
     )
@@ -105,6 +107,62 @@ def test_interserver_defense_is_imported_by_position():
     acc = load_account_from_data(raw)
     assert acc.server_arena_defense_unit_list == [5, 6]
     assert acc.arena_defense_unit_list == [1, 2, 3, 4]
+
+
+def _import_with_decks():
+    """Units 1 and 2 are two copies of one monster that take turns wearing the same rune."""
+    def unit(uid):
+        return {"unit_id": uid, "unit_master_id": 30001, "unit_level": 40, "class": 6, "con": 700, "atk": 700, "def": 700,
+                "spd": 100, "resist": 15, "accuracy": 0, "critical_rate": 15, "critical_damage": 50, "runes": [], "artifacts": []}
+
+    def rune(rid, spd):
+        return {"rune_id": rid, "slot_no": 2, "set_id": 1, "rank": 5, "class": 6, "upgrade_curr": 15, "pri_eff": [8, spd],
+                "prefix_eff": [0, 0], "sec_eff": [], "occupied_type": 0, "occupied_id": 0}
+
+    def artifact(aid):
+        return {"rid": aid, "occupied_id": 0, "slot": 0, "type": 1, "attribute": 1, "pri_effect": [100, 1500], "sec_effects": []}
+
+    def deck(kind, seq, uid, rid, arts):
+        return {"deck_type": kind, "deck_seq": seq, "unit_id_list": [uid, 0, 0],
+                "equip": [{"unit_id": uid, "rune_id_list": [rid], "artifact_id_list": arts}]}
+
+    return load_account_from_data({
+        "unit_list": [unit(1), unit(2)], "runes": [rune(11, 42), rune(12, 30)], "artifacts": [artifact(21), artifact(22)],
+        "deck_list": [deck(22, 1, 1, 11, [21]), deck(22, 2, 2, 11, [22]), deck(1, 1, 1, 12, []), deck(6, 1, 1, 0, [])],
+        "defense_deck_info": deck(0, 0, 2, 12, [21]),
+    })
+
+
+def test_every_ingame_deck_keeps_its_own_equipment():
+    acc = _import_with_decks()
+
+    def worn(uid, deck):
+        return [r.rune_id for r in acc.equipped_runes_for(uid, deck)], [a.artifact_id for a in acc.equipped_artifacts_for(uid, deck).values()]
+
+    assert worn(1, "deck_22_1") == ([11], [21]) and worn(2, "deck_22_2") == ([11], [22])  # one rune, both copies
+    assert worn(2, "deck_22_1") == ([], []) and worn(1, "deck_1_1") == ([12], []) and worn(2, "arena_def") == ([12], [21])
+    assert set(acc.deck_equip) == {"deck_22_1", "deck_22_2", "deck_1_1", "arena_def"}
+
+
+def test_loaded_deck_decides_the_equipment_until_the_content_changes(app, tmp_path):
+    w = _window(tmp_path)
+    shown = []
+    w.off_optimizer_result_cards = SimpleNamespace(render_from_selections=lambda teams, *_a, **k: shown.append((teams, k)))
+    w.account = _import_with_decks()
+    w.account.attack_decks[22].append((3, [1]))  # a deck without saved equipment
+    assert ctx.off_rune_mode(w) == "siege"
+    off._load_deck(w, 2, [2])
+    assert ctx.off_rune_mode(w) == "deck_22_2" and {c.rune_mode for c in w.off_optimizer_combos} == {"deck_22_2"}
+    teams, k = shown[-1]
+    assert teams == [[2]] and [r.rune_id for r in k["rune_overrides"][2]] == [11]
+    assert [a.artifact_id for a in k["artifact_overrides"][2]] == [22]
+    off.save_state(w)
+    off.set_content(w, "wgb_off")
+    assert ctx.off_rune_mode(w) == "siege"
+    off.restore_state(w)
+    assert ctx.off_rune_mode(w) == "deck_22_2"
+    off._load_deck(w, 3, [1])
+    assert ctx.off_rune_mode(w) == "siege"
 
 
 def test_set_picker_offers_every_set_and_locks_the_other_size(app):

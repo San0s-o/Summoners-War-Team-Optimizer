@@ -26,7 +26,9 @@ from desktop_app.engine.greedy_optimizer import (
     _artifact_effect_roll_count,
     _artifact_hint_score,
     _artifact_hint_critical_effect_ids,
+    _artifact_stat_preference_bonus,
     _rune_quality_score,
+    _rune_stat_preference_bonus,
     _artifact_quality_score,
     _force_swift_speed_priority,
     _arena_role_from_archetype,
@@ -36,6 +38,7 @@ from desktop_app.engine.greedy_optimizer import (
     _automatic_rune_set_weights,
     _completed_rune_set_reward,
     _scaling_stat_from_hints,
+    _stat_multipliers_for,
     _artifact_scaling_score_proxy,
     _builds_for_unit,
     _add_baseline_guard_shortfall,
@@ -51,6 +54,9 @@ from desktop_app.engine.greedy_optimizer import (
 from desktop_app.i18n import tr
 
 GLOBAL_SOLVER_OVERCAP_PENALTY_SCALE = 100
+# Extra scale at a doubled CR/RES/ACC slider: cancels its extra value above the cap
+# (CR: 119 efficiency points * GLOBAL_RUNE_EFFICIENCY_WEIGHT / CR_OVERCAP_PENALTY_PER_POINT).
+GLOBAL_OVERCAP_SLIDER_SCALE = 600
 GLOBAL_BASELINE_REGRESSION_GUARD_WEIGHT = 1500
 GLOBAL_RUNE_EFFICIENCY_WEIGHT = 100
 # Stop the main solve once the objective has not grown by STALL_MIN_GAIN (relative) for
@@ -147,6 +153,7 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
     auto_set_weights_by_uid: Dict[int, Dict[int, int]] = {}
     damage_uids = {int(u) for u in (req.unit_damage_focus_uids or ())}
     damage_parts_by_uid: Dict[int, object] = {}
+    stat_muls_by_uid: Dict[int, Optional[Dict[int, float]]] = {}
     runes_by_id = account.runes_by_id()
 
     def art_obj_coef(uid: int, a: Artifact) -> int:
@@ -163,8 +170,9 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
                 base_spd=int(base_spd or 0),
             )
         )
+        stat_bonus = _artifact_stat_preference_bonus(a, stat_muls_by_uid.get(int(uid)) or {})
         return int(
-            int(round(float(artifact_efficiency(a)) * 100.0)) * 80
+            (int(round(float(artifact_efficiency(a)) * 100.0)) + stat_bonus) * 80
             + int(_artifact_quality_score(a, uid, None))
             + (int(ARTIFACT_ROLE_CONTEXT_WEIGHT) * context_score)
             + int(_artifact_hint_score(a, unit_hint))
@@ -185,6 +193,7 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
             )
         )
         eff_score = int(round(float(rune_efficiency(r)) * 100.0))
+        eff_score += _rune_stat_preference_bonus(r, stat_muls_by_uid.get(int(uid)) or {})  # stat sliders
         qual_score = _rune_quality_score(r, uid, None, include_set_piece_bonus=not auto_set_weights_by_uid.get(uid))
         return int(eff_score * GLOBAL_RUNE_EFFICIENCY_WEIGHT + qual_score + int(RUNE_SCALING_BONUS_WEIGHT) * scaling_bonus)
 
@@ -192,6 +201,7 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
     builds_by_uid: Dict[int, List[Build]] = {}
     for uid in unit_ids:
         builds_by_uid[uid] = _builds_for_unit(presets, req, int(uid))
+        stat_muls_by_uid[uid] = _stat_multipliers_for(builds_by_uid[uid], (req.unit_stat_weights_by_uid or {}).get(uid))
 
     # per-unit constraints
     for uid in unit_ids:
@@ -379,7 +389,7 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
         )
         if int(uid) in damage_uids:
             damage_parts_by_uid[int(uid)] = _add_damage_parts(
-                model, uid, rune_candidates_by_slot, xs, art_candidates_by_type, xas, set_choice_vars, overcap_cr
+                model, uid, rune_candidates_by_slot, xs, art_candidates_by_type, xas, set_choice_vars, overcap_cr, combat_bonus
             )
 
         baseline_guard_weight = int(
@@ -491,7 +501,8 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
         # Same weight against rune efficiency as in the per-unit solver.
         # ponytail: linearised once at a typical nuker (ATK 3.2x base, CD 250, CR 100), not re-centred like Smart;
         # the ATK/CD trade-off barely moves with the reference (Lushen: 8.23 vs 8.26).
-        obj_terms.append(GLOBAL_RUNE_EFFICIENCY_WEIGHT * _damage_objective(parts, base_atk, (3.2 * base_atk, 250.0, 100.0)))
+        lead_atk = int(((req.unit_leader_stat_bonus or {}).get(int(uid)) or {}).get("ATK", 0) or 0)
+        obj_terms.append(GLOBAL_RUNE_EFFICIENCY_WEIGHT * _damage_objective(parts, base_atk, (3.2 * base_atk + lead_atk, 250.0, 100.0)))
     artifacts_by_id = {int(aa.artifact_id): aa for aa in artifact_pool}
     for (uid, t, aid), vv in xa.items():
         a = artifacts_by_id.get(int(aid))
@@ -548,7 +559,9 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
             obj_terms.append(int(tie_w) * final_speed_expr[uid])
         over_expr = overcap_penalty_expr_by_uid.get(int(uid), None)
         if over_expr is not None:
-            obj_terms.append((-int(GLOBAL_SOLVER_OVERCAP_PENALTY_SCALE)) * over_expr)
+            muls = stat_muls_by_uid.get(int(uid)) or {}
+            raised = max(0.0, *(float(muls.get(eff_id, 1.0)) - 1.0 for eff_id in (9, 11, 12)))
+            obj_terms.append((-int(round(GLOBAL_SOLVER_OVERCAP_PENALTY_SCALE + GLOBAL_OVERCAP_SLIDER_SCALE * raised))) * over_expr)
         shortfall_var = baseline_guard_shortfall_by_uid.get(int(uid), None)
         if shortfall_var is not None:
             guard_w = int(

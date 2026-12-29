@@ -185,8 +185,7 @@ class BuildDialogSnapshot:
     build_by_unit: Dict[int, Any]  # Dict[int, Build]
     unit_list_order: List[int]
     team_orders: List[List[int]]
-    team_speed_lead_by_team: Dict[int, int]
-    team_speed_lead_pct_by_team: Dict[int, int]
+    leader_by_team: Dict[int, int]
     team_effect_control_state: Dict[Tuple[int, int], Dict[str, Any]]
 
 
@@ -214,13 +213,13 @@ class BuildDialog(QDialog):
         order_turn_effects: List[Dict[int, Dict[str, Any]]] | None = None,
         show_turn_effect_controls: bool = False,
         order_turn_effect_capabilities: Dict[int, Dict[str, Any]] | None = None,
-        show_speed_lead_controls: bool = False,
-        order_speed_leaders: List[int] | None = None,
-        order_speed_lead_pct_by_unit: Dict[int, int] | None = None,
-        order_speed_lead_pct_by_team: List[int] | None = None,
+        leaders: List[int] | None = None,
+        lead_texts: Dict[int, str] | None = None,
         persist_order_fields: bool = True,
         skill_icon_path: Callable[[str], Path | None] | None = None,
         current_rune_mode: str | None = None,
+        strategy: str = "",
+        roles_fn: Callable[[List[int], Dict[int, Dict[str, Any]]], Dict[int, Any]] | None = None,
     ):
         super().__init__(parent)
         self.setWindowFlags(
@@ -244,6 +243,10 @@ class BuildDialog(QDialog):
         self._unit_rows = list(unit_rows)
         self._unit_rows_by_uid: Dict[int, Tuple[int, str]] = {int(uid): (int(uid), str(lbl)) for uid, lbl in self._unit_rows}
         self._persist_order_fields = bool(persist_order_fields)
+        # Off optimizer: strategy key and (turn order, opening effects) -> StrategyRole of every monster.
+        self._strategy = str(strategy or "")
+        self._roles_fn = roles_fn
+        self._start_effects: Dict[int, Dict[str, Any]] = dict((order_turn_effects or [{}])[0])
         self._artifact_substat_options_by_type = collect_artifact_substat_options_by_type(self._account)
 
         layout = QVBoxLayout(self)
@@ -274,16 +277,15 @@ class BuildDialog(QDialog):
                 order_team_titles=list(order_team_titles or []),
                 order_turn_effects=list(order_turn_effects or []),
                 order_turn_effect_capabilities=dict(order_turn_effect_capabilities or {}),
-                order_speed_leaders=list(order_speed_leaders or []),
-                order_speed_lead_pct_by_unit=dict(order_speed_lead_pct_by_unit or {}),
-                order_speed_lead_pct_by_team=list(order_speed_lead_pct_by_team or []),
+                leaders=list(leaders or []),
+                lead_texts=lead_texts,
                 show_turn_effect_controls=show_turn_effect_controls,
-                show_speed_lead_controls=show_speed_lead_controls,
                 preset_store=preset_store,
                 unit_icon_fn=unit_icon_fn,
                 skill_icon_path=skill_icon_path,
                 spd_fn=self._current_speed,
                 colour_fn=lambda uid: unit_colour(self._account, uid),
+                tick_counts_fn=self._tick_counts,
             )
             self._order_section.unit_selected.connect(self._on_order_section_unit_selected)
             self._order_section.order_changed.connect(self._refresh_positions)
@@ -307,6 +309,24 @@ class BuildDialog(QDialog):
     def _current_speed(self, uid: int) -> int:
         return int(_current_stats(self._account, uid, self._current_rune_mode or rune_mode_for_mode(self.mode)).get("SPD", 0))
 
+    def _roles(self) -> Dict[int, Any]:
+        """What the strategy builds every monster for; follows the turn order and the opening effects."""
+        if self._roles_fn is None:
+            return {}
+        order = self._order_section
+        if order is None:  # still being built
+            return self._roles_fn([int(uid) for uid, _label in self._unit_rows], self._start_effects)
+        return self._roles_fn(order.team_order_by_lists()[0], order.team_turn_effects_by_lists()[0])
+
+    def _tick_counts(self, uid: int) -> bool:
+        role = self._roles().get(int(uid))
+        return role is None or role.uses_tick
+
+    def _weight_start(self, uid: int) -> Dict[str, float]:
+        """Slider positions of the strategy for the stats the build says nothing about."""
+        role = self._roles().get(int(uid))
+        return dict(role.stat_weights) if role is not None else {}
+
     def _build_nav(self) -> QFrame:
         """One monster list with two views: by team in turn order, or in the order the optimizer deals out runes."""
         self._unit_list = QListWidget()
@@ -324,6 +344,14 @@ class BuildDialog(QDialog):
         layout = QVBoxLayout(nav)
         layout.setContentsMargins(dp(12), dp(12), dp(12), dp(12))
         layout.setSpacing(dp(10))
+        if self._strategy:
+            name = QLabel(tr("off.strategy_boosted" if self._strategy == "boosted_damage" else f"off.strategy_{self._strategy}"))
+            name.setObjectName("navTitle")
+            hint = QLabel(tr(f"off.hint_{self._strategy}"))
+            hint.setObjectName("navHint")
+            hint.setWordWrap(True)
+            layout.addWidget(name)
+            layout.addWidget(hint)
         views = QStackedWidget()
         self._nav_switch: SegmentedChoice | None = None
         if self._order_section is not None:
@@ -352,7 +380,7 @@ class BuildDialog(QDialog):
 
     def _refresh_positions(self) -> None:
         """Rune priority, team and turn of every monster, in the priority list and the editor headers."""
-        order = self._order_section
+        order, roles = self._order_section, self._roles()
         for row in range(self._unit_list.count()):
             item = self._unit_list.item(row)
             uid = int(item.data(Qt.UserRole) or 0)
@@ -365,6 +393,8 @@ class BuildDialog(QDialog):
             if editor is not None:
                 priority = "" if self._turn_order_is_opt_order() else tr("build.priority_n", n=row + 1)
                 editor.set_position(" · ".join(filter(None, (place, priority))))
+                if uid in roles:
+                    editor.set_role(roles[uid])
 
     def _load_unit_list(self) -> None:
         """Fill the monster list in optimization order (explicit order first, then selection order)."""
@@ -407,8 +437,7 @@ class BuildDialog(QDialog):
             },
             unit_list_order=self._unit_list_uid_order(),
             team_orders=order.team_order_by_lists() if order else [],
-            team_speed_lead_by_team=order.capture_speed_lead_uid_state() if order else {},
-            team_speed_lead_pct_by_team=order.capture_speed_lead_pct_state() if order else {},
+            leader_by_team=order.capture_leader_state() if order else {},
             team_effect_control_state=order.capture_effect_control_state() if order else {},
         )
 
@@ -443,6 +472,7 @@ class BuildDialog(QDialog):
             QFrame#buildNav QScrollArea, QFrame#buildNav QStackedWidget {{ background: transparent; }}
             QFrame#buildFooter {{ background: {c['bg_mid']}; border: none; border-top: 1px solid {c['border']}; }}
             QLabel#navTitle {{ font-weight: 700; font-size: 12pt; }}
+            QLabel#navHint {{ color: {c['text_dim']}; font-size: 10pt; }}
             QListWidget#buildUnitList {{ background: transparent; border: none; padding: 0; outline: 0; }}
             QListWidget#buildUnitList::item {{
                 border: 1px solid transparent; border-radius: {dp(9)}px; padding: {dp(5)}px {dp(8)}px;
@@ -589,6 +619,7 @@ class BuildDialog(QDialog):
             name=short_unit_name(self._unit_label_by_id.get(int(unit_id), "")),
             icon=self._unit_icon_fn(int(unit_id)),
             tick_combo=self._order_section.tick_combo(int(unit_id)) if self._order_section is not None else None,
+            weight_start=self._weight_start(int(unit_id)),
         )
         widget.load_current_runes_requested.connect(lambda uid: self._load_current_runes([int(uid)]))
         widget.load_current_runes_all_requested.connect(self._on_load_current_runes)
@@ -1204,7 +1235,7 @@ class BuildDialog(QDialog):
         for stat_key, spin in refs.all_min_spins().items():
             spin.setValue(int(min_totals[stat_key]))
 
-        current_weights = dict(getattr(build, "stat_weights", {}) or {})
+        current_weights = {**self._weight_start(int(uid)), **(getattr(build, "stat_weights", {}) or {})}
         for stat_key, slider in refs.all_stat_weight_sliders().items():
             val = float(current_weights.get(str(stat_key), 0.5))
             slider.setValue(int(round(val * 10)))
@@ -1233,8 +1264,7 @@ class BuildDialog(QDialog):
         if self._order_section is not None:
             self._order_section.restore_state(
                 snap.team_orders,
-                snap.team_speed_lead_by_team,
-                snap.team_speed_lead_pct_by_team,
+                snap.leader_by_team,
                 snap.team_effect_control_state,
             )
 
@@ -1306,11 +1336,8 @@ class BuildDialog(QDialog):
     def team_order_by_lists(self) -> List[List[int]]:
         return self._order_section.team_order_by_lists() if self._order_section else []
 
-    def team_speed_lead_by_lists(self) -> List[int]:
-        return self._order_section.team_speed_lead_by_lists() if self._order_section else []
-
-    def team_speed_lead_pct_by_lists(self) -> List[int]:
-        return self._order_section.team_speed_lead_pct_by_lists() if self._order_section else []
+    def team_leaders_by_lists(self) -> List[int]:
+        return self._order_section.team_leaders_by_lists() if self._order_section else []
 
     def team_turn_effects_by_lists(self) -> List[Dict[int, Dict[str, Any]]]:
         return self._order_section.team_turn_effects_by_lists() if self._order_section else []
@@ -1321,7 +1348,7 @@ class BuildDialog(QDialog):
         if self._order_section is None:
             return
         team_orders = self._order_section.team_order_by_lists()
-        tick_by_uid = self._order_section.spd_tick_by_unit()
+        tick_by_uid = {uid: t for uid, t in self._order_section.spd_tick_by_unit().items() if self._tick_counts(uid)}
         effect_teams = self._order_section.team_turn_effects_by_lists()
         order_team_titles = [self._order_section.team_title(i) for i in range(len(team_orders))]
         validate_order_tick_plausibility(
@@ -1356,10 +1383,14 @@ class BuildDialog(QDialog):
         refs = self._editor_refs(int(unit_id))
         if refs is None:
             return {}
+        # Only what differs from the strategy's start is the user's own choice; one made under another
+        # strategy stays, even where it equals the start here.
+        start = self._weight_start(int(unit_id))
+        saved = (self.preset_store.get_unit_builds(self.mode, int(unit_id)) or [Build.default_any()])[0].stat_weights
         result = {}
         for key, slider in refs.all_stat_weight_sliders().items():
             val = round(int(slider.value()) / 10.0, 1)
-            if val != 0.5:
+            if val != start.get(key, 0.5) or saved.get(key) == val:
                 result[str(key)] = val
         return result
 

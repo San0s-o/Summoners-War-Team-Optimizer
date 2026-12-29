@@ -9,6 +9,7 @@ from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
+from desktop_app.domain.monster_db import leader_bonus
 from desktop_app.domain.optimization_store import SavedOptimization, SavedUnitResult
 from desktop_app.engine.off_optimizer import (
     OFF_OPTIMIZER_MAX_TEAM_SIZE,
@@ -17,13 +18,17 @@ from desktop_app.engine.off_optimizer import (
     OpeningTurnEffect,
     STRATEGY_BOOSTED_DAMAGE,
     STRATEGY_FIRST_TURN,
+    STRATEGY_SECOND_TURN,
     OffOptimizerRequest,
+    StrategyRole,
     optimize_off_optimizer,
+    strategy_roles,
 )
 from desktop_app.i18n import tr
 from desktop_app.ui import theme
 from desktop_app.ui.dialogs.build_dialog import BuildDialog
 from desktop_app.ui.dpi import dp
+from desktop_app.ui.siege_cards_widget import lead_value
 from desktop_app.ui.toast import show_toast
 from desktop_app.ui.widgets import chips
 from desktop_app.ui.widgets.content_tile import ContentTile
@@ -50,6 +55,9 @@ _CONTENT_GROUPS = (
 )
 _POOL_BY_CONTENT = {key: pool for _group, tiles in _CONTENT_GROUPS for key, pool, _colour in tiles}
 _DEFAULT_CONTENT = "siege_off"
+# deck_type in the export: 1 and 22 were matched against the game's Arena / Siege deck lists;
+# 2 is the other 3-unit guild list (WGB). The export has no WGB defenses.
+_DECK_TYPE = {"arena_off": 1, "siege_off": 22, "wgb_off": 2}
 
 
 def _team_size(ids: List[int]) -> int:
@@ -75,6 +83,21 @@ def _turn_effects_with_defaults(window, ids: List[int]) -> Dict[int, Dict[str, o
     return out
 
 
+def _opening_effects(raw: Dict[int, Dict[str, object]]) -> Dict[int, OpeningTurnEffect]:
+    """The configured effects that do something, in the form the optimizer takes."""
+    out: Dict[int, OpeningTurnEffect] = {}
+    for uid, cfg in raw.items():
+        atb, spd = float(cfg.get("atb_boost_pct", 0.0) or 0.0), bool(cfg.get("applies_spd_buff", False))
+        if atb > 0.0 or spd:
+            out[int(uid)] = OpeningTurnEffect(
+                atb_boost_pct=atb,
+                applies_spd_buff=spd,
+                include_caster=bool(cfg.get("include_caster", True)),
+                single_target=bool(cfg.get("single_target", False)),
+            )
+    return out
+
+
 def collect_off_optimizer_unit_ids(window) -> List[int]:
     out: List[int] = []
     seen: set[int] = set()
@@ -97,14 +120,11 @@ def _units_for_action(window) -> List[int]:
     return ids
 
 
-def _leader_bonus(window, ids: List[int]) -> Dict[int, int]:
-    return ctx.speed_leader_bonus_map(
-        window,
-        ids,
-        leader_uid=int(getattr(window, "off_optimizer_speed_lead_uid", 0) or 0),
-        lead_pct_override=int(getattr(window, "off_optimizer_speed_lead_pct", 0) or 0),
-        pool_mode=window.off_pool_mode,
-    )
+def _leader_bonus(window, ids: List[int]) -> Dict[int, Dict[str, int]]:
+    """What every monster gets from the team's leader skill, as far as it works in the chosen content."""
+    lead = ctx.lead_of(window, ctx.off_leader_uid(window, ids), window.off_pool_mode)
+    units = [window.account.units_by_id[uid] for uid in ids if uid in window.account.units_by_id]
+    return {int(u.unit_id): leader_bonus(lead, u, window.monster_db.element_for(u.unit_master_id)) for u in units}
 
 
 def _short_name(window, uid: int) -> str:
@@ -168,31 +188,14 @@ def clear_result_preview(window) -> None:
     )
 
 
-def _speed_lead_pct_by_uid(window, unit_ids: List[int]) -> Dict[int, int]:
-    out: Dict[int, int] = {}
-    if not window.account:
-        return out
-    for uid in [int(x) for x in (unit_ids or []) if int(x) > 0]:
-        unit = window.account.units_by_id.get(int(uid))
-        if unit is None:
-            continue
-        if window.off_pool_mode == "arena":
-            pct = int(window.monster_db.rta_speed_lead_percent_for(int(unit.unit_master_id or 0)) or 0)
-        else:
-            pct = int(window.monster_db.speed_lead_percent_for(int(unit.unit_master_id or 0)) or 0)
-        if pct > 0:
-            out[int(uid)] = int(pct)
-    return out
-
-
 def save_state(window) -> None:
     try:
         payload = {
             "unit_ids": collect_off_optimizer_unit_ids(window),
             "content": window.off_content,
+            "deck": window.off_deck,
             "strategy": str(window.combo_off_optimizer_strategy.currentData() or STRATEGY_FIRST_TURN),
-            "speed_lead_uid": int(getattr(window, "off_optimizer_speed_lead_uid", 0) or 0),
-            "speed_lead_pct": int(getattr(window, "off_optimizer_speed_lead_pct", 0) or 0),
+            "leader_uid": int(window.off_optimizer_leader_uid or 0),
             "turn_effects": {
                 str(uid): dict(cfg or {})
                 for uid, cfg in dict(getattr(window, "off_optimizer_turn_effects", {}) or {}).items()
@@ -215,12 +218,13 @@ def restore_state(window) -> None:
         # Files written before the content tiles only know the pool.
         pool = str(raw.get("pool_mode") or "siege")
         set_content(window, str(raw.get("content") or f"{pool}_off"))
+        window.off_deck = str(raw.get("deck") or "")
+        _refresh_equipment(window)
         strategy = str(raw.get("strategy") or STRATEGY_FIRST_TURN)
         sidx = window.combo_off_optimizer_strategy.findData(strategy)
         if sidx >= 0:
             window.combo_off_optimizer_strategy.setCurrentIndex(sidx)
-        window.off_optimizer_speed_lead_uid = int(raw.get("speed_lead_uid", 0) or 0)
-        window.off_optimizer_speed_lead_pct = int(raw.get("speed_lead_pct", 0) or 0)
+        window.off_optimizer_leader_uid = int(raw.get("leader_uid", raw.get("speed_lead_uid")) or 0)  # old files: SPD leads only
         effects: Dict[int, Dict[str, object]] = {}
         for uid, cfg in dict(raw.get("turn_effects") or {}).items():
             ui = int(uid or 0)
@@ -246,15 +250,13 @@ def _content_decks(window, content: str) -> List[Tuple[int, List[int]]]:
     acc = window.account
     if not acc:
         return []
-    # deck_type in the export: 1 and 22 were matched against the game's Arena / Siege deck lists;
-    # 2 is the other 3-unit guild list (WGB). The export has no WGB defenses.
     decks = {
-        "arena_off": lambda: acc.attack_decks.get(1, []),
+        "arena_off": lambda: acc.attack_decks.get(_DECK_TYPE["arena_off"], []),
         "arena_def": lambda: [(1, acc.arena_def_team())],
         "server_def": lambda: [(1, acc.server_arena_defense_unit_list)],
-        "siege_off": lambda: acc.attack_decks.get(22, []),
+        "siege_off": lambda: acc.attack_decks.get(_DECK_TYPE["siege_off"], []),
         "siege_def": lambda: enumerate(acc.siege_def_teams(), start=1),
-        "wgb_off": lambda: acc.attack_decks.get(2, []),
+        "wgb_off": lambda: acc.attack_decks.get(_DECK_TYPE["wgb_off"], []),
     }[content]()
     owned = [(int(seq), [u for u in ids if u in acc.units_by_id]) for seq, ids in decks]
     return [(seq, ids) for seq, ids in owned if ids]
@@ -313,23 +315,26 @@ def refresh_team(window) -> None:
     card = getattr(window, "off_team", None)
     if card is None:  # the content is chosen before the card exists
         return
-    ids = card.unit_ids()
-    leader, pct = window.off_optimizer_speed_lead_uid, window.off_optimizer_speed_lead_pct
-    if leader not in ids:
-        leader, pct = (ids[0] if ids else 0), 0
-    lead = tr("builder.lead", stat=tr("card_stat.SPD"), n=pct) if pct else ctx.lead_pill_text(window, leader, window.off_pool_mode)
+    lead = ctx.lead_pill_text(window, ctx.off_leader_uid(window, card.unit_ids()), window.off_pool_mode)
     card.refresh(lead, "")
 
 
 def set_content(window, content: str) -> None:
     """Choose the content tile; it decides which equipment and leader skills count."""
-    window.off_content = content if content in _POOL_BY_CONTENT else _DEFAULT_CONTENT
-    window.off_pool_mode = _POOL_BY_CONTENT[window.off_content]
+    content = content if content in _POOL_BY_CONTENT else _DEFAULT_CONTENT
+    if content != getattr(window, "off_content", content):
+        window.off_deck = ""  # the loaded in-game team belongs to the other content
+    window.off_content = content
+    window.off_pool_mode = _POOL_BY_CONTENT[content]
     for key, tile in window.off_content_tiles.items():
         tile.setChecked(key == window.off_content)
+    _refresh_equipment(window)
+
+
+def _refresh_equipment(window) -> None:
     filled = getattr(window, "_populated_unit_combo_ids", None) or set()
     for cmb in window.off_optimizer_combos:
-        cmb.rune_mode = window.off_pool_mode
+        cmb.rune_mode = ctx.off_rune_mode(window)
         if id(cmb) in filled:  # keeps the monster, refreshes the speed shown for it
             window._populate_combo_with_units(cmb)
     refresh_team(window)
@@ -397,11 +402,32 @@ def _deck_icon(window, ids: List[int]) -> Tuple[QIcon, QSize]:
 
 
 def _load_deck(window, seq: int, ids: List[int]) -> None:
+    window.off_optimizer_leader_uid = 0  # as in the game: slot 1 leads
+    kind = _DECK_TYPE.get(window.off_content)
+    window.off_deck = f"deck_{kind}_{seq}" if kind else window.off_content
     set_units(window, ids)
+    _refresh_equipment(window)
+    _show_ingame_team(window)
     window.lbl_off_optimizer_validate.setText(
         tr("off.deck_loaded", n=seq, names=", ".join(_short_name(window, u) for u in ids)))
     window.off_decks_open = False  # fold the list away so the results get the room
     refresh_decks(window)
+
+
+def _show_ingame_team(window) -> None:
+    """The loaded team with the runes, artifacts and relics it has in the game."""
+    clear_result_preview(window)
+    acc, ids, mode = window.account, collect_off_optimizer_unit_ids(window), ctx.off_rune_mode(window)
+    window.off_optimizer_result_cards.render_from_selections(
+        [ids], acc, window.monster_db, window.assets_dir,
+        rune_mode=window.off_pool_mode,
+        rune_overrides={uid: acc.equipped_runes_for(uid, mode) for uid in ids},
+        artifact_overrides={
+            uid: [art for _kind, art in sorted(acc.equipped_artifacts_for(uid, mode, fill_missing_from_pve=False).items())] for uid in ids
+        },
+        team_titles=[tr("off.ingame_team")],
+        leaders=[ctx.off_leader_uid(window, ids)],
+    )
 
 
 def on_edit_presets(window) -> None:
@@ -411,10 +437,23 @@ def on_edit_presets(window) -> None:
     if not ids:
         return
     unit_rows = [(uid, window._unit_text(uid)) for uid in ids]
-    speed_lead_pct_by_uid = _speed_lead_pct_by_uid(window, ids)
     effect_caps = ctx.effect_capabilities_by_unit(window, ids)
     order_turn_effects = [_turn_effects_with_defaults(window, ids)]
     team_size = _team_size(ids)
+    strategy = str(window.combo_off_optimizer_strategy.currentData() or STRATEGY_FIRST_TURN)
+    # Second Turn: no opening race, so opening effects are not asked for (saved values stay).
+    opening = strategy != STRATEGY_SECOND_TURN
+    archetypes = ctx.optimizer_archetype_by_uid(window, ids)
+
+    def roles(order: List[int], effects: Dict[int, Dict[str, object]]) -> Dict[int, StrategyRole]:
+        raw = {
+            uid: {**cfg, "single_target": bool((effect_caps.get(uid) or {}).get("atb_boost_single_target", False))}
+            for uid, cfg in effects.items()
+        }
+        return strategy_roles(window.account, OffOptimizerRequest(
+            unit_ids=order, strategy=strategy, turn_effects_by_unit=_opening_effects(raw), unit_archetype_by_uid=archetypes,
+        ), order)
+
     dlg = BuildDialog(
         window,
         tr("off.builds_title"),
@@ -427,14 +466,14 @@ def on_edit_presets(window) -> None:
         order_teams=[unit_rows],
         order_team_titles=[tr("off.title")],
         order_turn_effects=order_turn_effects,
-        show_turn_effect_controls=True,
+        show_turn_effect_controls=opening,
         order_turn_effect_capabilities=effect_caps,
-        show_speed_lead_controls=True,
-        order_speed_leaders=[int(getattr(window, "off_optimizer_speed_lead_uid", 0) or 0)],
-        order_speed_lead_pct_by_unit=speed_lead_pct_by_uid,
-        order_speed_lead_pct_by_team=[int(getattr(window, "off_optimizer_speed_lead_pct", 0) or 0)],
+        leaders=[ctx.off_leader_uid(window, ids)],
+        lead_texts={uid: lead_value(lead) if (lead := ctx.lead_of(window, uid, window.off_pool_mode)) else "" for uid in ids},
         skill_icon_path=lambda name: window.monster_db.asset_path(Path("skills") / name, window.assets_dir),
-        current_rune_mode="arena" if window.off_pool_mode == "arena" else "siege",
+        current_rune_mode=ctx.off_rune_mode(window),
+        strategy=strategy,
+        roles_fn=roles,
     )
     if dlg.exec() != QDialog.Accepted:
         return
@@ -449,12 +488,10 @@ def on_edit_presets(window) -> None:
                 cmb.setCurrentIndex(pos)
                 if hasattr(cmb, "_sync_line_edit_to_current"):
                     cmb._sync_line_edit_to_current()
-    lead_uids = dlg.team_speed_lead_by_lists()
-    lead_pcts = dlg.team_speed_lead_pct_by_lists()
-    window.off_optimizer_speed_lead_uid = int(lead_uids[0]) if lead_uids else 0
-    window.off_optimizer_speed_lead_pct = int(lead_pcts[0]) if lead_pcts else 0
-    effect_lists = dlg.team_turn_effects_by_lists()
-    window.off_optimizer_turn_effects = dict(effect_lists[0]) if effect_lists else {}
+    window.off_optimizer_leader_uid = next(iter(dlg.team_leaders_by_lists()), 0)
+    if opening:
+        effect_lists = dlg.team_turn_effects_by_lists()
+        window.off_optimizer_turn_effects = dict(effect_lists[0]) if effect_lists else {}
     refresh_team(window)
     save_state(window)
     show_toast(window, tr("dlg.builds_saved_title"), "success")
@@ -487,20 +524,8 @@ def on_optimize(window) -> None:
     strategy = str(window.combo_off_optimizer_strategy.currentData() or STRATEGY_FIRST_TURN)
     order = _opening_order_from_presets(window, ids)
     raw_effects = _turn_effects_with_defaults(window, ids)
-    turn_effects: Dict[int, OpeningTurnEffect] = {}
-    for uid in ids:
-        cfg = dict(raw_effects.get(int(uid), {}) or {})
-        atb = float(cfg.get("atb_boost_pct", 0.0) or 0.0)
-        spd = bool(cfg.get("applies_spd_buff", False))
-        include_caster = bool(cfg.get("include_caster", True))
-        if atb > 0.0 or spd:
-            turn_effects[int(uid)] = OpeningTurnEffect(
-                atb_boost_pct=float(atb),
-                applies_spd_buff=bool(spd),
-                include_caster=bool(include_caster),
-                single_target=bool(cfg.get("single_target", False)),
-            )
-    leader_bonus = _leader_bonus(window, ids)
+    turn_effects = _opening_effects(raw_effects)
+    lead_bonus = _leader_bonus(window, ids)
     unit_archetype_by_uid = ctx.optimizer_archetype_by_uid(window, ids)
     unit_artifact_hints_by_uid = ctx.optimizer_artifact_hints_by_uid(window, ids)
     running_text = tr("result.opt_running", mode=tr("off.title"))
@@ -511,11 +536,12 @@ def on_optimize(window) -> None:
             window.presets,
             OffOptimizerRequest(
                 unit_ids=ids,
-                pool_mode=window.off_pool_mode,
+                pool_mode=ctx.off_rune_mode(window),
                 strategy=strategy,
                 expected_opening_order=order,
                 unit_turn_order={int(uid): idx + 1 for idx, uid in enumerate(order)},
-                unit_spd_leader_bonus_flat=leader_bonus,
+                unit_spd_leader_bonus_flat={uid: bonus.get("SPD", 0) for uid, bonus in lead_bonus.items()},
+                unit_leader_stat_bonus=lead_bonus,
                 turn_effects_by_unit=turn_effects,
                 unit_archetype_by_uid=unit_archetype_by_uid,
                 unit_artifact_hints_by_uid=unit_artifact_hints_by_uid,
@@ -562,13 +588,14 @@ def on_optimize(window) -> None:
             for r in results
             if r.ok and r.runes_by_slot
         ],
+        leaders=[ctx.off_leader_uid(window, ids)],
     )
     window.off_optimizer_result_cards.render_saved_optimization(
         preview,
         window.account,
         window.monster_db,
         window.assets_dir,
-        rune_mode="arena" if window.off_pool_mode == "arena" else "siege",
+        rune_mode=window.off_pool_mode,
     )
     if results:
         window._show_optimize_results(

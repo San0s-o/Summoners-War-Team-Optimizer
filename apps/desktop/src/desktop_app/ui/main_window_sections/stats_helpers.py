@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Dict, List, Tuple
 
 from desktop_app.domain.models import projected_mainstat_value
+from desktop_app.domain.monster_db import leader_bonus
 from desktop_app.domain.presets import SET_SIZES, SET_STAT_BONUS
-from desktop_app.ui.main_window_sections.optimizer_context import lead_areas_for_pool
+from desktop_app.ui.main_window_sections.optimizer_context import lead_of, off_leader_uid
 
 def unit_base_stats(window, unit_id: int) -> Dict[str, int]:
     if not window.account:
@@ -26,37 +26,10 @@ def unit_base_stats(window, unit_id: int) -> Dict[str, int]:
 
 
 def unit_leader_bonus(window, unit_id: int, team_unit_ids: List[int]) -> Dict[str, int]:
-    out: Dict[str, int] = {}
-    if not window.account:
-        return out
-    u = window.account.units_by_id.get(unit_id)
-    if not u:
-        return out
-    ls = window._team_leader_skill(team_unit_ids)
-    if not ls:
-        return out
-    base_hp = int((u.base_con or 0) * 15)
-    base_atk = int(u.base_atk or 0)
-    base_def = int(u.base_def or 0)
-    base_spd = int(u.base_spd or 0)
-    s, a = ls.stat, ls.amount
-    if s == "HP%":
-        out["HP"] = int(base_hp * a / 100)
-    elif s == "ATK%":
-        out["ATK"] = int(base_atk * a / 100)
-    elif s == "DEF%":
-        out["DEF"] = int(base_def * a / 100)
-    elif s == "SPD%":
-        out["SPD"] = int(base_spd * a / 100)
-    elif s == "CR%":
-        out["CR"] = a
-    elif s == "CD%":
-        out["CD"] = a
-    elif s == "RES%":
-        out["RES"] = a
-    elif s == "ACC%":
-        out["ACC"] = a
-    return out
+    unit = window.account.units_by_id.get(unit_id) if window.account else None
+    if not unit:
+        return {}
+    return leader_bonus(window._team_leader_skill(team_unit_ids), unit, window.monster_db.element_for(unit.unit_master_id))
 
 
 def unit_totem_bonus(window, unit_id: int) -> Dict[str, int]:
@@ -104,8 +77,7 @@ def unit_final_spd_value(
     set_spd_bonus = int(base_spd * set_spd_pct / 100)
     totem_spd_bonus = int(base_spd * int(window.account.sky_tribe_totem_spd_pct or 0) / 100)
 
-    ls = window._team_leader_skill(team_unit_ids)
-    lead_spd_bonus = int(base_spd * ls.amount / 100) if ls and ls.stat == "SPD%" else 0
+    lead_spd_bonus = window._unit_leader_bonus(unit_id, team_unit_ids).get("SPD", 0)
     return int(base_spd + rune_spd_flat + set_spd_bonus + totem_spd_bonus + lead_spd_bonus)
 
 
@@ -200,71 +172,28 @@ def unit_final_stats_values(
     spd_from_swift = int(base_spd * (25 * swift_sets) / 100)
     spd_from_totem = int(base_spd * int(window.account.sky_tribe_totem_spd_pct or 0) / 100)
 
-    ls = window._team_leader_skill(team_unit_ids)
-    lead_hp = lead_atk = lead_def = lead_spd = 0
-    lead_cr = lead_cd = lead_res = lead_acc = 0
-    if ls:
-        s, a = ls.stat, ls.amount
-        if s == "HP%":
-            lead_hp = int(base_hp * a / 100)
-        elif s == "ATK%":
-            lead_atk = int(base_atk * a / 100)
-        elif s == "DEF%":
-            lead_def = int(base_def * a / 100)
-        elif s == "SPD%":
-            lead_spd = int(base_spd * a / 100)
-        elif s == "CR%":
-            lead_cr = a
-        elif s == "CD%":
-            lead_cd = a
-        elif s == "RES%":
-            lead_res = a
-        elif s == "ACC%":
-            lead_acc = a
-
-    hp = base_hp + flat_hp + int(base_hp * pct_hp / 100) + lead_hp
-    atk = base_atk + flat_atk + int(base_atk * pct_atk / 100) + lead_atk
-    deff = base_def + flat_def + int(base_def * pct_def / 100) + lead_def
-    spd = base_spd + add_spd + spd_from_swift + spd_from_totem + lead_spd
-
-    return {
-        "HP": int(hp),
-        "ATK": int(atk),
-        "DEF": int(deff),
-        "SPD": int(spd),
-        "CR": int(base_cr + add_cr + lead_cr),
-        "CD": int(base_cd + add_cd + lead_cd),
-        "RES": int(base_res + add_res + lead_res),
-        "ACC": int(base_acc + add_acc + lead_acc),
+    lead = window._unit_leader_bonus(unit_id, team_unit_ids)
+    total = {
+        "HP": base_hp + flat_hp + int(base_hp * pct_hp / 100),
+        "ATK": base_atk + flat_atk + int(base_atk * pct_atk / 100),
+        "DEF": base_def + flat_def + int(base_def * pct_def / 100),
+        "SPD": base_spd + add_spd + spd_from_swift + spd_from_totem,
+        "CR": base_cr + add_cr,
+        "CD": base_cd + add_cd,
+        "RES": base_res + add_res,
+        "ACC": base_acc + add_acc,
     }
+    return {stat: int(value + lead.get(stat, 0)) for stat, value in total.items()}
 
 
 def team_leader_skill(window, team_unit_ids: List[int]):
-    if not window.account or not team_unit_ids:
+    """The team's leader skill if it counts in the mode whose results are shown."""
+    mode = str(getattr(window, "_result_mode_context", "") or "").strip().lower()
+    if not window.account or not team_unit_ids or mode == "rta":  # RTA: the leader is only known after the draft
         return None
-    mode_ctx = str(getattr(window, "_result_mode_context", "") or "").strip().lower()
-    # The off optimizer applies the chosen speed lead for every pool; show the same.
-    if mode_ctx == "off_optimizer":
-        lead_uid = int(getattr(window, "off_optimizer_speed_lead_uid", 0) or 0)
-        lead_pct = int(getattr(window, "off_optimizer_speed_lead_pct", 0) or 0)
-        valid_ids = {int(uid) for uid in (team_unit_ids or []) if int(uid) > 0}
-        if lead_uid > 0 and lead_uid in valid_ids:
-            if lead_pct <= 0:
-                lead_unit = window.account.units_by_id.get(int(lead_uid))
-                if lead_unit is not None:
-                    ls = window.monster_db.leader_skill_for(int(lead_unit.unit_master_id))
-                    if ls and str(ls.stat).strip().upper() == "SPD%" and str(ls.area).strip() in lead_areas_for_pool(window.off_pool_mode):
-                        lead_pct = int(ls.amount or 0)
-            if lead_pct > 0:
-                return SimpleNamespace(stat="SPD%", amount=int(lead_pct), area="Arena", element="")
-    leader_uid = team_unit_ids[0]
-    u = window.account.units_by_id.get(int(leader_uid))
-    if not u:
-        return None
-    ls = window.monster_db.leader_skill_for(u.unit_master_id)
-    if ls and ls.area in ("Guild", "General"):
-        return ls
-    return None
+    if mode == "off_optimizer":
+        return lead_of(window, off_leader_uid(window, team_unit_ids), window.off_pool_mode)
+    return lead_of(window, team_unit_ids[0], "siege")
 
 
 def spd_from_stat_tuple(_window, stat: Tuple[int, int] | Tuple[int, int, int, int]) -> int:

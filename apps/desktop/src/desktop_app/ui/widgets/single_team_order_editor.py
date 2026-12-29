@@ -88,7 +88,7 @@ class SingleTeamOrderEditor(QWidget):
     """Teams of the build dialog as an accordion: the open team lists its monsters in turn order."""
 
     unit_selected: Signal = Signal(object)  # uid (Python int, may exceed 32-bit)
-    order_changed: Signal = Signal()  # turn order or SPD tick
+    order_changed: Signal = Signal()  # turn order, SPD tick or opening effect
 
     def __init__(
         self,
@@ -99,21 +99,21 @@ class SingleTeamOrderEditor(QWidget):
         order_team_titles: List[str],
         order_turn_effects: List[Dict[int, Dict[str, Any]]],
         order_turn_effect_capabilities: Dict[int, Dict[str, Any]],
-        order_speed_leaders: List[int],
-        order_speed_lead_pct_by_unit: Dict[int, int],
-        order_speed_lead_pct_by_team: List[int],
+        leaders: List[int],
+        lead_texts: Dict[int, str] | None,
         show_turn_effect_controls: bool,
-        show_speed_lead_controls: bool,
         preset_store: BuildStore,
         unit_icon_fn: Callable[[int], QIcon],
         skill_icon_path: Callable[[str], Path | None] | None = None,
         spd_fn: Callable[[int], int] | None = None,
         colour_fn: Callable[[int], QColor] | None = None,
+        tick_counts_fn: Callable[[int], bool] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._spd_fn = spd_fn or (lambda _uid: 0)
         self._colour_fn = colour_fn or (lambda _uid: QColor(_theme.C["border"]))
+        self._tick_counts_fn = tick_counts_fn or (lambda _uid: True)
         self.mode = mode
         self._preset_store = preset_store
         self._unit_icon_fn = unit_icon_fn
@@ -121,7 +121,6 @@ class SingleTeamOrderEditor(QWidget):
         self._team_size = max(1, int(team_size))
         self._unit_rows = list(unit_rows)
         self._show_turn_effect_controls = bool(show_turn_effect_controls)
-        self._show_speed_lead_controls = bool(show_speed_lead_controls)
 
         self._order_teams: List[List[Tuple[int, str]]] | None = None
         if order_teams:
@@ -147,19 +146,14 @@ class SingleTeamOrderEditor(QWidget):
             for uid, cfg in dict(order_turn_effect_capabilities).items()
             if int(uid or 0) > 0
         }
-        self._order_speed_leaders: List[int] = [int(uid or 0) for uid in order_speed_leaders]
-        self._order_speed_lead_pct_by_unit: Dict[int, int] = {
-            int(uid): int(pct or 0)
-            for uid, pct in dict(order_speed_lead_pct_by_unit).items()
-            if int(uid or 0) > 0 and int(pct or 0) > 0
-        }
-        self._order_speed_lead_pct_by_team: List[int] = [int(v or 0) for v in order_speed_lead_pct_by_team]
+        self._leaders = [int(uid or 0) for uid in leaders]
+        # What each monster's leader skill does here ("ATK +33 %", "" = nothing); None: no leader to choose.
+        self._lead_texts = lead_texts
 
         self._team_order_lists: List[QListWidget] = []
         self._tick_combo_by_unit: Dict[int, QComboBox] = {}  # shown in the editor header of its monster
         self._team_effect_controls: Dict[Tuple[int, int], Tuple[QCheckBox, QCheckBox, QSpinBox]] = {}
-        self._team_speed_lead_combo_by_team: Dict[int, QComboBox] = {}
-        self._team_speed_lead_pct_spin_by_team: Dict[int, QSpinBox] = {}
+        self._lead_combo_by_team: Dict[int, QComboBox] = {}
         self._syncing_focus_selection = False
 
         # Team list
@@ -180,8 +174,8 @@ class SingleTeamOrderEditor(QWidget):
         for t_idx, team_units in enumerate(teams):
             box = _TeamBox(self.team_title(t_idx), len(team_units))
             box.body.addWidget(self._build_team_list(t_idx, team_units))
-            if self._show_speed_lead_controls:
-                box.body.addWidget(self._build_speed_lead_page(t_idx, team_units))
+            if self._lead_texts is not None:
+                box.body.addWidget(self._build_lead_page(t_idx, team_units))
             if self._show_turn_effect_controls:
                 box.body.addWidget(self._build_turn_effects_page(t_idx, team_units))
             box.head.clicked.connect(lambda _c=False, t=t_idx: self._open_team(t))
@@ -261,19 +255,8 @@ class SingleTeamOrderEditor(QWidget):
                 return turn if len(self._team_order_lists) == 1 else f"{self.team_title(t_idx)} · {turn}"
         return ""
 
-    def team_speed_lead_by_lists(self) -> List[int]:
-        out: List[int] = []
-        for t, _lw in enumerate(self._team_order_lists):
-            cmb = self._team_speed_lead_combo_by_team.get(int(t))
-            out.append(int(cmb.currentData() or 0) if cmb is not None else 0)
-        return out
-
-    def team_speed_lead_pct_by_lists(self) -> List[int]:
-        out: List[int] = []
-        for t, _lw in enumerate(self._team_order_lists):
-            spin = self._team_speed_lead_pct_spin_by_team.get(int(t))
-            out.append(int(spin.value()) if spin is not None else 0)
-        return out
+    def team_leaders_by_lists(self) -> List[int]:
+        return [int(cmb.currentData() or 0) for _t, cmb in sorted(self._lead_combo_by_team.items())]
 
     def team_turn_effects_by_lists(self) -> List[Dict[int, Dict[str, Any]]]:
         out: List[Dict[int, Dict[str, Any]]] = []
@@ -306,11 +289,8 @@ class SingleTeamOrderEditor(QWidget):
                 return title
         return f"Team {int(team_index) + 1}"
 
-    def capture_speed_lead_uid_state(self) -> Dict[int, int]:
-        return {int(t): int(cmb.currentData() or 0) for t, cmb in self._team_speed_lead_combo_by_team.items()}
-
-    def capture_speed_lead_pct_state(self) -> Dict[int, int]:
-        return {int(t): int(spin.value() or 0) for t, spin in self._team_speed_lead_pct_spin_by_team.items()}
+    def capture_leader_state(self) -> Dict[int, int]:
+        return {int(t): int(cmb.currentData() or 0) for t, cmb in self._lead_combo_by_team.items()}
 
     def capture_effect_control_state(self) -> Dict[Tuple[int, int], Dict[str, Any]]:
         out: Dict[Tuple[int, int], Dict[str, Any]] = {}
@@ -332,8 +312,7 @@ class SingleTeamOrderEditor(QWidget):
     def restore_state(
         self,
         team_orders: List[List[int]],
-        team_speed_lead_by_team: Dict[int, int],
-        team_speed_lead_pct_by_team: Dict[int, int],
+        leader_by_team: Dict[int, int],
         team_effect_control_state: Dict[Tuple[int, int], Dict[str, Any]],
     ) -> None:
         for lw, uids in zip(self._team_order_lists, team_orders):
@@ -342,13 +321,8 @@ class SingleTeamOrderEditor(QWidget):
                 if row != dest:
                     lw.model().moveRow(QModelIndex(), row, QModelIndex(), dest)
             self._renumber(lw)
-        for team_idx, cmb in self._team_speed_lead_combo_by_team.items():
-            target_uid = int(team_speed_lead_by_team.get(int(team_idx), 0) or 0)
-            idx = cmb.findData(int(target_uid))
-            cmb.setCurrentIndex(int(idx) if idx >= 0 else 0)
-        for team_idx, spin in self._team_speed_lead_pct_spin_by_team.items():
-            val = int(team_speed_lead_pct_by_team.get(int(team_idx), int(spin.value())) or 0)
-            spin.setValue(max(int(spin.minimum()), min(int(spin.maximum()), int(val))))
+        for team_idx, cmb in self._lead_combo_by_team.items():
+            cmb.setCurrentIndex(max(0, cmb.findData(int(leader_by_team.get(int(team_idx), 0) or 0))))
         for key, controls in self._team_effect_controls.items():
             team_idx, uid = int(key[0]), int(key[1])
             raw = dict(team_effect_control_state.get((team_idx, uid), {}) or {})
@@ -388,22 +362,16 @@ class SingleTeamOrderEditor(QWidget):
                 return True
         return False
 
-    def _team_missing_speed_lead(self, team_index: int) -> bool:
-        if not self._show_speed_lead_controls:
+    def _team_missing_lead(self, team_index: int) -> bool:
+        """The chosen leader's skill does nothing here although another monster's would."""
+        cmb = self._lead_combo_by_team.get(int(team_index))
+        if cmb is None or self._lead_texts.get(int(cmb.currentData() or 0)):
             return False
-        cmb = self._team_speed_lead_combo_by_team.get(int(team_index))
-        if cmb is not None:
-            return int(cmb.currentData() or 0) <= 0
-        if team_index < 0 or team_index >= len(self._teams):
-            return False
-        for uid, _label in self._teams[team_index]:
-            if int(self._order_speed_lead_pct_by_unit.get(int(uid), 0) or 0) > 0:
-                return False
-        return True
+        return any(self._lead_texts.get(int(uid)) for uid, _label in self._teams[team_index])
 
     def _team_nav_status_text(self, team_index: int) -> str:
         missing_tick = self._team_missing_tick(team_index)
-        missing_lead = self._team_missing_speed_lead(team_index)
+        missing_lead = self._team_missing_lead(team_index)
         if missing_tick and missing_lead:
             return tr("order.status_tick_lead_missing")
         if missing_tick:
@@ -420,64 +388,22 @@ class SingleTeamOrderEditor(QWidget):
 
     # ── UI building ───────────────────────────────────────────────────────────
 
-    def _build_speed_lead_page(
-        self, team_index: int, team_units: List[Tuple[int, str]]
-    ) -> QWidget:
+    def _build_lead_page(self, team_index: int, team_units: List[Tuple[int, str]]) -> QWidget:
         page = QWidget()
         row = QHBoxLayout(page)
         row.setContentsMargins(dp(8), 0, dp(8), 0)
         row.setSpacing(dp(6))
-
-        row.addWidget(QLabel("SPD Lead"))
-
+        row.addWidget(QLabel("Lead"))
         cmb = _NoScrollComboBox()
-        cmb.setMinimumWidth(dp(110))
         cmb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        cmb.addItem("-", 0)
         for uid, label in team_units:
-            pct = int(self._order_speed_lead_pct_by_unit.get(int(uid), 0) or 0)
-            if pct <= 0:
-                continue
-            cmb.addItem(f"{short_unit_name(label)} (+{pct}%)", int(uid))
-        preferred_uid = (
-            int(self._order_speed_leaders[int(team_index)])
-            if int(team_index) < len(self._order_speed_leaders)
-            else 0
-        )
-        idx = cmb.findData(int(preferred_uid))
-        if idx < 0 and cmb.count() > 1:
-            idx = 1
-        cmb.setCurrentIndex(max(0, idx))
-        cmb.setEnabled(bool(cmb.count() > 1))
+            cmb.addItem(f"{short_unit_name(label)} · {self._lead_texts.get(int(uid)) or tr('order.lead_none')}", int(uid))
+        leader = self._leaders[team_index] if team_index < len(self._leaders) else 0
+        cmb.setCurrentIndex(max(0, cmb.findData(int(leader))))
+        cmb.setToolTip(tr("order.lead_tip"))
+        cmb.currentIndexChanged.connect(lambda _i: self._refresh_nav_statuses())
         row.addWidget(cmb, 1)
-
-        pct_spin = QSpinBox()
-        pct_spin.setMinimum(0)
-        pct_spin.setMaximum(100)
-        pct_spin.setSuffix("%")
-        pct_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        pct_spin.setReadOnly(True)
-        pct_spin.setMaximumWidth(dp(64))
-        preferred_pct = (
-            int(self._order_speed_lead_pct_by_team[int(team_index)])
-            if int(team_index) < len(self._order_speed_lead_pct_by_team)
-            else 0
-        )
-        if preferred_pct <= 0:
-            selected_uid = int(cmb.currentData() or 0)
-            preferred_pct = int(self._order_speed_lead_pct_by_unit.get(int(selected_uid), 0) or 0)
-        pct_spin.setValue(max(0, min(100, int(preferred_pct))))
-        row.addWidget(pct_spin)
-
-        def _sync_pct(_idx: int, _cmb: QComboBox = cmb, _spin: QSpinBox = pct_spin) -> None:
-            sel_uid = int(_cmb.currentData() or 0)
-            known_pct = int(self._order_speed_lead_pct_by_unit.get(int(sel_uid), 0) or 0)
-            _spin.setValue(max(0, min(100, int(known_pct))))
-            self._refresh_nav_statuses()
-
-        cmb.currentIndexChanged.connect(_sync_pct)
-        self._team_speed_lead_combo_by_team[int(team_index)] = cmb
-        self._team_speed_lead_pct_spin_by_team[int(team_index)] = pct_spin
+        self._lead_combo_by_team[int(team_index)] = cmb
         return page
 
     def _build_turn_effects_page(
@@ -514,7 +440,7 @@ class SingleTeamOrderEditor(QWidget):
             icon_lbl = QLabel()
             icon = self._unit_icon_fn(uid)
             if not icon.isNull():
-                icon_lbl.setPixmap(icon.pixmap(dp(34), dp(34)))
+                icon_lbl.setPixmap(icon.pixmap(dp(28), dp(28)))
             unit_row.addWidget(icon_lbl)
             name_lbl = QLabel(short_unit_name(label))
             name_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -639,7 +565,7 @@ class SingleTeamOrderEditor(QWidget):
             atb_boost_spin.setSingleStep(5)
             atb_boost_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
             atb_boost_spin.setSuffix("%")
-            atb_boost_spin.setMaximumWidth(dp(56))
+            atb_boost_spin.setMaximumWidth(dp(62))  # fits "100%"
             if int(effect_atb_boost_pct) > 0:
                 atb_boost_spin.setValue(min(int(effect_atb_boost_pct), int(max_atb_boost_pct)))
             else:
@@ -655,6 +581,8 @@ class SingleTeamOrderEditor(QWidget):
             atb_boost_spin.setVisible(False)
 
         self._team_effect_controls[(int(team_idx), int(uid))] = (spd_buff_chk, atb_boost_chk, atb_boost_spin)
+        for changed in (spd_buff_chk.toggled, atb_boost_chk.toggled, atb_boost_spin.valueChanged):
+            changed.connect(lambda _v: self._on_tick_changed())  # an opening effect can change the monster's role
         return spd_buff_chk, atb_boost_chk, atb_boost_spin
 
     def _create_team_row_widget(self, team_idx: int, uid: int, label: str) -> QWidget:
@@ -736,7 +664,7 @@ class SingleTeamOrderEditor(QWidget):
                 continue
             badge.setText(str(row + 1))
             uid = int(lw.item(row).data(Qt.UserRole) or 0)
-            spd, tick = self._spd_fn(uid), self.spd_tick_by_unit().get(uid, 0)
+            spd, tick = self._spd_fn(uid), self.spd_tick_by_unit().get(uid, 0) if self._tick_counts_fn(uid) else 0
             parts = [tr("build.turn", n=row + 1)] + ([f"{spd} SPD"] if spd else []) + ([f"Tick {tick}"] if tick else [])
             widget.findChild(QLabel, "turnInfo").setText(" · ".join(parts))
         self.order_changed.emit()

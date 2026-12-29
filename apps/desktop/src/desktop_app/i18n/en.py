@@ -90,6 +90,8 @@ STRINGS: dict[str, str] = {
     "order.move_down": "Move later",
     "order.status_tick_missing": "tick missing",
     "order.status_lead_missing": "lead missing",
+    "order.lead_none": "no lead",
+    "order.lead_tip": "Which monster leads the team? Arena leads only count in Arena content, guild leads only in Siege and WGB.",
     "order.status_tick_lead_missing": "tick+lead missing",
     "label.mode": "Mode",
     "profile.smart": "Smart",
@@ -102,7 +104,8 @@ STRINGS: dict[str, str] = {
     "label.team_name": "Team Name",
     "label.units": "units",
     "label.defense": "Def {n}",
-    "builder.lead": "Lead {stat} +{n}%",
+    "builder.lead": "Lead {value}",
+    "builder.lead_value": "{stat} +{n}%",
     "builder.also_in": "{name} also in def {n}",
     "builder.pick": "Pick monster",
     "builder.paused": "paused",
@@ -168,6 +171,16 @@ STRINGS: dict[str, str] = {
     "build.no_tick": "no tick",
     "build.no_min": "no min",
     "build.stat_targets_short": "Minimum and importance",
+    "build.stat_targets_damage": "Minimum, runes by damage",
+    "build.role_speed": "Speed",
+    "build.role_filled": "ATB fill",
+    "build.role_damage": "Damage",
+    "build.role_survival": "Survival",
+    "build.role_tip_speed": "Built as fast as possible.",
+    "build.role_tip_filled": "Moves on the full ATB fill, its own speed gets no priority.",
+    "build.role_tip_damage": "ATK, CR and CD count double unless you set something else.",
+    "build.role_tip_damage_only": "Runes count only by expected damage (ATK, CD, CR up to 100 %). SPD tick and stat priorities do not apply here.",
+    "build.role_tip_survival": "HP, DEF and RES count double unless you set something else.",
     "build.weight_0": "ignore",
     "build.weight_1": "low",
     "build.weight_2": "normal",
@@ -430,12 +443,16 @@ STRINGS: dict[str, str] = {
     "off.teams_one": "1 team",
     "off.teams_none": "No teams",
     "off.decks_empty": "No saved teams in the import. Pick the monsters below yourself.",
+    "off.ingame_team": "Current in-game gear",
     "off.deck_loaded": "Deck {n} loaded: {names}",
     "off.need_unit": "Off Optimizer: please select at least one monster.",
     "off.label_strategy": "Strategy",
     "off.strategy_first_turn": "First Turn / Speed Tune",
     "off.strategy_boosted": "Boosted Damage",
     "off.strategy_second_turn": "Second Turn",
+    "off.hint_first_turn": "Your team moves first, everyone built for speed.",
+    "off.hint_boosted_damage": "Openers for speed, damage dealers for damage only.",
+    "off.hint_second_turn": "The enemy moves first, the turn order counts after that.",
     "off.built": "{ok}/{total} monsters built",
     "off.not_built": "not built: {names}",
     "off.turn_ok": "turn order holds",
@@ -622,7 +639,7 @@ STRINGS: dict[str, str] = {
         "<h3 style='color:#76d4c3; margin-top:14px;'>"
         "2 · Current defs</h3><p><b>Siege → Current</b>"
         " shows your in-game defs as cards. Hover runes, artifacts or the relic to see their values. <b>RTA → Current</b>"
-        " shows your in-game RTA picks with a switchable SPD lead.</p>"
+        " shows your in-game RTA picks with a switchable lead.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>3 · Teams in the builder</h3><p>"
         "Build teams in the <b>Builder</b> or load your in-game setup with <b>Load current …</b>"
         ". For RTA, use <b>Add</b> and drag &amp; drop the numbered cards to set the turn order. In the <b>Off Optimizer</b>, choose"
@@ -798,7 +815,7 @@ STRINGS: dict[str, str] = {
     "collection.detail_form_title": "Form {index}",
 
     # -- RTA overview --------------------------------------------
-    "rta.spd_lead": "<b>SPD Lead:</b>",
+    "rta.lead": "<b>Lead:</b>",
     "rta.no_lead": "No lead",
 
     # -- Siege cards ---------------------------------------------

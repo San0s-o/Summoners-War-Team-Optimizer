@@ -175,7 +175,7 @@ def test_off_team_card_names_the_lead_that_counts_for_the_content(app, monkeypat
     card = DefCard(0, combos, None, vertical=False)
     leads = {30001: SimpleNamespace(area="Arena", stat="SPD%", amount=24), 30002: SimpleNamespace(area="Guild", stat="SPD%", amount=33)}
     window = SimpleNamespace(
-        account=_account(), off_team=card, off_pool_mode="arena", off_optimizer_speed_lead_uid=0, off_optimizer_speed_lead_pct=0,
+        account=_account(), off_team=card, off_pool_mode="arena", off_optimizer_leader_uid=0,
         monster_db=SimpleNamespace(leader_skill_for=leads.get),
     )
     combos[0].setCurrentIndex(1)
@@ -185,7 +185,7 @@ def test_off_team_card_names_the_lead_that_counts_for_the_content(app, monkeypat
     window.off_pool_mode = "siege"
     off.refresh_team(window)
     assert card.lead.isHidden()  # an arena lead does nothing in siege
-    window.off_optimizer_speed_lead_uid = 2
+    window.off_optimizer_leader_uid = 2
     off.refresh_team(window)
     assert card.lead.text() == "SPD% 33"
 

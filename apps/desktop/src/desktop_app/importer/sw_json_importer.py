@@ -676,6 +676,21 @@ def _normalize_account_data(data: Dict[str, Any]) -> AccountData:
             if uid not in acc.arena_artifact_equip:
                 _add_mode_artifacts(acc.arena_artifact_equip, uid, list(entry.get("artifact_id_list") or []))
 
+    # Every saved deck with the equipment stored for it.
+    decks = {f"deck_{_safe_int(d.get('deck_type'))}_{_safe_int(d.get('deck_seq'))}": d
+             for d in (data.get("deck_list") or []) if isinstance(d, dict)}
+    decks["arena_def"], decks["server_def"] = data.get("defense_deck_info"), data.get("server_arena_defense_deck_info")
+    for key, deck in decks.items():
+        runes_of: Dict[int, List[int]] = {}
+        artifacts_of: Dict[int, List[int]] = {}
+        for entry in ((deck or {}).get("equip") or []):
+            if isinstance(entry, dict):
+                uid = _safe_int(entry.get("unit_id"))
+                _add_mode_runes(runes_of, uid, list(entry.get("rune_id_list") or []))
+                _add_mode_artifacts(artifacts_of, uid, list(entry.get("artifact_id_list") or []))
+        if any(runes_of.values()):
+            acc.deck_equip[key] = (runes_of, artifacts_of)
+
     # RTA: world_arena_rune_equip_list
     for entry in (data.get("world_arena_rune_equip_list") or []):
         if not isinstance(entry, dict):

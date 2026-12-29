@@ -64,6 +64,7 @@ class OffOptimizerRequest:
     expected_opening_order: List[int] = field(default_factory=list)
     unit_turn_order: Dict[int, int] = field(default_factory=dict)
     unit_spd_leader_bonus_flat: Dict[int, int] = field(default_factory=dict)
+    unit_leader_stat_bonus: Dict[int, Dict[str, int]] = field(default_factory=dict)
     turn_effects_by_unit: Dict[int, OpeningTurnEffect] = field(default_factory=dict)
     unit_archetype_by_uid: Dict[int, str] = field(default_factory=dict)
     unit_artifact_hints_by_uid: Dict[int, Dict[str, object]] = field(default_factory=dict)
@@ -368,6 +369,49 @@ def strategy_build_focus(
     return weights, speed, damage
 
 
+def _filled_uids(effects: Dict[int, OpeningTurnEffect]) -> Set[int]:
+    """Units that move on a full single-target ATB fill instead of their own speed."""
+    return {int(e.target_uid) for e in effects.values() if e.single_target and float(e.atb_boost_pct) >= 100.0}
+
+
+@dataclass(frozen=True)
+class StrategyRole:
+    """What the strategy builds a unit for, and which of its build settings count then."""
+
+    name: str  # speed | filled | damage | survival
+    stat_weights: Dict[str, float] = field(default_factory=dict)  # used for every stat the user leaves alone
+    uses_weights: bool = True
+    uses_tick: bool = True
+
+
+def strategy_roles(account: AccountData, req: OffOptimizerRequest, order: List[int]) -> Dict[int, StrategyRole]:
+    """Role of every unit; the solver and the build dialog both go by it."""
+    second_turn = str(req.strategy or "").strip().lower() == STRATEGY_SECOND_TURN
+    weights, _speed, damage = strategy_build_focus(account, req, order)
+    filled = _filled_uids(aim_single_target_fills(account, req, order))
+    out: Dict[int, StrategyRole] = {}
+    for uid in order:
+        if uid in damage:  # only expected damage counts: neither weights nor a speed bracket
+            out[uid] = StrategyRole("damage", uses_weights=False, uses_tick=False)
+        elif second_turn:  # the enemy moves first: ticks of the opening race mean nothing
+            name = "damage" if weights[uid] == DAMAGE_STAT_WEIGHTS else "survival"
+            out[uid] = StrategyRole(name, weights[uid], uses_tick=False)
+        else:
+            out[uid] = StrategyRole("filled" if uid in filled else "speed")
+    return out
+
+
+def _presets_that_count(presets: BuildStore, roles: Dict[int, StrategyRole]) -> BuildStore:
+    """Copy of the off optimizer builds without the settings the strategy ignores (they stay saved)."""
+    out = BuildStore()
+    for uid, role in roles.items():
+        out.set_unit_builds(OFF_OPTIMIZER_MODE, uid, [
+            replace(b, spd_tick=b.spd_tick if role.uses_tick else 0, stat_weights=b.stat_weights if role.uses_weights else {})
+            for b in presets.get_unit_builds(OFF_OPTIMIZER_MODE, uid)
+        ])
+    return out
+
+
 def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOptimizerRequest) -> OffOptimizerResult:
     unit_ids = _unique_unit_ids(req.unit_ids)
     strategy = str(req.strategy or STRATEGY_FIRST_TURN).strip().lower()
@@ -382,13 +426,17 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
     for idx, uid in enumerate(order):
         turn_by_uid.setdefault(int(uid), int(idx + 1))
 
+    presets = _presets_that_count(presets, strategy_roles(account, req, order))
     artifact_lookup = {int(a.artifact_id): a for a in account.artifacts}
     focus_weights, focus_speed, damage_uids = strategy_build_focus(account, req, order)
     effects = aim_single_target_fills(account, req, order)
     # A fully filled unit moves on the fill, not on its speed: it must not cap the units after it.
-    filled = {e.target_uid for e in effects.values() if e.single_target and float(e.atb_boost_pct) >= 100.0}
-    speed_turns = {int(uid): int(t) for uid, t in turn_by_uid.items() if int(uid) not in filled}
-    for uid in filled:  # ... so its speed gets no priority (SPD still counts as a normal stat).
+    # Neither may a damage dealer in front of a faster unit, it is slow on purpose.
+    filled = _filled_uids(effects)
+    last_fast = max((i for i, uid in enumerate(order) if uid not in damage_uids), default=-1)
+    uncapped = filled | (damage_uids & set(order[:last_fast + 1]))
+    speed_turns = {int(uid): int(t) for uid, t in turn_by_uid.items() if int(uid) not in uncapped}
+    for uid in filled | damage_uids:  # their speed gets no priority (SPD still counts as a normal stat)
         focus_speed[int(uid)] = 0
     floors: Dict[int, int] = {}
     best_result: GreedyResult | None = None
@@ -415,6 +463,7 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
             unit_team_index={int(uid): 0 for uid in order},
             unit_team_turn_order=speed_turns,
             unit_spd_leader_bonus_flat=dict(req.unit_spd_leader_bonus_flat or {}),
+            unit_leader_stat_bonus=dict(req.unit_leader_stat_bonus or {}),
             unit_min_final_speed=(dict(floors) or None),
             unit_stat_weights_by_uid=(dict(focus_weights) or None),
             unit_speed_tiebreak_weight=(dict(focus_speed) or None),
@@ -430,8 +479,9 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
             break
         tune = evaluate_mirror_tune(order, result.results, effects, artifact_lookup)
         key = (sum(1 for r in (result.results or []) if r.ok), bool(tune.ok))
-        if best_key is not None and key < best_key:
-            # The speed floors made it worse (e.g. a unit cannot reach its floor): keep the previous result.
+        if best_key is not None and (key < best_key or (key == best_key and strategy == STRATEGY_BOOSTED_DAMAGE)):
+            # The speed floors made it worse (e.g. a unit cannot reach its floor), or cost
+            # damage without winning the opening: keep the previous result.
             break
         best_result, best_tune, best_key = result, tune, key
         if tune.ok or strategy == STRATEGY_BOOSTED_DAMAGE:
