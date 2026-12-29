@@ -217,9 +217,10 @@ class ArtifactConversion:
     value: float  # the most it can reach; the game rolls the value
 
 
-# Useful for damage dealers only / for everybody who has to survive only.
 _ARTIFACT_DAMAGE = {210, 222, 223, 224, 225, 300, 301, 302, 303, 304, 400, 401, 402, 403, 410, 411}
-_ARTIFACT_TANK = {206, 214, 305, 306, 307, 308, 309, 404, 405, 406, 407, 408, 409}
+_ARTIFACT_DEFENCE = {214, 305, 306, 307, 308, 309}
+_ARTIFACT_SUPPORT = {404, 405, 406, 407, 408, 409}  # recovery and accuracy of one skill
+_ARTIFACT_ONE_SKILL = {400, 401, 402, 403, 410} | _ARTIFACT_SUPPORT
 _ADDED_DAMAGE = {100: 218, 101: 219, 102: 220}  # main stat HP/ATK/DEF -> additional damage by the same stat
 # Highest values a conversion can roll, read off the in-game list (2026-12). Effects that are missing there are gone.
 _CONVERSION_MAX = {
@@ -233,34 +234,46 @@ _CONVERSION_MIN_GAIN = 0.016  # 1 % efficiency
 
 
 def artifact_conversion_plan(art: Artifact) -> ArtifactConversion | None:
-    """The one effect worth converting: first what does not suit the artifact, then the lowest value.
-    What suits is rolled again for a higher value. Power-ups on the effect would be lost, so only effects
-    worth no more than a first roll are given up; a converted effect is the only one that can be converted again."""
+    """The one effect worth converting: the lowest roll, among equal ones what does not suit the artifact.
+    What suits is rolled again for a higher value, but effects of a single skill make room for additional damage.
+    Power-ups on the effect would be lost, so only effects worth no more than a first roll are given up;
+    a converted effect is the only one that can be converted again."""
     if int(art.attribute or 0) == 98:
         return None  # intangible artifacts can't be converted
     effects = _artifact_effects(art)
     worth = [_artifact_worth(eff, val) for eff, val in effects]
-    main = int((art.pri_effect or (0,))[0] or 0)
-    lean = sum(w * ((eff in _ARTIFACT_DAMAGE) - (eff in _ARTIFACT_TANK)) for (eff, _val), w in zip(effects, worth))
-    damage = main == 101 or lean > 0
     converted = [i for i, sec in enumerate(art.sec_effects or []) if any(sec[3:5])]
+    main = int((art.pri_effect or (0,))[0] or 0)
     # additional damage by the stat that was converted to or got power-ups, otherwise by the main stat
     added = max([(0.2 + 1e-9, _ADDED_DAMAGE.get(main, 219))] + [
         (worth[i] + (i in converted), eff) for i, (eff, _val) in enumerate(effects) if eff in _ADDED_DAMAGE.values()])[1]
-    targets = (added, 222, 223, 224) if damage else (214, 226, added)
-    useless = (_ARTIFACT_TANK if damage else _ARTIFACT_DAMAGE) | set(_ADDED_DAMAGE.values()) - {added}
+
+    def total(group: set[int]) -> float:
+        return sum(w for (eff, _val), w in zip(effects, worth) if eff in group)
+
+    defence = total(_ARTIFACT_DEFENCE)
+    if main == 101 or total(_ARTIFACT_DAMAGE) > defence:  # additional damage is for bruisers and walls, too
+        targets, useless = (added, 222, 223, 224), _ARTIFACT_DEFENCE | _ARTIFACT_SUPPORT
+    else:
+        walls = defence > total({218, 219, 220, 221})
+        targets, useless = (214, added, 226) if walls else (added, 214, 226), _ARTIFACT_DAMAGE
+    useless = useless | set(_ADDED_DAMAGE.values()) - {added}
 
     plans = []
     for i in converted or [i for i, w in enumerate(worth) if 0 < w <= 0.2 + 1e-9]:
         eff = effects[i][0]
         others = {other for j, (other, _val) in enumerate(effects) if j != i}
-        again = () if eff in useless else (_MERGED.get(eff, eff),)
-        goal = next((g for g in (*again, *targets) if g in _CONVERSION_MAX and g not in others), 0)
+        goals = (_MERGED.get(eff, eff), *targets)
+        if eff in _ARTIFACT_ONE_SKILL and i not in converted:
+            goals = targets if eff in useless else (added, *goals)
+        elif eff in useless and eff not in _ARTIFACT_ONE_SKILL:
+            goals = targets
+        goal = next((g for g in goals if g in _CONVERSION_MAX and g not in others), 0)
         if goal and _artifact_worth(goal, _CONVERSION_MAX[goal]) - worth[i] >= _CONVERSION_MIN_GAIN:
-            plans.append((eff not in useless, worth[i], i, goal))
+            plans.append((round(worth[i], 3), eff not in useless, i, goal))
     if not plans:
         return None
-    _suits, _worth, i, goal = min(plans)
+    _worth, _suits, i, goal = min(plans)
     return ArtifactConversion(i, goal, _CONVERSION_MAX[goal])
 
 

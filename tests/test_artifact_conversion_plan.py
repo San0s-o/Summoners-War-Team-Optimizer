@@ -12,7 +12,7 @@ HP, ATK, DEF = 100, 101, 102
 SPD_UP, CD_TAKEN, DRAIN = 206, 214, 215
 ADD_HP, ADD_ATK, ADD_DEF, ADD_SPD, CD_GOOD, CD_BAD, ATK_DEF_UP = 218, 219, 220, 221, 222, 223, 226
 DEF_UP_OLD, REVIVE_OLD = 205, 216  # no longer in the game; the first one was merged into ATK/DEF up
-ON_FIRE, FROM_FIRE, FROM_WATER, S1_CD = 300, 305, 306, 400
+ON_FIRE, FROM_FIRE, FROM_WATER, S1_CD, S2_ACC, S3_ACC = 300, 305, 306, 400, 408, 409
 
 
 def _art(*subs, main=ATK, art_id=1):
@@ -21,29 +21,40 @@ def _art(*subs, main=ATK, art_id=1):
                     pri_effect=(main, 100), sec_effects=[[*sub, *(0, 0)[len(sub) - 3:]] for sub in subs])
 
 
-def test_what_does_not_suit_the_artifact_goes_first():
-    art = _art((ON_FIRE, 15, 2), (FROM_WATER, 6, 0), (CD_GOOD, 12, 1), (S1_CD, 4, 0))  # damage: S1 CD is lower but useful
+def test_the_lowest_roll_goes_first():
+    subs = (CD_BAD, 23, 1), (S2_ACC, 4, 0), (CD_GOOD, 6, 0), (S3_ACC, 23, 3)  # 6 % is the best first roll, 4 % the worst
+    art = _art(*subs, main=HP)
+    assert round(artifact_efficiency(art) * 2) == 185  # the score the game shows
     plan = artifact_conversion_plan(art)
-    assert plan == ArtifactConversion(index=1, effect=ADD_ATK, value=6)
-    art.sec_effects[1] = [plan.effect, plan.value, 0, 1, 0]
-    assert artifact_efficiency(art) == artifact_efficiency_max(_art((ON_FIRE, 15, 2), (FROM_WATER, 6, 0), (CD_GOOD, 12, 1),
-                                                                    (S1_CD, 4, 0)))
+    assert plan == ArtifactConversion(index=1, effect=ADD_HP, value=0.5)  # helps on every hit, not on one skill
+    done = _art(subs[0], (plan.effect, plan.value, 0, 1, 0), *subs[2:], main=HP)
+    assert abs(artifact_efficiency(done) - artifact_efficiency_max(art)) < 0.02
+
+
+def test_among_equal_rolls_the_one_that_does_not_suit_goes_first():
+    plan = artifact_conversion_plan(_art((ON_FIRE, 15, 2), (S1_CD, 4, 0), (FROM_WATER, 4, 0), (CD_GOOD, 12, 1)))
+    assert plan == ArtifactConversion(index=2, effect=ADD_ATK, value=6)
 
 
 def test_the_new_effect_follows_main_stat_and_role():
     def target(main, *effects):
-        return artifact_conversion_plan(_art((REVIVE_OLD, 4, 0), *((eff, 12, 1) for eff in effects), main=main)).effect
+        return artifact_conversion_plan(_art((REVIVE_OLD, 4, 0), *((eff, 0.6 if eff == ADD_HP else 12, 1) for eff in effects),
+                                             main=main)).effect
 
     assert target(ATK, ON_FIRE) == ADD_ATK
     assert target(ATK, ADD_ATK) == CD_GOOD  # never twice the same
     assert artifact_conversion_plan(_art((ADD_DEF, 4, 0), (ON_FIRE, 12, 1))).effect == ADD_ATK
     assert target(DEF, ON_FIRE, S1_CD) == ADD_DEF
     assert target(HP, ON_FIRE, S1_CD) == ADD_HP
-    assert target(HP, FROM_FIRE, FROM_WATER) == CD_TAKEN
-    assert target(HP, FROM_FIRE, CD_TAKEN) == ATK_DEF_UP
+    assert target(HP, S3_ACC) == ADD_HP  # a supporter
+    assert target(HP, ADD_HP) == CD_TAKEN  # no crit without anything for it
+    assert target(HP, ADD_HP, ON_FIRE) == CD_GOOD
+    assert target(HP, FROM_FIRE, FROM_WATER) == CD_TAKEN  # a wall
+    assert target(HP, FROM_FIRE, CD_TAKEN) == ADD_HP
+    assert target(HP, FROM_FIRE, CD_TAKEN, ADD_HP) == ATK_DEF_UP
     # additional damage by another stat goes before the matching one, unless it got the power-ups
-    assert artifact_conversion_plan(_art((ADD_HP, 0.2, 0), (ADD_ATK, 3, 0), (DRAIN, 15, 1), main=HP)).index == 1
-    assert artifact_conversion_plan(_art((ADD_HP, 0.2, 0), (ADD_DEF, 15, 3), (DRAIN, 15, 1), main=HP)).index == 0
+    assert artifact_conversion_plan(_art((ADD_HP, 0.3, 0), (ADD_ATK, 4, 0), (DRAIN, 15, 1), main=HP)).index == 1
+    assert artifact_conversion_plan(_art((ADD_HP, 0.3, 0), (ADD_DEF, 15, 3), (DRAIN, 15, 1), main=HP)).index == 0
 
 
 def test_every_effect_is_worth_the_same_at_its_best():
@@ -73,6 +84,25 @@ def test_a_converted_effect_is_the_only_one_that_can_be_converted_again():
         assert plan(ADD_DEF, 3) == ArtifactConversion(index=2, effect=ADD_DEF, value=6)  # chosen on purpose
         assert plan(ADD_SPD, 59) is None  # not worth the stones
         assert plan(ADD_ATK, 6) is None
+
+
+def test_effects_of_a_single_skill_make_room_for_general_ones():
+    def plan(effect, *others, main=HP, flags=(0, 0)):
+        return artifact_conversion_plan(_art((effect, 4, 0, *flags), *((eff, 12, 1) for eff in others), main=main)).effect
+
+    assert plan(S1_CD, ON_FIRE) == ADD_HP
+    assert plan(S1_CD, ON_FIRE, ADD_HP) == S1_CD  # nothing better: the same one higher
+    assert plan(S2_ACC, S3_ACC, ADD_HP, main=ATK) == CD_GOOD  # accuracy is nothing for a damage artifact
+    assert plan(S2_ACC, FROM_FIRE) == ADD_HP
+    assert plan(S2_ACC, ON_FIRE, flags=(1, 0)) == S2_ACC  # converted to it on purpose
+
+
+def test_additional_damage_comes_before_defence_where_it_prevails():
+    def target(value, rolls):
+        return artifact_conversion_plan(_art((REVIVE_OLD, 4, 0), (ADD_SPD, value, rolls), (FROM_FIRE, 11, 1), main=HP)).effect
+
+    assert target(135, 3) == ADD_HP
+    assert target(36, 0) == CD_TAKEN
 
 
 def test_powered_up_and_intangible_artifacts_stay():
