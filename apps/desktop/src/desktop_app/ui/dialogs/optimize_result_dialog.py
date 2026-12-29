@@ -5,11 +5,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QEvent, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QAbstractItemView, QBoxLayout, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+    QToolTip, QVBoxLayout, QWidget,
 )
 
 from desktop_app.domain.models import Artifact, Rune, projected_mainstat_value
@@ -19,18 +19,18 @@ from desktop_app.i18n import tr
 from desktop_app.ui import artifact_optimization_widget as artifact_cards
 from desktop_app.ui import rune_optimization_widget as rune_cards
 from desktop_app.ui import theme as _theme
-from desktop_app.ui.dialogs.monster_detail_dialog import header_style, show_relic
+from desktop_app.ui.dialogs.monster_detail_dialog import header_style
 from desktop_app.ui.dpi import dp
 from desktop_app.ui.siege_cards_widget import (
-    RuneStar, _artifact_quality_tier, _artifact_rich_tooltip, _artifact_stat_bonus, _artifact_type_icon,
-    _card_stat_label, _leader_badge, _main_stat_key, _set_chips, _tile, lead_text,
+    RuneStar, _artifact_stat_bonus, _card_stat_label, _main_stat_key, _relic_tooltip, _set_chips, _tile, lead_text,
+    relic_icon,
 )
-from desktop_app.ui.widgets.card_grid import CardDelegate, CardStrip, draw_portrait, draw_text, font
+from desktop_app.ui.widgets.card_grid import CardDelegate, CardGridView, CardStrip, draw_portrait, draw_text, eff_colour, font
 from desktop_app.ui.widgets.chips import FlowLayout
 from desktop_app.ui.widgets.close_button import _mix
 from desktop_app.ui.widgets.def_board import pill_style
-from desktop_app.ui.widgets.team_panel import STATS, StatTile, _label, _number, label_style
-from desktop_app.ui.widgets.unit_slot_card import _Portrait, element_colour
+from desktop_app.ui.widgets.team_panel import STATS, _label, _number, label_style
+from desktop_app.ui.widgets.unit_slot_card import element_colour
 
 Gear = Dict[int, Dict[int, int]]  # unit id -> slot (rune) or type (artifact) -> item id
 
@@ -132,6 +132,164 @@ class _MemberDelegate(CardDelegate):
                       QColor(c["green"] if change > 0 else c["red"]))
 
 
+@dataclass
+class _Pair:
+    """One rune slot or artifact type: the card of the item worn now and of the new one."""
+    old: object = None
+    new: object = None
+    kept: bool = False
+
+
+class _PairDelegate(CardDelegate):
+    """Old item on the left, new one on the right, in one box."""
+
+    def __init__(self, view: CardGridView, card: CardDelegate, tooltip: Callable[[object], str], empty: str):
+        super().__init__(view)
+        self._card, self._tooltip, self._empty = card, tooltip, empty
+
+    @staticmethod
+    def _sides(rect: QRect) -> Tuple[QRect, QRect]:
+        pad, middle = dp(6), dp(44)
+        width = (rect.width() - 2 * pad - middle) // 2
+        old = QRect(rect.left() + pad, rect.top() + pad, width, rect.height() - 2 * pad)
+        return old, old.translated(width + middle, 0)
+
+    def paint_card(self, p: QPainter, rect, row: _Pair, hovered: bool, base: QFont) -> None:
+        c = _theme.C
+        box = QPainterPath()
+        box.addRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), dp(12), dp(12))
+        p.fillPath(box, QColor(c["bg_mid"]))
+        p.setPen(QPen(QColor(c["card_border"]), 1))
+        p.drawPath(box)
+        old, new = self._sides(rect)
+        for side, item, opacity in ((old, row.old, 0.35 if row.kept else 0.8), (new, row.new, 1.0)):
+            if item is not None:
+                p.save()
+                p.setOpacity(opacity)
+                self._card.paint_card(p, side, item, False, base)
+                p.restore()
+                continue
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(c["border"]), 1, Qt.DashLine))
+            p.drawRoundedRect(QRectF(side).adjusted(1, 1, -1, -1), dp(10), dp(10))
+            draw_text(p, QRectF(side), self._empty, font(base), QColor(c["text_dim"]), Qt.AlignCenter)
+        middle = QRectF(old.right() + 1, rect.top(), new.left() - old.right() - 1, rect.height())
+        dim = QColor(c["text_dim"])
+        if row.kept:
+            draw_text(p, middle, "=", font(base, 6.0, True), dim, Qt.AlignCenter)
+            return
+        draw_text(p, middle, "➜", font(base, 5.0), dim, Qt.AlignCenter)
+        if row.old is not None and row.new is not None:
+            change = row.new.eff - row.old.eff
+            draw_text(p, middle.adjusted(-dp(4), dp(44), dp(4), 0), f"{change:+.0f}%", font(base, -1.5, True),
+                      QColor(c["green"] if change >= 0 else c["red"]), Qt.AlignCenter)
+
+    def helpEvent(self, event, view, option, index) -> bool:  # noqa: N802
+        pair = index.data(Qt.UserRole)
+        if event.type() != QEvent.ToolTip or pair is None:
+            return super().helpEvent(event, view, option, index)
+        rect = QRect(option.rect.topLeft(), view.card_size())
+        for side, item in zip(self._sides(rect), (pair.old, pair.new)):
+            if item is not None and side.contains(event.pos()):
+                QToolTip.showText(event.globalPos(), self._tooltip(item), view)
+                return True
+        QToolTip.hideText()
+        return True
+
+
+class _StatTable(QFrame):
+    """Old value | stat | new value | change."""
+
+    def __init__(self):
+        super().__init__()
+        c = _theme.C
+        self.setObjectName("statTable")
+        self.setStyleSheet(
+            f"QFrame#statTable {{ background: {c['bg_input']}; border-radius: {dp(10)}px; }}"
+            f"QLabel#old {{ color: {c['text_dim']}; font-size: 13pt; }}"
+            f"QLabel#stat {{ color: {c['stat_key_color']}; font-size: 11pt; }}"
+            f"QLabel#new {{ font-size: 14pt; font-weight: 700; }}"
+            f"QLabel#change {{ font-size: 12pt; font-weight: 700; }}"
+        )
+        grid = QGridLayout(self)
+        grid.setContentsMargins(dp(16), dp(8), dp(16), dp(8))
+        grid.setHorizontalSpacing(dp(12))
+        grid.setVerticalSpacing(dp(1))
+        self._rows: Dict[str, Tuple[QLabel, QLabel, QLabel]] = {}
+        for i, stat in enumerate(STATS):
+            old, new = _label("", "old", Qt.AlignRight), _label("", "new")
+            change = _label("", "change", Qt.AlignRight)
+            for column, label in enumerate((old, _label(_card_stat_label(stat), "stat", Qt.AlignHCenter), new, change)):
+                label.setMinimumWidth(dp(76))
+                grid.addWidget(label, i, column)
+            self._rows[stat] = (old, new, change)
+
+    def set_value(self, stat: str, old: Optional[int], new: int, tooltip: str) -> None:
+        c, labels = _theme.C, self._rows[stat]
+        change = 0 if old is None else new - old
+        labels[0].setText("–" if old is None else _number(stat, old))
+        labels[1].setText(_number(stat, new))
+        labels[2].setText(_number(stat, change, "+" if change > 0 else "") if change else "" if old is None else "=")
+        labels[2].setStyleSheet(f"color: {c['green'] if change > 0 else c['red'] if change else c['text_dim']};")
+        for label in labels[1:]:
+            label.setToolTip(tooltip)
+
+
+class _Side(QWidget):
+    """What the monster wears before or after: rune star, sets, main stats, relic. The stars are next to the values."""
+
+    def __init__(self, title: str, assets_dir: Path, star_first: bool):
+        super().__init__()
+        self._assets_dir = assets_dir
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(dp(18))
+        self._star = RuneStar(assets_dir, {}, 184)
+        self.info = QWidget()
+        self.info.setFixedWidth(dp(330))
+        info = QVBoxLayout(self.info)
+        info.setContentsMargins(0, 0, 0, 0)
+        info.setSpacing(dp(8))
+        info.addStretch(1)
+        head = QHBoxLayout()
+        head.setSpacing(dp(10))
+        head.addWidget(_label(title, "resultTitle"))
+        self._eff = QLabel()
+        self._eff.setToolTip(tr("card.eff_average"))
+        head.addWidget(self._eff, 0, Qt.AlignVCenter)
+        head.addStretch(1)
+        info.addLayout(head)
+        self._note = _label("", "dim")
+        info.addWidget(self._note)
+        chips = QWidget()
+        self._chips = FlowLayout(chips, spacing=dp(6))
+        info.addWidget(chips)
+        info.addStretch(1)
+        for widget in (self._star, self.info) if star_first else (self.info, self._star):
+            row.addWidget(widget, 0, Qt.AlignVCenter)
+        row.insertStretch(-1 if star_first else 0, 1)
+
+    def show_gear(self, runes: Dict[int, Rune], efficiency: float, note: str, relic: Optional[QLabel]) -> None:
+        self._star.set_runes(runes)
+        self._eff.setText(f"{efficiency:.1f}%" if runes else "")
+        self._eff.setStyleSheet(f"font-size: 14pt; font-weight: 700; color: {eff_colour(efficiency).name()};")
+        self._note.setText(note)
+        while self._chips.count():
+            old = self._chips.takeAt(0).widget()
+            old.hide()
+            old.deleteLater()
+        for chip in _set_chips(list(runes.values()), self._assets_dir):
+            chip.text_label.setVisible(bool(chip.property("active")))  # incomplete sets: icon and tooltip only
+            self._chips.addWidget(chip)
+        for slot in (2, 4, 6):
+            if slot in runes:
+                chip = QLabel(f"<span style='color:{_theme.C['text_dim']}'>{slot}</span>&nbsp; {_main_stat_key(runes[slot])}")
+                chip.setObjectName("mainChip")
+                self._chips.addWidget(chip)
+        if relic is not None:
+            self._chips.addWidget(relic)
+
+
 class OptimizeResultDialog(QDialog):
     """*window* is the main window: it knows the account, the stats and the leader skill of the shown mode."""
 
@@ -229,17 +387,16 @@ class OptimizeResultDialog(QDialog):
         sheet.setSpacing(dp(12))
         root.addWidget(self._sheet)
         sheet.addWidget(self._build_header())
-        self._runes = CardStrip((6, 3, 2), dp(300), dp(244), self._rune_tooltip)
-        self._runes.setItemDelegate(rune_cards._RuneCardDelegate(self._runes, window._unit_icon_for_unit_id))
+        icons = window._unit_icon_for_unit_id
+        self._runes = CardStrip((3, 2, 1), dp(560), dp(256), None)
+        self._runes.setItemDelegate(_PairDelegate(
+            self._runes, rune_cards._RuneCardDelegate(self._runes, icons), self._rune_tooltip, tr("artifact.no_rune")))
         sheet.addWidget(self._runes)
-        row = QHBoxLayout()
-        row.setSpacing(dp(10))
-        self._artifacts = CardStrip((2, 1), dp(340), dp(248), artifact_cards._row_tooltip)
-        self._artifacts.setItemDelegate(artifact_cards._ArtifactCardDelegate(self._artifacts, window._unit_icon_for_unit_id))
-        row.addWidget(self._artifacts, 2, Qt.AlignTop)
-        self._relic = QLabel()
-        row.addWidget(self._relic, 1, Qt.AlignTop)
-        sheet.addLayout(row)
+        self._artifacts = CardStrip((2, 1), dp(560), dp(260), None)
+        self._artifacts.setItemDelegate(_PairDelegate(
+            self._artifacts, artifact_cards._ArtifactCardDelegate(self._artifacts, icons), artifact_cards._row_tooltip,
+            tr("artifact.no_artifact")))
+        sheet.addWidget(self._artifacts)
         root.addStretch(1)
 
         buttons = QHBoxLayout()
@@ -271,81 +428,22 @@ class OptimizeResultDialog(QDialog):
     def _build_header(self) -> QFrame:
         self._header = QFrame()
         self._header.setObjectName("detailHeader")
-        self._header_row = head = QBoxLayout(QBoxLayout.LeftToRight, self._header)
-        head.setContentsMargins(dp(16), dp(14), dp(16), dp(14))
+        head = QHBoxLayout(self._header)
+        head.setContentsMargins(dp(18), dp(12), dp(18), dp(12))
         head.setSpacing(dp(20))
-        gear = QHBoxLayout()
-        gear.setSpacing(dp(12))
-        head.addLayout(gear, 5)
-
         assets = Path(self._window.assets_dir)
-        self._old = QWidget()
-        old = QVBoxLayout(self._old)
-        old.setContentsMargins(0, 0, 0, 0)
-        old.setSpacing(dp(4))
-        old.addStretch(1)
-        old.addWidget(_label(tr("header.before"), "dim", Qt.AlignHCenter))
-        self._old_star = RuneStar(assets, {}, 112)
-        old.addWidget(self._old_star, 0, Qt.AlignHCenter)
-        self._old_artifacts = QHBoxLayout()
-        self._old_artifacts.setSpacing(dp(6))
-        old.addLayout(self._old_artifacts)
-        old.addStretch(1)
-        gear.addWidget(self._old)
-        self._arrow = _label("›", "", Qt.AlignHCenter)
-        self._arrow.setStyleSheet(f"font-size: 26pt; color: {_theme.C['text_dim']};")
-        gear.addWidget(self._arrow)
-        self._star = RuneStar(assets, {}, 190)
-        gear.addWidget(self._star, 0, Qt.AlignVCenter)
-
-        about = QVBoxLayout()
-        about.setSpacing(dp(10))
-        gear.addLayout(about, 1)
-        about.addStretch(1)
-        who = QHBoxLayout()
-        who.setSpacing(dp(12))
-        about.addLayout(who)
-        self._portrait = _Portrait()
-        self._portrait.setCursor(Qt.ArrowCursor)
-        self._portrait.setFixedSize(dp(68), dp(68))
-        who.addWidget(self._portrait)
-        texts = QVBoxLayout()
-        texts.setSpacing(dp(3))
-        who.addLayout(texts, 1)
-        texts.addStretch(1)
-        name_row = QHBoxLayout()
-        name_row.setSpacing(dp(8))
-        self._name = _label("", "resultTitle")
-        name_row.addWidget(self._name)
-        self._leader = _leader_badge()
-        name_row.addWidget(self._leader, 0, Qt.AlignVCenter)
-        name_row.addStretch(1)
-        texts.addLayout(name_row)
-        self._changes = _label("", "dim")
-        texts.addWidget(self._changes)
-        texts.addStretch(1)
-        chips = QWidget()
-        chips.setMinimumWidth(dp(260))
-        self._chips = FlowLayout(chips, spacing=dp(6))
-        about.addWidget(chips)
-        about.addStretch(1)
-
-        values = QVBoxLayout()
-        head.addLayout(values, 6)
-        values.addStretch(1)
-        grid = QGridLayout()
-        grid.setSpacing(dp(6))
-        self._tiles = [StatTile(stat) for stat in STATS]
-        for i, tile in enumerate(self._tiles):
-            grid.addWidget(tile, *divmod(i, 4))
-            grid.setColumnStretch(i % 4, 1)
-        values.addLayout(grid)
-        values.addStretch(1)
+        self._before = _Side(tr("header.before"), assets, star_first=False)
+        self._after = _Side(tr("header.after"), assets, star_first=True)
+        self._table = _StatTable()
+        head.addWidget(self._before, 1)
+        head.addWidget(self._table, 0, Qt.AlignVCenter)
+        head.addWidget(self._after, 1)
         return self._header
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        self._header_row.setDirection(QBoxLayout.LeftToRight if self.width() >= dp(1250) else QBoxLayout.TopToBottom)
+        for side in (self._before, self._after):
+            side.info.setVisible(self.width() >= dp(1400))
 
     def _show_team(self, _index: int = 0) -> None:
         team = self._teams.get(self.team_picker.currentData(), [])
@@ -406,32 +504,17 @@ class OptimizeResultDialog(QDialog):
         old_artifacts = self._worn(self._before_artifacts.get(uid), self._artifacts_by_id)
 
         self._header.setStyleSheet(header_style(row.colour))
-        self._portrait.set_unit(row.icon, row.colour)
-        self._name.setText(row.name)
-        self._leader.setVisible(row.leader)
-        self._star.set_runes(runes)
-        for part in (self._old, self._arrow):
-            part.setVisible(bool(old_runes))
-        self._old_star.set_runes(old_runes)
-        self._empty(self._old_artifacts)
-        for kind, art in sorted(old_artifacts.items()):
-            icon = _artifact_type_icon(kind, _artifact_quality_tier(art), art)
-            self._old_artifacts.addWidget(_tile(icon, _artifact_rich_tooltip(art), _theme.C["border"], icon_px=28, side_dp=34))
         kept_runes = {r.rune_id for r in old_runes.values()}
         kept_artifacts = {a.artifact_id for a in old_artifacts.values()}
         new_runes = sum(r.rune_id not in kept_runes for r in runes.values())
         new_artifacts = sum(a.artifact_id not in kept_artifacts for a in artifacts.values())
-        self._changes.setText(tr("result.changes", runes=new_runes, artifacts=new_artifacts) if new_runes or new_artifacts
-                              else tr("result.no_changes"))
-
-        self._empty(self._chips)
-        for chip in _set_chips(list(runes.values()), Path(self._window.assets_dir)):
-            self._chips.addWidget(chip)
-        for slot in (2, 4, 6):
-            if slot in runes:
-                chip = QLabel(f"<span style='color:{_theme.C['text_dim']}'>{slot}</span>&nbsp; {_main_stat_key(runes[slot])}")
-                chip.setObjectName("mainChip")
-                self._chips.addWidget(chip)
+        changes = tr("result.changes", runes=new_runes, artifacts=new_artifacts) if new_runes or new_artifacts else tr("result.no_changes")
+        for side, worn, note, stats in ((self._before, old_runes, tr("off.ingame_team" if old_runes else "artifact.no_rune"), row.before), (self._after, runes, changes, row.after)):
+            relic = self._account.unit_relics.get(uid)
+            tile = _tile(relic_icon(relic), _relic_tooltip(relic, stats), _theme.C["border"], icon_px=28, side_dp=34) \
+                if relic is not None and stats else None
+            efficiency = self._efficiency({slot: rune.rune_id for slot, rune in worn.items()})
+            side.show_gear(worn, efficiency, note, tile)
 
         base = self._window._unit_base_stats(uid)
         parts = [
@@ -440,44 +523,51 @@ class OptimizeResultDialog(QDialog):
             (tr("header.totem"), self._window._unit_totem_bonus(uid)),
             (tr("header.leader"), self._window._unit_leader_bonus(uid, self._team_ids)),
         ]
-        for stat, tile in zip(STATS, self._tiles):
+        for stat in STATS:
             total = row.after[stat]
-            tile.set_value(total, base[stat], row.before.get(stat))
             shares = [(label, bonus.get(stat, 0)) for label, bonus in parts]
             shares.insert(1, (tr("header.runes"), total - sum(value for _label_text, value in shares)))
-            tile.setToolTip("<table cellspacing='0' cellpadding='1'>" + "".join(
+            self._table.set_value(stat, row.before.get(stat), total, "<table cellspacing='0' cellpadding='1'>" + "".join(
                 f"<tr><td style='padding-right:14px'>{label}</td><td align='right'>{_number(stat, value, '+' if i else '')}</td></tr>"
                 for i, (label, value) in enumerate(shares) if value) + "</table>")
 
-        rune_rows = []
-        for _slot, rune in sorted(runes.items()):
-            owner = self._rune_owner.get(rune.rune_id) or (int(rune.occupied_id or 0) if rune.occupied_type == 1 else 0)
-            card = rune_cards._build_row(rune, "")
-            card.monster_uid, card.monster = self._wearer(uid, owner, rune.rune_id in kept_runes)
-            if 12 <= int(rune.upgrade_curr or 0) < 15:  # counts as +15
-                card.level = f"+{rune.upgrade_curr}→15"
-                card.main = rune_cards._stat_text(rune.pri_eff[0], projected_mainstat_value(rune))
-            rune_rows.append(card)
-        self._runes.set_rows(rune_rows)
-        artifact_rows = []
-        for _kind, art in sorted(artifacts.items()):
-            card = artifact_cards._build_row(art, "")
-            owner = self._artifact_owner.get(art.artifact_id) or int(art.occupied_id or 0)
-            card.monster_uid, card.monster = self._wearer(uid, owner, art.artifact_id in kept_artifacts)
-            artifact_rows.append(card)
-        self._artifacts.set_rows(artifact_rows)
-        show_relic(self._relic, self._account.unit_relics.get(uid), row.after)
+        pairs = []
+        for slot in sorted({*runes, *old_runes}):
+            old, new = (self._rune_card(gear[slot]) if slot in gear else None for gear in (old_runes, runes))
+            if old is not None:
+                for sub in old.subs:
+                    sub.plan = dict.fromkeys(sub.plan, "")  # nobody grinds the rune that comes off
+            kept = new is not None and new.rune.rune_id in kept_runes
+            if new is not None:
+                owner = self._rune_owner.get(new.rune.rune_id) or new.monster_uid
+                new.monster_uid, new.monster = self._wearer(uid, owner, kept)
+            if old is not None:
+                old.monster_uid = 0
+            pairs.append(_Pair(old, new, kept))
+        self._runes.set_rows(pairs)
+        pairs = []
+        for kind in sorted({*artifacts, *old_artifacts}):
+            old, new = (artifact_cards._build_row(gear[kind], "") if kind in gear else None for gear in (old_artifacts, artifacts))
+            kept = new is not None and new.art.artifact_id in kept_artifacts
+            if new is not None:
+                owner = self._artifact_owner.get(new.art.artifact_id) or new.monster_uid
+                new.monster_uid, new.monster = self._wearer(uid, owner, kept)
+            if old is not None:
+                old.monster_uid = 0
+            pairs.append(_Pair(old, new, kept))
+        self._artifacts.set_rows(pairs)
+
+    @staticmethod
+    def _rune_card(rune: Rune) -> rune_cards._RuneRow:
+        card = rune_cards._build_row(rune, "")
+        if 12 <= int(rune.upgrade_curr or 0) < 15:  # counts as +15
+            card.level = f"+{rune.upgrade_curr}→15"
+            card.main = rune_cards._stat_text(rune.pri_eff[0], projected_mainstat_value(rune))
+        return card
 
     @staticmethod
     def _worn(gear: Optional[Dict[int, int]], items: Dict[int, object]) -> Dict[int, object]:
         return {int(slot): items[item] for slot, item in (gear or {}).items() if item in items}
-
-    @staticmethod
-    def _empty(layout) -> None:
-        while layout.count():
-            old = layout.takeAt(0).widget()
-            old.hide()
-            old.deleteLater()
 
     def _wearer(self, uid: int, owner: int, kept: bool) -> Tuple[int, str]:
         """Whose portrait a card shows: from whom the item has to be taken, or that it stays."""

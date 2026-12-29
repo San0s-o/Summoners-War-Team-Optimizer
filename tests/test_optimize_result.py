@@ -76,10 +76,13 @@ def test_result_is_compared_with_the_gear_of_the_loaded_deck(shown):
 
 def test_cards_say_what_stays_and_whom_to_take_the_rest_from(shown):
     dlg, _app = shown
-    kept, swapped = dlg._runes.model()._rows
-    assert kept.monster_uid == 1 and kept.monster == dialog.tr("result.stays")
+    stays, change = dlg._runes.model()._rows  # slots 2 and 4
+    assert stays.kept and stays.new.monster_uid == 1 and stays.new.monster == dialog.tr("result.stays")
+    assert change.old.rune.rune_id == 12 and not change.kept
+    swapped = change.new
     assert (swapped.monster_uid, swapped.monster, swapped.level) == (2, "M2", "+12→15")
     dlg.members.setCurrentIndex(dlg.members.model().index(1, 0))
     assert dlg._sheet.isHidden() and "keine passenden Runen" in dlg._error.text()
     dlg.members.setCurrentIndex(dlg.members.model().index(2, 0))
-    assert not dlg._sheet.isHidden() and dlg._old.isHidden()  # no star "before" without runes
+    [only] = dlg._runes.model()._rows
+    assert not dlg._sheet.isHidden() and only.old is None and only.new.rune.rune_id == 12

@@ -218,6 +218,7 @@ STRINGS: dict[str, str] = {
     "header.total": "Gesamt",
     "header.value": "Wert",
     "header.before": "Vorher",
+    "header.after": "Nachher",
     "rune_opt.col.symbol": "Rune",
     "rune_opt.col.set": "Set",
     "rune_opt.col.quality": "Qualität / Ancient",
