@@ -40,6 +40,7 @@ def _window(tmp_path):
     window = SimpleNamespace(
         account=account, off_optimizer_combos=combos, combo_off_optimizer_strategy=strategy,
         lbl_off_optimizer_validate=QLabel(), config_dir=tmp_path, assets_dir=tmp_path, off_optimizer_leader_uid=0,
+        off_optimizer_roles={},
         off_optimizer_result_cards=SimpleNamespace(render_from_selections=lambda *_a, **_k: None), off_optimizer_opening=QLabel(),
         monster_db=SimpleNamespace(element_for=lambda _mid: "Fire", name_for=str),
         _unit_icon_for_unit_id=lambda _uid: QIcon(),
@@ -92,10 +93,12 @@ def test_four_monsters_switch_to_arena_but_keep_an_arena_defense(app, tmp_path):
 def test_content_is_restored_also_from_files_that_only_know_the_pool(app, tmp_path):
     w = _window(tmp_path)
     off.set_content(w, "siege_def")
+    w.off_optimizer_roles = {1: "damage", 2: ""}
     off.save_state(w)
     off.set_content(w, "arena_off")
+    w.off_optimizer_roles = {}
     off.restore_state(w)
-    assert w.off_content == "siege_def"
+    assert w.off_content == "siege_def" and w.off_optimizer_roles == {1: "damage"}
     (tmp_path / "off_optimizer_selection.json").write_text(json.dumps({"unit_ids": [], "pool_mode": "wgb"}))
     off.restore_state(w)
     assert w.off_content == "wgb_off" and w.off_pool_mode == "wgb"

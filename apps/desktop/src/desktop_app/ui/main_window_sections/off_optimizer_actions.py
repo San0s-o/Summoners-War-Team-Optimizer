@@ -18,12 +18,11 @@ from desktop_app.engine.off_optimizer import (
     OpeningTurnEffect,
     STRATEGY_BOOSTED_DAMAGE,
     STRATEGY_FIRST_TURN,
-    STRATEGY_FIRST_TURN_DAMAGE,
     STRATEGY_SECOND_TURN,
+    ROLE_CHOICES,
     OffOptimizerRequest,
     StrategyRole,
     optimize_off_optimizer,
-    openers_first,
     strategy_roles,
 )
 from desktop_app.i18n import tr
@@ -198,6 +197,7 @@ def save_state(window) -> None:
             "deck": window.off_deck,
             "strategy": str(window.combo_off_optimizer_strategy.currentData() or STRATEGY_FIRST_TURN),
             "leader_uid": int(window.off_optimizer_leader_uid or 0),
+            "roles": {str(uid): role for uid, role in window.off_optimizer_roles.items() if role},
             "turn_effects": {
                 str(uid): dict(cfg or {})
                 for uid, cfg in dict(getattr(window, "off_optimizer_turn_effects", {}) or {}).items()
@@ -233,6 +233,7 @@ def restore_state(window) -> None:
             if ui > 0 and isinstance(cfg, dict):
                 effects[int(ui)] = dict(cfg)
         window.off_optimizer_turn_effects = effects
+        window.off_optimizer_roles = {int(uid): str(role) for uid, role in dict(raw.get("roles") or {}).items()}
         refresh_team(window)
     except Exception:
         return
@@ -439,9 +440,6 @@ def on_edit_presets(window) -> None:
     if not ids:
         return
     strategy = str(window.combo_off_optimizer_strategy.currentData() or STRATEGY_FIRST_TURN)
-    leader = ctx.off_leader_uid(window, ids)
-    if strategy == STRATEGY_FIRST_TURN_DAMAGE:
-        ids = openers_first(ids, _opening_effects(_turn_effects_with_defaults(window, ids)))
     unit_rows = [(uid, window._unit_text(uid)) for uid in ids]
     effect_caps = ctx.effect_capabilities_by_unit(window, ids)
     order_turn_effects = [_turn_effects_with_defaults(window, ids)]
@@ -450,13 +448,14 @@ def on_edit_presets(window) -> None:
     opening = strategy != STRATEGY_SECOND_TURN
     archetypes = ctx.optimizer_archetype_by_uid(window, ids)
 
-    def roles(order: List[int], effects: Dict[int, Dict[str, object]]) -> Dict[int, StrategyRole]:
+    def roles(order: List[int], effects: Dict[int, Dict[str, object]], chosen: Dict[int, str]) -> Dict[int, StrategyRole]:
         raw = {
             uid: {**cfg, "single_target": bool((effect_caps.get(uid) or {}).get("atb_boost_single_target", False))}
             for uid, cfg in effects.items()
         }
         return strategy_roles(window.account, OffOptimizerRequest(
             unit_ids=order, strategy=strategy, turn_effects_by_unit=_opening_effects(raw), unit_archetype_by_uid=archetypes,
+            unit_role_by_uid=chosen,
         ), order)
 
     dlg = BuildDialog(
@@ -473,12 +472,14 @@ def on_edit_presets(window) -> None:
         order_turn_effects=order_turn_effects,
         show_turn_effect_controls=opening,
         order_turn_effect_capabilities=effect_caps,
-        leaders=[leader],
+        leaders=[ctx.off_leader_uid(window, ids)],
         lead_texts={uid: lead_value(lead) if (lead := ctx.lead_of(window, uid, window.off_pool_mode)) else "" for uid in ids},
         skill_icon_path=lambda name: window.monster_db.asset_path(Path("skills") / name, window.assets_dir),
         current_rune_mode=ctx.off_rune_mode(window),
         strategy=strategy,
         roles_fn=roles,
+        role_options=ROLE_CHOICES.get(strategy, ()),
+        role_choices=window.off_optimizer_roles,
     )
     if dlg.exec() != QDialog.Accepted:
         return
@@ -494,6 +495,7 @@ def on_edit_presets(window) -> None:
                 if hasattr(cmb, "_sync_line_edit_to_current"):
                     cmb._sync_line_edit_to_current()
     window.off_optimizer_leader_uid = next(iter(dlg.team_leaders_by_lists()), 0)
+    window.off_optimizer_roles = {**window.off_optimizer_roles, **dlg.role_choices()}
     if opening:
         effect_lists = dlg.team_turn_effects_by_lists()
         window.off_optimizer_turn_effects = dict(effect_lists[0]) if effect_lists else {}
@@ -549,6 +551,7 @@ def on_optimize(window) -> None:
                 unit_leader_stat_bonus=lead_bonus,
                 turn_effects_by_unit=turn_effects,
                 unit_archetype_by_uid=unit_archetype_by_uid,
+                unit_role_by_uid=dict(window.off_optimizer_roles),
                 unit_artifact_hints_by_uid=unit_artifact_hints_by_uid,
                 workers=workers,
                 quality_profile=quality_profile,

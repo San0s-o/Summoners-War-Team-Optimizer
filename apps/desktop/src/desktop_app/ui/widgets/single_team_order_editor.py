@@ -108,12 +108,14 @@ class SingleTeamOrderEditor(QWidget):
         spd_fn: Callable[[int], int] | None = None,
         colour_fn: Callable[[int], QColor] | None = None,
         tick_counts_fn: Callable[[int], bool] | None = None,
+        role_text_fn: Callable[[int], str] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._spd_fn = spd_fn or (lambda _uid: 0)
         self._colour_fn = colour_fn or (lambda _uid: QColor(_theme.C["border"]))
         self._tick_counts_fn = tick_counts_fn or (lambda _uid: True)
+        self._role_text_fn = role_text_fn or (lambda _uid: "")  # shown instead of "Turn n", the badge has the number
         self.mode = mode
         self._preset_store = preset_store
         self._unit_icon_fn = unit_icon_fn
@@ -309,18 +311,25 @@ class SingleTeamOrderEditor(QWidget):
         if tick_cmb is not None:
             tick_cmb.setCurrentIndex(max(0, tick_cmb.findData(int(tick))))
 
-    def restore_state(
-        self,
-        team_orders: List[List[int]],
-        leader_by_team: Dict[int, int],
-        team_effect_control_state: Dict[Tuple[int, int], Dict[str, Any]],
-    ) -> None:
+    def set_team_orders(self, team_orders: List[List[int]]) -> None:
         for lw, uids in zip(self._team_order_lists, team_orders):
             for dest, uid in enumerate(uids):
                 row = next(i for i in range(lw.count()) if int(lw.item(i).data(Qt.UserRole) or 0) == uid)
                 if row != dest:
                     lw.model().moveRow(QModelIndex(), row, QModelIndex(), dest)
             self._renumber(lw)
+
+    def refresh_rows(self) -> None:
+        for lw in self._team_order_lists:
+            self._renumber(lw)
+
+    def restore_state(
+        self,
+        team_orders: List[List[int]],
+        leader_by_team: Dict[int, int],
+        team_effect_control_state: Dict[Tuple[int, int], Dict[str, Any]],
+    ) -> None:
+        self.set_team_orders(team_orders)
         for team_idx, cmb in self._lead_combo_by_team.items():
             cmb.setCurrentIndex(max(0, cmb.findData(int(leader_by_team.get(int(team_idx), 0) or 0))))
         for key, controls in self._team_effect_controls.items():
@@ -665,7 +674,7 @@ class SingleTeamOrderEditor(QWidget):
             badge.setText(str(row + 1))
             uid = int(lw.item(row).data(Qt.UserRole) or 0)
             spd, tick = self._spd_fn(uid), self.spd_tick_by_unit().get(uid, 0) if self._tick_counts_fn(uid) else 0
-            parts = [tr("build.turn", n=row + 1)] + ([f"{spd} SPD"] if spd else []) + ([f"Tick {tick}"] if tick else [])
+            parts = [self._role_text_fn(uid) or tr("build.turn", n=row + 1)] + ([f"{spd} SPD"] if spd else []) + ([f"Tick {tick}"] if tick else [])
             widget.findChild(QLabel, "turnInfo").setText(" · ".join(parts))
         self.order_changed.emit()
 
@@ -682,8 +691,7 @@ class SingleTeamOrderEditor(QWidget):
         self._renumber(lw)
 
     def _on_tick_changed(self) -> None:
-        for lw in self._team_order_lists:
-            self._renumber(lw)
+        self.refresh_rows()
         self._refresh_nav_statuses()
 
     def _on_team_list_item_changed(

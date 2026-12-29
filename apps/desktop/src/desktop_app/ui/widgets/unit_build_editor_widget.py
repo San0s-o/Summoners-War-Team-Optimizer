@@ -53,11 +53,15 @@ _TABLE_STATS = ("HP", "ATK", "DEF", "SPD", "CR", "CD", "RES", "ACC")
 _PCT_STATS = ("CR", "CD", "RES", "ACC")
 _ROLE_COLOURS = {
     "speed": "elem_water", "filled": "accent", "damage": "orange", "survival": "green",
-    "fast_enough": "accent", "fast_enough_damage": "orange",
+    "opener": "elem_water", "support": "accent", "fast_enough_damage": "orange",
 }
 # Slot-specific mains first, then the %/flat mains every even slot can roll.
 _SLOT_MAINS = {2: ["SPD"], 4: ["CR", "CD"], 6: ["RES", "ACC"]}
 _ASSETS = str(Path(__file__).resolve().parents[2] / "assets")
+
+
+def role_colour(role: "StrategyRole") -> str:
+    return _theme.C[_ROLE_COLOURS[role.name]]
 
 
 def mark_community_suggestion(widget: QWidget, on: bool) -> None:
@@ -398,12 +402,13 @@ class UnitBuildEditorWidget(QScrollArea):
         can_load_current: bool = False,
         name: str = "",
         icon: QIcon | None = None,
+        role_combo: QComboBox | None = None,
         tick_combo: QComboBox | None = None,
         weight_start: Dict[str, float] | None = None,
     ) -> None:
         super().__init__(parent)
         self._weight_start = dict(weight_start or {})  # slider positions where the build has no weight of its own
-        self._name, self._icon, self._tick_combo = name, icon or QIcon(), tick_combo
+        self._name, self._icon, self._role_combo, self._tick_combo = name, icon or QIcon(), role_combo, tick_combo
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
         self._unit_id = int(unit_id)
@@ -429,7 +434,7 @@ class UnitBuildEditorWidget(QScrollArea):
         """Name what the strategy builds the monster for and hide the settings that do not count for it."""
         self._role.setText(tr(f"build.role_{role.name}"))
         self._role.setToolTip(tr("build.role_tip_damage_only" if role.name == "damage" and not role.uses_weights else f"build.role_tip_{role.name}"))
-        self._role.setStyleSheet(pill_style(_theme.C[_ROLE_COLOURS[role.name]]))
+        self._role.setStyleSheet(pill_style(role_colour(role)))
         self._role.show()
         if self._tick_combo is not None:
             self._tick_box.setVisible(role.uses_tick)
@@ -698,17 +703,21 @@ class UnitBuildEditorWidget(QScrollArea):
         place_row.addStretch(1)
         title_col.addStretch(1)
         head.addLayout(title_col)
-        if self._tick_combo is not None:
-            self._tick_box = QWidget()
-            tick_col = QVBoxLayout(self._tick_box)
-            tick_col.setContentsMargins(dp(12), 0, 0, 0)
-            tick_col.setSpacing(dp(3))
-            tick_col.addStretch(1)
-            tick_col.addWidget(_sub_head(tr("build.tick")))
-            tick_col.addWidget(self._tick_combo)
-            tick_col.addStretch(1)
-            head.addWidget(self._tick_box)
-            self._tick_combo.show()
+        for label, combo in (("build.role", self._role_combo), ("build.tick", self._tick_combo)):
+            if combo is None:
+                continue
+            box = QWidget()
+            col = QVBoxLayout(box)
+            col.setContentsMargins(dp(12), 0, 0, 0)
+            col.setSpacing(dp(3))
+            col.addStretch(1)
+            col.addWidget(_sub_head(tr(label)))
+            col.addWidget(combo)
+            col.addStretch(1)
+            head.addWidget(box)
+            combo.show()
+            if combo is self._tick_combo:
+                self._tick_box = box
         head.addStretch(1)
         self._actions = QWidget()
         action_row = QHBoxLayout(self._actions)

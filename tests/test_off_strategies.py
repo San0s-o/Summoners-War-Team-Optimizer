@@ -93,12 +93,13 @@ def test_speed_after_the_boost_is_the_lowest_that_still_moves_before_the_enemy()
     assert list(fast_enough_speeds([1, 2, 3], {1: 300}, only_2)) == [2]
 
 
-def _first_turn_damage(account, profile="gpu_combo", effects=None):
+def _first_turn_damage(account, profile="gpu_combo", effects=None, chosen=None):
     # The dealer leads the deck, but whoever boosts has to move first.
     req = OffOptimizerRequest(
         unit_ids=[DEALER, SUPPORT], strategy=STRATEGY_FIRST_TURN_DAMAGE, expected_opening_order=[DEALER, SUPPORT],
         workers=2, time_limit_per_unit_s=2.0, quality_profile=profile, pass_count=1,
         turn_effects_by_unit={SUPPORT: OpeningTurnEffect(atb_boost_pct=30.0)} if effects is None else effects,
+        unit_role_by_uid=chosen or {},
     )
     result = off.optimize_off_optimizer(account, BuildStore(), req)
     assert all(r.ok for r in result.optimization.results), [r.message for r in result.optimization.results]
@@ -111,6 +112,14 @@ def test_first_turn_damage_gives_the_dealer_just_enough_speed(profile):
     assert result.ok and speeds[SUPPORT] == 280  # every fast rune
     needed = fast_enough_speeds([SUPPORT, DEALER], {SUPPORT: 280}, {SUPPORT: OpeningTurnEffect(atb_boost_pct=30.0)})[DEALER]
     assert needed <= speeds[DEALER] < needed + 30  # one fast rune less would be too slow
+
+
+@pytest.mark.parametrize("profile", ["gpu_combo", "max_quality"])
+def test_chosen_roles_decide_who_races(profile):
+    _result, speeds = _first_turn_damage(_account(), profile, chosen={DEALER: "opener", SUPPORT: "damage"})
+    assert speeds[DEALER] == 275 and speeds[SUPPORT] < speeds[DEALER]  # every fast rune
+    result, speeds = _first_turn_damage(_account(), profile, chosen={DEALER: "damage", SUPPORT: "damage"})
+    assert not result.ok and speeds == {DEALER: 125, SUPPORT: 100}  # nobody races, only the turn order holds
 
 
 def test_a_support_behind_the_dealer_does_not_push_its_speed_up():
@@ -192,8 +201,9 @@ def test_own_weights_change_the_strategy_weights_one_by_one():
     assert weights == {12: 2.0, 5: 2.0, 6: 2.0}  # ACC added, HP back to normal, DEF still doubled
 
 
-def _role_names(strategy, effects=None):
-    req = OffOptimizerRequest(unit_ids=[SUPPORT, DEALER], strategy=strategy, turn_effects_by_unit=effects or {})
+def _role_names(strategy, effects=None, chosen=None):
+    req = OffOptimizerRequest(
+        unit_ids=[SUPPORT, DEALER], strategy=strategy, turn_effects_by_unit=effects or {}, unit_role_by_uid=chosen or {})
     return {uid: (r.name, r.uses_weights, r.uses_tick) for uid, r in strategy_roles(_account(), req, [SUPPORT, DEALER]).items()}
 
 
@@ -203,12 +213,20 @@ def test_roles_say_what_counts():
     assert _role_names(STRATEGY_FIRST_TURN) == {SUPPORT: ("speed", True, True), DEALER: ("speed", True, True)}
     assert _role_names(STRATEGY_FIRST_TURN, fill)[DEALER] == ("filled", True, True)
     assert _role_names(STRATEGY_BOOSTED_DAMAGE) == {SUPPORT: ("speed", True, True), DEALER: ("damage", False, False)}
-    assert _role_names(STRATEGY_BOOSTED_DAMAGE, boost)[DEALER] == ("speed", True, True)  # opens, so it needs speed
+    assert _role_names(STRATEGY_BOOSTED_DAMAGE, boost)[DEALER] == ("opener", True, True)  # opens, so it needs speed
     assert _role_names(STRATEGY_FIRST_TURN_DAMAGE) == {
-        SUPPORT: ("speed", True, True), DEALER: ("fast_enough_damage", False, False)}
+        SUPPORT: ("opener", True, True), DEALER: ("fast_enough_damage", False, False)}
     assert _role_names(STRATEGY_FIRST_TURN_DAMAGE, boost) == {
-        SUPPORT: ("fast_enough", True, False), DEALER: ("speed", True, True)}
+        SUPPORT: ("support", True, False), DEALER: ("opener", True, True)}
     assert _role_names(STRATEGY_FIRST_TURN_DAMAGE, fill)[DEALER][0] == "damage"  # moves on the fill
+    # The user's choice beats boosts and monster types, where the strategy offers it.
+    swapped = {SUPPORT: "damage", DEALER: "opener"}
+    assert [r[0] for r in _role_names(STRATEGY_FIRST_TURN_DAMAGE, {SUPPORT: boost[DEALER]}, swapped).values()] == [
+        "fast_enough_damage", "opener"]
+    assert [r[0] for r in _role_names(STRATEGY_BOOSTED_DAMAGE, {}, swapped).values()] == ["damage", "opener"]
+    assert _role_names(STRATEGY_FIRST_TURN_DAMAGE, {}, {DEALER: "support"})[DEALER][0] == "support"
+    assert _role_names(STRATEGY_BOOSTED_DAMAGE, {}, {DEALER: "support"})[DEALER][0] == "damage"  # not offered: automatic
+    assert _role_names(STRATEGY_FIRST_TURN, {}, swapped)[SUPPORT][0] == "speed"
     assert _role_names(STRATEGY_SECOND_TURN) == {SUPPORT: ("survival", True, False), DEALER: ("damage", True, False)}
 
 
@@ -218,19 +236,20 @@ def dialog(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     parent, account, opened = QWidget(), _account(), []
 
-    def make(strategy, store):
+    def make(strategy, store, chosen=None):
         units = [(SUPPORT, "Support"), (DEALER, "Dealer")]
 
-        def roles(order, effects):
+        def roles(order, effects, choices):
             fx = {u: OpeningTurnEffect(float(c["atb_boost_pct"])) for u, c in effects.items() if c.get("atb_boost_pct")}
-            return strategy_roles(account, OffOptimizerRequest(unit_ids=order, strategy=strategy, turn_effects_by_unit=fx), order)
+            return strategy_roles(account, OffOptimizerRequest(
+                unit_ids=order, strategy=strategy, turn_effects_by_unit=fx, unit_role_by_uid=choices), order)
 
         second = strategy == STRATEGY_SECOND_TURN
         opened.append(BuildDialog(
             parent, "Builds", units, store, MODE, account, lambda _uid: QIcon(), order_teams=[units],
             show_turn_effect_controls=not second, leaders=[DEALER], lead_texts={SUPPORT: "HP +33%", DEALER: ""},
             order_turn_effect_capabilities={DEALER: {"has_atb_boost": True, "max_atb_boost_pct": 30}},
-            strategy=strategy, roles_fn=roles,
+            strategy=strategy, roles_fn=roles, role_options=off.ROLE_CHOICES.get(strategy, ()), role_choices=chosen,
         ))
         opened[-1]._ensure_all_editor_pages()
         app.processEvents()
@@ -255,6 +274,26 @@ def test_dialog_hides_what_the_strategy_ignores(dialog, tmp_path):
     assert _shown(dialog(STRATEGY_SECOND_TURN, _store(tmp_path)), SUPPORT) == (False, True)
     tuned = dialog(STRATEGY_FIRST_TURN_DAMAGE, _store(tmp_path))
     assert _shown(tuned, SUPPORT) == (True, True) and _shown(tuned, DEALER) == (False, False)
+
+
+def test_role_can_be_chosen_per_monster(dialog, tmp_path):
+    dlg = dialog(STRATEGY_FIRST_TURN_DAMAGE, _store(tmp_path), {DEALER: "opener"})
+    assert dlg.team_order_by_lists() == [[DEALER, SUPPORT]]  # races, so it moves first
+    combo = dlg._role_combos[DEALER]
+    assert combo.currentData() == "opener" and not combo.isHidden() and _shown(dlg, DEALER) == (True, True)
+    combo.setCurrentIndex(combo.findData("damage"))
+    dlg._role_combos[SUPPORT].setCurrentIndex(combo.findData("opener"))
+    assert dlg.team_order_by_lists() == [[SUPPORT, DEALER]] and _shown(dlg, DEALER) == (False, False)
+    assert dlg.role_choices() == {SUPPORT: "opener", DEALER: "damage"}
+    dlg._on_restore_saved_preset()
+    assert dlg.role_choices() == {SUPPORT: "", DEALER: "opener"} and dlg.team_order_by_lists() == [[DEALER, SUPPORT]]
+    # Boosted Damage has no supports: automatic there, but the choice stays saved. Other strategies offer nothing.
+    boosted = dialog(STRATEGY_BOOSTED_DAMAGE, _store(tmp_path), {DEALER: "support"})
+    assert boosted._role_combos[DEALER].currentData() == "" and boosted.role_choices()[DEALER] == "support"
+    assert boosted.team_order_by_lists() == [[SUPPORT, DEALER]]
+    boosted._role_combos[DEALER].setCurrentIndex(1)
+    assert boosted.role_choices()[DEALER] == "opener" and boosted.team_order_by_lists() == [[DEALER, SUPPORT]]
+    assert dialog(STRATEGY_FIRST_TURN, _store(tmp_path), {DEALER: "damage"}).role_choices() == {}
 
 
 def test_leader_can_be_chosen_in_every_strategy(dialog, tmp_path):

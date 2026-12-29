@@ -11,6 +11,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -74,6 +75,7 @@ from desktop_app.services.cloud_learning_service import (
 from desktop_app.ui.dpi import dp
 from desktop_app.ui.async_worker import _TaskWorker
 from desktop_app.ui import theme as _theme
+from desktop_app.ui.widgets.selection_combos import _NoScrollComboBox
 from desktop_app.ui.widgets.single_team_order_editor import SingleTeamOrderEditor, short_unit_name
 from desktop_app.ui.widgets.unit_build_editor_widget import (
     SegmentedChoice,
@@ -81,6 +83,7 @@ from desktop_app.ui.widgets.unit_build_editor_widget import (
     UnitEditorRefs,
     _current_stats,
     mark_community_suggestion,
+    role_colour,
     set_art_focus_combo_value,
     set_art_sub_combo_value,
     unit_colour,
@@ -187,6 +190,7 @@ class BuildDialogSnapshot:
     team_orders: List[List[int]]
     leader_by_team: Dict[int, int]
     team_effect_control_state: Dict[Tuple[int, int], Dict[str, Any]]
+    role_index_by_unit: Dict[int, int]
 
 
 class BuildDialog(QDialog):
@@ -219,7 +223,9 @@ class BuildDialog(QDialog):
         skill_icon_path: Callable[[str], Path | None] | None = None,
         current_rune_mode: str | None = None,
         strategy: str = "",
-        roles_fn: Callable[[List[int], Dict[int, Dict[str, Any]]], Dict[int, Any]] | None = None,
+        roles_fn: Callable[[List[int], Dict[int, Dict[str, Any]], Dict[int, str]], Dict[int, Any]] | None = None,
+        role_options: Tuple[str, ...] = (),
+        role_choices: Dict[int, str] | None = None,
     ):
         super().__init__(parent)
         self.setWindowFlags(
@@ -243,9 +249,21 @@ class BuildDialog(QDialog):
         self._unit_rows = list(unit_rows)
         self._unit_rows_by_uid: Dict[int, Tuple[int, str]] = {int(uid): (int(uid), str(lbl)) for uid, lbl in self._unit_rows}
         self._persist_order_fields = bool(persist_order_fields)
-        # Off optimizer: strategy key and (turn order, opening effects) -> StrategyRole of every monster.
+        # Off optimizer: strategy key and (turn order, opening effects, chosen roles) -> StrategyRole of every monster.
         self._strategy = str(strategy or "")
         self._roles_fn = roles_fn
+        self._role_combos: Dict[int, QComboBox] = {}  # shown in the editor header of its monster
+        self._saved_roles = dict(role_choices or {})
+        for uid in self._unit_rows_by_uid if role_options else ():
+            combo = _NoScrollComboBox(self)
+            combo.hide()  # until the monster's editor page takes it
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            for role in ("", *role_options):
+                combo.addItem(tr(f"build.role_{role or 'auto'}"), role)
+            combo.setCurrentIndex(max(0, combo.findData(self._saved_roles.get(uid, ""))))
+            combo.setToolTip(tr("build.role_choice_tip"))
+            combo.currentIndexChanged.connect(lambda _index: self._order_section.refresh_rows())  # reports back as order change
+            self._role_combos[uid] = combo
         self._start_effects: Dict[int, Dict[str, Any]] = dict((order_turn_effects or [{}])[0])
         self._artifact_substat_options_by_type = collect_artifact_substat_options_by_type(self._account)
 
@@ -286,6 +304,7 @@ class BuildDialog(QDialog):
                 spd_fn=self._current_speed,
                 colour_fn=lambda uid: unit_colour(self._account, uid),
                 tick_counts_fn=self._tick_counts,
+                role_text_fn=self._role_text,
             )
             self._order_section.unit_selected.connect(self._on_order_section_unit_selected)
             self._order_section.order_changed.connect(self._refresh_positions)
@@ -315,8 +334,21 @@ class BuildDialog(QDialog):
             return {}
         order = self._order_section
         if order is None:  # still being built
-            return self._roles_fn([int(uid) for uid, _label in self._unit_rows], self._start_effects)
-        return self._roles_fn(order.team_order_by_lists()[0], order.team_turn_effects_by_lists()[0])
+            return self._roles_fn([int(uid) for uid, _label in self._unit_rows], self._start_effects, self.role_choices())
+        return self._roles_fn(order.team_order_by_lists()[0], order.team_turn_effects_by_lists()[0], self.role_choices())
+
+    def role_choices(self) -> Dict[int, str]:
+        """Chosen role per monster, "" for automatic. A saved choice this strategy does not offer stays."""
+        out: Dict[int, str] = {}
+        for uid, combo in self._role_combos.items():
+            saved = self._saved_roles.get(uid, "")
+            out[uid] = str(combo.currentData() or "") or (saved if combo.findData(saved) < 0 else "")
+        return out
+
+    def _role_text(self, uid: int) -> str:
+        """The role as coloured text for the turn order list, where the strategy lets the user choose it."""
+        role = self._roles().get(int(uid)) if self._role_combos else None
+        return f"<span style='color:{role_colour(role)}'>{tr(f'build.role_{role.name}')}</span>" if role is not None else ""
 
     def _tick_counts(self, uid: int) -> bool:
         role = self._roles().get(int(uid))
@@ -381,6 +413,13 @@ class BuildDialog(QDialog):
     def _refresh_positions(self) -> None:
         """Rune priority, team and turn of every monster, in the priority list and the editor headers."""
         order, roles = self._order_section, self._roles()
+        if order is not None and (self._strategy == "first_turn_damage" or "opener" in self.role_choices().values()):
+            # Whoever races for the first turn is built and moves first, so the list says the same.
+            turns = order.team_order_by_lists()[0]
+            wanted = sorted(turns, key=lambda uid: roles[uid].name != "opener")
+            if wanted != turns:
+                order.set_team_orders([wanted])  # comes back here
+                return
         for row in range(self._unit_list.count()):
             item = self._unit_list.item(row)
             uid = int(item.data(Qt.UserRole) or 0)
@@ -439,6 +478,7 @@ class BuildDialog(QDialog):
             team_orders=order.team_order_by_lists() if order else [],
             leader_by_team=order.capture_leader_state() if order else {},
             team_effect_control_state=order.capture_effect_control_state() if order else {},
+            role_index_by_unit={uid: combo.currentIndex() for uid, combo in self._role_combos.items()},
         )
 
     def _build_footer(self) -> QFrame:
@@ -618,6 +658,7 @@ class BuildDialog(QDialog):
             can_load_current=can_load_current_runes(self._account, self.mode),
             name=short_unit_name(self._unit_label_by_id.get(int(unit_id), "")),
             icon=self._unit_icon_fn(int(unit_id)),
+            role_combo=self._role_combos.get(int(unit_id)),
             tick_combo=self._order_section.tick_combo(int(unit_id)) if self._order_section is not None else None,
             weight_start=self._weight_start(int(unit_id)),
         )
@@ -1261,6 +1302,8 @@ class BuildDialog(QDialog):
         self._community_trend_missing_units = set()
         self._refresh_all_community_status_labels()
 
+        for uid, index in snap.role_index_by_unit.items():
+            self._role_combos[uid].setCurrentIndex(index)
         if self._order_section is not None:
             self._order_section.restore_state(
                 snap.team_orders,

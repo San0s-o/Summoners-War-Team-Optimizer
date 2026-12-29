@@ -21,6 +21,11 @@ STRATEGY_FIRST_TURN = "first_turn"
 STRATEGY_BOOSTED_DAMAGE = "boosted_damage"
 STRATEGY_FIRST_TURN_DAMAGE = "first_turn_damage"
 STRATEGY_SECOND_TURN = "second_turn"
+# What the user can make of a unit, per strategy; any other choice counts as automatic there.
+ROLE_CHOICES = {
+    STRATEGY_FIRST_TURN_DAMAGE: ("opener", "support", "damage"),
+    STRATEGY_BOOSTED_DAMAGE: ("opener", "damage"),
+}
 # The selection decides the team size: 3 units (Siege/WGB) or 4 units (Arena).
 OFF_OPTIMIZER_MAX_TEAM_SIZE = 4
 # Artifact effect 206: "SPD Increasing Effect +{}%".
@@ -69,6 +74,7 @@ class OffOptimizerRequest:
     unit_leader_stat_bonus: Dict[int, Dict[str, int]] = field(default_factory=dict)
     turn_effects_by_unit: Dict[int, OpeningTurnEffect] = field(default_factory=dict)
     unit_archetype_by_uid: Dict[int, str] = field(default_factory=dict)
+    unit_role_by_uid: Dict[int, str] = field(default_factory=dict)  # the user's own choices, see ROLE_CHOICES
     unit_artifact_hints_by_uid: Dict[int, Dict[str, object]] = field(default_factory=dict)
     workers: int = 8
     time_limit_per_unit_s: float = 5.0
@@ -335,14 +341,19 @@ def fast_enough_speeds(
     return {}
 
 
-def openers_first(order: List[int], effects: Dict[int, OpeningTurnEffect]) -> List[int]:
-    """The units that boost the team in front, otherwise in the given order."""
-    return sorted(order, key=lambda uid: uid not in effects)
+def _chosen_role(req: OffOptimizerRequest, uid: int) -> str:
+    """The role the user picked for the unit, "" for automatic."""
+    role = str(req.unit_role_by_uid.get(int(uid), "") or "")
+    return role if role in ROLE_CHOICES.get(str(req.strategy or "").strip().lower(), ()) else ""
 
 
-def _openers(order: List[int], effects: Dict[int, OpeningTurnEffect]) -> List[int]:
-    """First Turn + Damage: whoever boosts the team races for the first turn, without a boost the first in the order."""
-    return [uid for uid in order if uid in effects] or order[:1]
+def _openers(order: List[int], req: OffOptimizerRequest) -> List[int]:
+    """Who races for the first turn: whoever boosts the team, unless the user chose otherwise."""
+    chosen = {uid: _chosen_role(req, uid) for uid in order}
+    openers = [uid for uid in order if chosen[uid] == "opener" or (not chosen[uid] and uid in req.turn_effects_by_unit)]
+    if not openers and str(req.strategy or "").strip().lower() == STRATEGY_FIRST_TURN_DAMAGE:
+        return [uid for uid in order if not chosen[uid]][:1]  # nobody boosts: the first in the order
+    return openers
 
 
 def _team_has_spd_buff_by_uid(order: List[int], effects: Dict[int, OpeningTurnEffect]) -> Dict[int, bool]:
@@ -357,6 +368,8 @@ def _team_has_spd_buff_by_uid(order: List[int], effects: Dict[int, OpeningTurnEf
 
 
 def _is_attacker(account: AccountData, req: OffOptimizerRequest, uid: int) -> bool:
+    if chosen := _chosen_role(req, uid):
+        return chosen == "damage"
     unit = account.units_by_id.get(int(uid))
     return unit is not None and _is_attack_type_unit(
         int(unit.base_con or 0) * 15, int(unit.base_atk or 0), int(unit.base_def or 0),
@@ -400,7 +413,7 @@ def strategy_build_focus(
     if strategy not in (STRATEGY_BOOSTED_DAMAGE, STRATEGY_FIRST_TURN_DAMAGE, STRATEGY_SECOND_TURN):
         return weights, speed, damage
     tuned = strategy == STRATEGY_FIRST_TURN_DAMAGE
-    openers = set(_openers(order, req.turn_effects_by_unit) if tuned else req.turn_effects_by_unit or {})
+    openers = _openers(order, req)
     for uid in order:
         attack = _is_attacker(account, req, uid)
         if strategy == STRATEGY_SECOND_TURN:
@@ -428,7 +441,7 @@ def _filled_uids(effects: Dict[int, OpeningTurnEffect]) -> Set[int]:
 class StrategyRole:
     """What the strategy builds a unit for, and which of its build settings count then."""
 
-    name: str  # speed | filled | damage | survival | fast_enough | fast_enough_damage
+    name: str  # speed | opener | filled | support | damage | fast_enough_damage | survival
     stat_weights: Dict[str, float] = field(default_factory=dict)  # used for every stat the user leaves alone
     uses_weights: bool = True
     uses_tick: bool = True
@@ -440,6 +453,7 @@ def strategy_roles(account: AccountData, req: OffOptimizerRequest, order: List[i
     second_turn, tuned = strategy == STRATEGY_SECOND_TURN, strategy == STRATEGY_FIRST_TURN_DAMAGE
     weights, _speed, damage = strategy_build_focus(account, req, order)
     filled = _filled_uids(aim_single_target_fills(account, req, order))
+    openers = _openers(order, req) if strategy in ROLE_CHOICES else []
     out: Dict[int, StrategyRole] = {}
     for uid in order:
         if uid in damage:  # only expected damage counts: neither weights nor a speed bracket
@@ -448,8 +462,10 @@ def strategy_roles(account: AccountData, req: OffOptimizerRequest, order: List[i
         elif second_turn:  # the enemy moves first: ticks of the opening race mean nothing
             name = "damage" if weights[uid] == DAMAGE_STAT_WEIGHTS else "survival"
             out[uid] = StrategyRole(name, weights[uid], uses_tick=False)
-        elif tuned and uid not in filled and uid not in _openers(order, req.turn_effects_by_unit):  # its speed is worked out
-            out[uid] = StrategyRole("fast_enough", uses_tick=False)
+        elif uid in openers:
+            out[uid] = StrategyRole("opener")
+        elif tuned and uid not in filled:  # its speed is worked out
+            out[uid] = StrategyRole("support", uses_tick=False)
         else:
             out[uid] = StrategyRole("filled" if uid in filled else "speed")
     return out
@@ -478,7 +494,8 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
         order = _expected_order(presets, unit_ids)
     turn_by_uid = dict(req.unit_turn_order or {})
     if tuned:
-        order, turn_by_uid = openers_first(order, req.turn_effects_by_unit), {}
+        first = _openers(order, req)
+        order, turn_by_uid = first + [uid for uid in order if uid not in first], {}
     for idx, uid in enumerate(order):
         turn_by_uid.setdefault(int(uid), int(idx + 1))
 
@@ -494,7 +511,7 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
     if tuned:
         uncapped = filled
     speed_turns = {int(uid): int(t) for uid, t in turn_by_uid.items() if int(uid) not in uncapped}
-    openers = _openers(order, effects)
+    openers = _openers(order, req)
     # The openers take the fastest runes, then the damage dealers pick, the last turn first: every earlier
     # turn only has to stay above it. The others fit in around them.
     rest = sorted((u for u in reversed(order) if u not in openers), key=lambda u: u not in damage_uids)

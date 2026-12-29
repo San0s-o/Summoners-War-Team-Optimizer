@@ -366,6 +366,7 @@ def init_off_optimizer_builder_ui(window) -> None:
     v.setContentsMargins(dp(16), dp(14), dp(16), dp(12))
     v.setSpacing(dp(12))
     window.off_optimizer_turn_effects = {}
+    window.off_optimizer_roles = {}  # uid -> role the user chose, see ROLE_CHOICES
     window.off_optimizer_leader_uid = 0  # 0 = slot 1
     window.off_deck = ""  # deck_equip key of the loaded in-game team
 
