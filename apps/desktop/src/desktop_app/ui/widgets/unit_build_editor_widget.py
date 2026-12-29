@@ -101,7 +101,7 @@ def set_art_sub_combo_value(cmb: QComboBox, effect_id: int) -> None:
 # ----------------------------------------------------------------------
 
 # In-game order: 4-sets first, then 2-sets.
-_SET_GROUPS = (
+SET_GROUPS = (
     (5, 8, 3, 13, 10, 11),
     (4, 19, 15, 16, 14, 17, 18, 1, 24, 7, 2, 6, 21, 22, 23, 20),
 )
@@ -114,7 +114,7 @@ class SetPicker(PickerField):
 
     def __init__(self, title: str, parent: QWidget | None = None):
         self._enforced_size: int | None = None
-        super().__init__(title, _SET_GROUPS, SET_NAMES.__getitem__,
+        super().__init__(title, SET_GROUPS, SET_NAMES.__getitem__,
                          icon=lambda sid: _rune_set_icon_cached(_ASSETS, sid), parent=parent)
 
     def checked_ids(self) -> List[int]:

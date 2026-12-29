@@ -33,6 +33,7 @@ from desktop_app.ui.siege_cards_widget import (
     _artifact_type_icon,
 )
 from desktop_app.ui.widgets.card_grid import (
+    ARTIFACT_TIERS,
     CardDelegate,
     CardGridView,
     CardListModel,
@@ -186,8 +187,8 @@ class _ArtifactCardDelegate(CardDelegate):
             draw_portrait(p, QRectF(x, fy, foot_h, foot_h), self._monster_icon_fn(row.monster_uid))
             draw_text(p, QRectF(x + foot_h + dp(8), fy, w - foot_h - dp(8) - eff_w, foot_h), row.monster, font(base), text)
         draw_text(p, QRectF(r.right() - eff_w, fy, eff_w, foot_h), f"{row.eff:.1f}%", font(base, 3.0, True),
-                  eff_colour(row.eff), Qt.AlignRight | Qt.AlignVCenter)
-        draw_eff_bar(p, QRectF(x, r.bottom() - bar_h, w, bar_h), row.eff)
+                  eff_colour(row.eff, ARTIFACT_TIERS), Qt.AlignRight | Qt.AlignVCenter)
+        draw_eff_bar(p, QRectF(x, r.bottom() - bar_h, w, bar_h), row.eff, tiers=ARTIFACT_TIERS)
 
 
 _ELEMENTS = ("fire", "water", "wind", "light", "dark")

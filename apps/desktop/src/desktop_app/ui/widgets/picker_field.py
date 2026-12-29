@@ -25,10 +25,11 @@ class PickerField(QFrame):
 
     def __init__(self, title: str, groups: Sequence[Sequence[Any]], label: Callable[[Any], str],
                  icon: Callable[[Any], QIcon] | None = None, tooltip: Callable[[Any], str] | None = None,
-                 parent: QWidget | None = None):
+                 parent: QWidget | None = None, empty_key: str = "ui.any"):
         super().__init__(parent)
         self.setObjectName("pickerField")
         self._title = title
+        self._empty_key = empty_key  # what no choice means here
         self._groups = groups
         self._keys = [key for group in groups for key in group]
         self._label, self._icon, self._tooltip = label, icon, tooltip or label
@@ -86,6 +87,14 @@ class PickerField(QFrame):
         self.suggested = set(self.checked)
         self._refresh()
 
+    def retranslate(self) -> None:
+        self.clear_button.setToolTip(tr("picker.clear"))
+        if self._popup is not None:  # its texts are built with it
+            self._popup.deleteLater()
+            self._popup = None
+        self._tiles = {}
+        self._refresh()
+
     def toggle(self, key: Any) -> None:
         self._edit(self.checked ^ {key})
 
@@ -107,10 +116,10 @@ class PickerField(QFrame):
         chosen = [key for key in self._keys if key in self.checked]
         for key in chosen:
             self._flow.addWidget(self._chip(key))
-        self._hint.setText(self._title if chosen else f"{self._title} · {tr('ui.any').lower()}")
+        self._hint.setText(self._title if chosen else f"{self._title} · {tr(self._empty_key).lower()}")
         self._flow.addWidget(self._hint)
         self.clear_button.setVisible(bool(chosen))
-        self.setAccessibleName(f"{self._title}: {', '.join(map(self._label, chosen)) or tr('ui.any')}")
+        self.setAccessibleName(f"{self._title}: {', '.join(map(self._label, chosen)) or tr(self._empty_key)}")
         for key, tile in self._tiles.items():
             tile.setChecked(key in self.checked)
             tile.setEnabled(self._selectable(key))

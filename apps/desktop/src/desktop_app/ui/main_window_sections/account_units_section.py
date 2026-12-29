@@ -88,7 +88,7 @@ def apply_saved_account(window, account, source_label: str) -> None:
     window._refresh_team_combo()
     window._set_team_controls_enabled(True)
 
-    if hasattr(window, "lbl_settings_import_status"):
+    if hasattr(window, "row_settings_import"):
         from desktop_app.ui.main_window_sections.settings_section import refresh_settings_import_status
         refresh_settings_import_status(window)
 

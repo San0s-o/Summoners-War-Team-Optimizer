@@ -65,6 +65,7 @@ release-notes.md
 tests/
 !tests/
 /tests/*
+!/tests/test_home_and_settings.py
 !/tests/test_monster_catalog.py
 !/tests/test_auto_rune_sets.py
 !/tests/test_build_dialog.py

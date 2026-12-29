@@ -44,16 +44,13 @@ def apply_tab_style(window) -> None:
 def tab_stylesheet() -> str:
     """Shared look of the main tabs and every inner (sub)tab bar."""
     c = _th.C
-    is_cp = _th.current_name == "cyberpunk"
     pane_bg = c["tab_pane"]
     tab_text = c["tab_text"]
     tab_sel_text = c["tab_active_text"]
     tab_accent = c["tab_accent"]
     tab_border = c["tab_border"]
-    hover_bg = c["tab_hover_accent"] if is_cp else c["bg_mid"]
+    hover_bg = c["bg_mid"]
     hover_text = c["tab_hover_text"]
-    extra_tab = "text-transform: uppercase; letter-spacing: 1px; font-weight: 500;" if is_cp else "font-weight: 500;"
-    extra_sel = "font-weight: bold;" if is_cp else "font-weight: 600;"
     return (
         f"""
         QTabWidget {{ border: none; background: transparent; }}
@@ -78,14 +75,14 @@ def tab_stylesheet() -> str:
             border-radius: {dp(4)}px;
             padding: {dp(6)}px {dp(14)}px;
             margin-right: {dp(5)}px;
-            {extra_tab}
+            font-weight: 500;
         }}
         QTabBar::tab:selected {{
             background: {hover_bg};
             color: {tab_sel_text};
             border-color: {tab_border};
             border-bottom: 2px solid {tab_accent};
-            {extra_sel}
+            font-weight: 600;
         }}
         QTabBar::tab:hover:!selected {{
             background: {hover_bg};

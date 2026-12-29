@@ -39,7 +39,6 @@ class Toast(QWidget):
         self._accent = cfg["color"]
 
         c = _theme.C
-        is_cp = _theme.current_name == "cyberpunk"
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(dp(16), dp(11), dp(16), dp(11))
@@ -57,10 +56,8 @@ class Toast(QWidget):
         msg = QLabel(message)
         msg.setWordWrap(True)
         msg.setMaximumWidth(dp(300))
-        font_family = c["ui_font"] if is_cp else ""
         msg.setStyleSheet(
             f"color: {c['text']}; font-size: 11pt;"
-            f" {'font-family: ' + font_family + ';' if font_family else ''}"
             " background: transparent; border: none;"
         )
         layout.addWidget(msg, 1)

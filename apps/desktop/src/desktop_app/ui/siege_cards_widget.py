@@ -887,13 +887,12 @@ class MonsterCard(QFrame):
             if self._relic is not None and mode == 1 else {}
         )
         c = _theme.C
-        _mf = f"font-family: {c['mono_font']};" if c["mono_font"] else ""
         row = 0
 
         def _value(text: str, colour: str, col: int) -> None:
             lbl = QLabel(text)
             lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            lbl.setStyleSheet(f"color: {colour}; {_mf}")
+            lbl.setStyleSheet(f"color: {colour};")
             self._stats_grid.addWidget(lbl, row, col)
 
         if mode == 2:

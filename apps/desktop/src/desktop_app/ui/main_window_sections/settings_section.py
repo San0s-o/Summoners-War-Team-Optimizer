@@ -1,16 +1,15 @@
 from __future__ import annotations
 
+from datetime import datetime
 import json
 from pathlib import Path
-import re
+from typing import Callable
 
 from PySide6.QtCore import Qt, QSize, QThreadPool, QUrl
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
-    QFormLayout,
-    QGroupBox,
+    QBoxLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -27,7 +26,11 @@ from desktop_app.ui.catalog_sync import CatalogSync
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.toast import show_toast
 from desktop_app.ui.main_window_sections.off_optimizer_actions import clear_result_preview
-from desktop_app.domain.presets import SET_ID_BY_NAME, SET_NAMES
+from desktop_app.ui.siege_cards_widget import _ASSETS, _rune_set_icon_cached
+from desktop_app.ui.widgets.def_board import ToggleSwitch, pill_style
+from desktop_app.ui.widgets.picker_field import PickerField
+from desktop_app.ui.widgets.unit_build_editor_widget import SET_GROUPS, SegmentedChoice
+from desktop_app.domain.presets import SET_NAMES
 
 
 _ABOUT_CREATOR = "San0s"
@@ -191,29 +194,15 @@ def _mask_license_key(key: str) -> str:
     return key
 
 
-def _on_settings_license_key_clicked(window, _event=None) -> None:
+def _on_settings_license_key_clicked(window) -> None:
     key = str(getattr(window, "_settings_license_key_full", "") or "").strip()
     if not key:
         return
     QGuiApplication.clipboard().setText(key)
     msg = tr("settings.license_key_copied")
-    window.lbl_settings_license_feedback.setText(msg)
+    window.row_settings_activate.set_hint(msg)
     window.statusBar().showMessage(msg, 4000)
     show_toast(window, msg, "success")
-
-
-def _populate_top_n_combo(combo: QComboBox, max_n: int = 3) -> None:
-    current_data = combo.currentData()
-    combo.blockSignals(True)
-    combo.clear()
-    upper = max(1, int(max_n or 1))
-    for n in range(1, upper + 1):
-        combo.addItem(tr("settings.top_n_option", n=n), n)
-    idx = combo.findData(int(current_data or 0))
-    if idx < 0:
-        idx = combo.findData(upper)
-    combo.setCurrentIndex(max(0, idx))
-    combo.blockSignals(False)
 
 
 def ui_show_extra_info_enabled(window) -> bool:
@@ -245,421 +234,356 @@ def _set_broken_slot_excluded_set_ids(window, set_ids: set[int]) -> None:
     _save_app_settings(window, {_BROKEN_SET_EXCLUDE_IDS_KEY: ids})
 
 
-def _format_set_ids_for_input(set_ids: set[int]) -> str:
-    names = [str(SET_NAMES.get(int(sid), str(int(sid)))) for sid in sorted(set_ids)]
-    return ", ".join(names)
-
-
-def _parse_set_ids_from_input(raw: str) -> tuple[set[int], list[str]]:
-    by_name_ci = {str(name).strip().lower(): int(sid) for name, sid in SET_ID_BY_NAME.items()}
-    out: set[int] = set()
-    unknown: list[str] = []
-    tokens = [str(tok).strip() for tok in re.split(r"[,\n;]+", str(raw or "")) if str(tok).strip()]
-    for token in tokens:
-        sid = int(by_name_ci.get(str(token).lower(), 0) or 0)
-        if sid > 0 and int(sid) in SET_NAMES:
-            out.add(int(sid))
-        elif token:
-            unknown.append(token)
-    return out, unknown
-
-
 def broken_slot_excluded_set_ids(window) -> set[int]:
     return set(_broken_slot_excluded_set_ids(window))
 
 
 # ================================================================
-# Init
+# Building blocks
 # ================================================================
 
-def _hint_label(text: str = "") -> QLabel:
-    lbl = QLabel(text)
-    lbl.setWordWrap(True)
-    lbl.setContentsMargins(dp(20), 0, 0, dp(4))
-    return lbl
+def _page_style() -> str:
+    c = _theme.C
+    return (
+        f"QFrame#settingsCard {{ background: {c['bg_mid']}; border: 1px solid {c['border']}; border-radius: {dp(13)}px; }}"
+        f"QFrame#settingsRow {{ background: transparent; border: none; border-top: 1px solid {c['border']}; }}"
+        "QFrame#settingsRow[first=\"true\"] { border-top: none; }"
+        "QLabel { background: transparent; border: none; }"
+        "QLabel#settingsTitle { font-size: 13pt; font-weight: 700; }"
+        "QLabel#rowTitle { font-weight: 600; }"
+        f"QLabel#rowTitle:disabled, QLabel#rowHint:disabled {{ color: {c['text_disabled']}; }}"
+        f"QLabel#rowHint {{ color: {c['text_dim']}; font-size: 10.5pt; }}"
+        f"QPushButton[rowButton=\"true\"] {{ padding: {dp(3)}px {dp(12)}px; min-height: {dp(24)}px; }}"
+        f"QFrame#settingsRow QLineEdit {{ padding: {dp(3)}px {dp(10)}px; min-height: {dp(24)}px; }}"
+        f"QPushButton[rowButton=\"true\"][danger=\"true\"] {{ border-color: {c['border']}; }}"
+    )
 
 
-def _rich_link_label() -> QLabel:
-    lbl = QLabel("")
-    lbl.setWordWrap(True)
-    lbl.setTextFormat(Qt.RichText)
-    lbl.setOpenExternalLinks(True)
-    lbl.setTextInteractionFlags(Qt.TextBrowserInteraction)
-    return lbl
+class _Page(QWidget):
+    """Two columns of cards; without room for two they stand below each other."""
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        wide = self.width() >= dp(1150)
+        self.layout().setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
 
 
-def _add_community_limit_row(window, form: QFormLayout, attr: str, label_key: str, current: int, on_changed, max_n: int = 3) -> None:
-    """Label + top-N combo for one community-trend limit (window.lbl_/combo_settings_community_<attr>)."""
-    lbl = QLabel(tr(label_key))
-    combo = QComboBox()
-    combo.setFixedWidth(dp(110))
-    _populate_top_n_combo(combo, max_n=max_n)
-    idx = combo.findData(current)
-    if idx >= 0:
-        combo.setCurrentIndex(idx)
-    combo.currentIndexChanged.connect(lambda _idx: on_changed(window))
-    form.addRow(lbl, combo)
-    setattr(window, f"lbl_settings_community_{attr}", lbl)
-    setattr(window, f"combo_settings_community_{attr}", combo)
+class _Row(QFrame):
+    """One setting: name and short hint on the left, controls on the right. A click anywhere flips its switch."""
+
+    def __init__(self, *controls: QWidget):
+        super().__init__()
+        self.setObjectName("settingsRow")
+        self.controls = controls
+        self.body = QVBoxLayout(self)
+        self.body.setContentsMargins(0, dp(9), 0, dp(9))
+        self.body.setSpacing(dp(8))
+        line = QHBoxLayout()
+        line.setSpacing(dp(8))
+        self.body.addLayout(line)
+        texts = QVBoxLayout()
+        texts.setSpacing(dp(1))
+        self.title, self.hint = QLabel(), QLabel()
+        self.title.setObjectName("rowTitle")
+        self.hint.setObjectName("rowHint")
+        self.hint.setWordWrap(True)
+        self.hint.hide()
+        texts.addWidget(self.title)
+        texts.addWidget(self.hint)
+        line.addLayout(texts, 1)
+        for control in controls:
+            line.addWidget(control, 0, Qt.AlignVCenter)
+        self._switch = next((control for control in controls if isinstance(control, ToggleSwitch)), None)
+        if self._switch is not None:
+            self.setCursor(Qt.PointingHandCursor)
+
+    def set_title(self, text: str) -> None:
+        self.title.setText(text)
+        for control in self.controls:
+            if not isinstance(control, QPushButton):
+                control.setAccessibleName(text)
+
+    def set_hint(self, text: str) -> None:
+        self.hint.setText(text)
+        self.hint.setVisible(bool(text))
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if (self._switch is not None and self._switch.isEnabled() and event.button() == Qt.LeftButton
+                and self.rect().contains(event.position().toPoint())):
+            self._switch.click()
 
 
-def _build_settings_account(window) -> QGroupBox:
-    window.grp_settings_account = QGroupBox(tr("settings.group_account"))
-    account_layout = QVBoxLayout(window.grp_settings_account)
-
-    window.lbl_settings_import_status = QLabel(tr("settings.label_no_import"))
-    account_layout.addWidget(window.lbl_settings_import_status)
-
-    btn_row_account = QHBoxLayout()
-    window.btn_settings_import = QPushButton(tr("settings.btn_import"))
-    window.btn_settings_import.clicked.connect(window._on_settings_import_json)
-    btn_row_account.addWidget(window.btn_settings_import)
-
-    window.btn_settings_clear_snapshot = QPushButton(tr("settings.btn_clear_snapshot"))
-    window.btn_settings_clear_snapshot.clicked.connect(window._on_settings_clear_snapshot)
-    btn_row_account.addWidget(window.btn_settings_clear_snapshot)
-    btn_row_account.addStretch(1)
-    account_layout.addLayout(btn_row_account)
-    return window.grp_settings_account
+def _text(window, setter: Callable[[str], None], key: str) -> None:
+    """Show a text now and again after every language change."""
+    setter(tr(key))
+    window._settings_texts.append((setter, key))
 
 
-def _build_settings_license(window) -> QGroupBox:
-    window.grp_settings_license = QGroupBox(tr("settings.group_license"))
-    license_layout = QVBoxLayout(window.grp_settings_license)
+def _card(window, title_key: str) -> tuple[QFrame, QVBoxLayout]:
+    card = QFrame()
+    card.setObjectName("settingsCard")
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(dp(16), dp(12), dp(16), dp(6))
+    lay.setSpacing(0)
+    title = QLabel()
+    title.setObjectName("settingsTitle")
+    _text(window, title.setText, title_key)
+    lay.addWidget(title)
+    return card, lay
 
-    window.lbl_settings_license_type = QLabel("")
-    license_layout.addWidget(window.lbl_settings_license_type)
 
-    window.lbl_settings_license_key = QLabel("")
-    window.lbl_settings_license_key.setCursor(Qt.PointingHandCursor)
-    window.lbl_settings_license_key.setToolTip(tr("settings.license_key_click_hint"))
-    window.lbl_settings_license_key.mousePressEvent = lambda event: _on_settings_license_key_clicked(window, event)
-    license_layout.addWidget(window.lbl_settings_license_key)
+def _row(window, card: QVBoxLayout, title_key: str, *controls: QWidget, hint_key: str = "") -> _Row:
+    row = _Row(*controls)
+    row.setProperty("first", card.count() == 1)  # only the card title above it
+    if title_key:
+        _text(window, row.set_title, title_key)
+    if hint_key:
+        _text(window, row.set_hint, hint_key)
+    card.addWidget(row)
+    return row
 
-    key_row = QHBoxLayout()
+
+def _button(window, key: str, on_click: Callable[[], None], danger: bool = False) -> QPushButton:
+    button = QPushButton()
+    button.setProperty("rowButton", True)
+    button.setProperty("danger", danger)
+    button.clicked.connect(lambda _checked=False: on_click())
+    if key:
+        _text(window, button.setText, key)
+    return button
+
+
+def _switch(checked: bool, on_toggled: Callable[[bool], None]) -> ToggleSwitch:
+    switch = ToggleSwitch()
+    switch.setChecked(checked)
+    switch.toggled.connect(on_toggled)
+    return switch
+
+
+def _set_silently(widget: QWidget, setter: Callable, value) -> None:
+    widget.blockSignals(True)
+    setter(value)
+    widget.blockSignals(False)
+
+
+# ================================================================
+# Cards
+# ================================================================
+
+def _build_settings_account(window) -> QFrame:
+    card, rows = _card(window, "settings.group_account")
+
+    window.btn_settings_import = _button(window, "settings.btn_import", window._on_settings_import_json)
+    window.btn_settings_clear_snapshot = _button(
+        window, "settings.btn_clear_snapshot", window._on_settings_clear_snapshot, danger=True)
+    window.row_settings_import = _row(
+        window, rows, "settings.import", window.btn_settings_clear_snapshot, window.btn_settings_import)
+
+    window.btn_settings_license_key = _button(window, "", lambda: _on_settings_license_key_clicked(window))
+    _text(window, window.btn_settings_license_key.setToolTip, "settings.license_key_click_hint")
+    window.lbl_settings_license_type = QLabel()
+    window.row_settings_license = _row(
+        window, rows, "settings.license", window.btn_settings_license_key, window.lbl_settings_license_type)
+
     window.edit_settings_license_key = QLineEdit()
     window.edit_settings_license_key.setPlaceholderText("SWTO-...")
-    key_row.addWidget(window.edit_settings_license_key, 1)
-
-    window.btn_settings_activate = QPushButton(tr("btn.activate"))
-    window.btn_settings_activate.clicked.connect(window._on_settings_activate_license)
-    key_row.addWidget(window.btn_settings_activate)
-    license_layout.addLayout(key_row)
-
-    window.lbl_settings_license_feedback = QLabel("")
-    license_layout.addWidget(window.lbl_settings_license_feedback)
-    return window.grp_settings_license
+    window.edit_settings_license_key.setMinimumWidth(dp(240))
+    window.edit_settings_license_key.returnPressed.connect(window._on_settings_activate_license)
+    window.btn_settings_activate = _button(window, "btn.activate", window._on_settings_activate_license)
+    window.row_settings_activate = _row(
+        window, rows, "settings.new_key", window.edit_settings_license_key, window.btn_settings_activate)
+    return card
 
 
-def _build_settings_cloud(window) -> QGroupBox:
-    window.grp_settings_cloud = QGroupBox(tr("settings.group_cloud"))
-    cloud_layout = QVBoxLayout(window.grp_settings_cloud)
-    cloud_layout.setSpacing(dp(6))
+def _build_settings_appearance(window) -> QFrame:
+    import desktop_app.i18n as i18n
 
-    window.chk_settings_cloud_learning = QCheckBox(tr("settings.cloud_learning_optin"))
-    window.chk_settings_cloud_learning.setChecked(_cloud_learning_optin(window))
-    window.chk_settings_cloud_learning.toggled.connect(
-        lambda checked: on_settings_cloud_learning_toggled(window, bool(checked))
-    )
-    cloud_layout.addWidget(window.chk_settings_cloud_learning)
+    card, rows = _card(window, "settings.group_appearance")
+    window.choice_settings_language = SegmentedChoice(
+        [(name, code) for code, name in i18n.available_languages().items()])
+    window.choice_settings_language.setCurrentIndex(window.choice_settings_language.findData(i18n.get_language()))
+    window.choice_settings_language.currentIndexChanged.connect(window._on_settings_language_changed)
+    _row(window, rows, "settings.label_language", window.choice_settings_language)
+    window.chk_settings_extra_info = _switch(
+        ui_show_extra_info_enabled(window), lambda checked: on_settings_extra_info_toggled(window, checked))
+    _row(window, rows, "settings.extra_info_optin", window.chk_settings_extra_info, hint_key="settings.extra_info_hint")
+    return card
 
-    window.lbl_settings_cloud_learning_hint = _hint_label()
-    cloud_layout.addWidget(window.lbl_settings_cloud_learning_hint)
 
-    window.chk_settings_share_rune_stats = QCheckBox(tr("settings.share_rune_stats"))
-    window.chk_settings_share_rune_stats.setChecked(bool(_load_app_settings(window).get("share_rune_stats", False)))
-    window.chk_settings_share_rune_stats.toggled.connect(
-        lambda checked: _save_app_settings(window, {"share_rune_stats": checked})
-    )
-    cloud_layout.addWidget(window.chk_settings_share_rune_stats)
-    window.lbl_settings_share_rune_stats_hint = _hint_label()
-    window.lbl_settings_share_rune_stats_hint.setText(tr("settings.share_rune_stats_hint"))
-    cloud_layout.addWidget(window.lbl_settings_share_rune_stats_hint)
+def _build_settings_cloud(window) -> QFrame:
+    window.grp_settings_cloud, rows = _card(window, "settings.group_cloud")
+    saved = _load_app_settings(window)
 
-    window.chk_settings_share_artifact_stats = QCheckBox(tr("settings.share_artifact_stats"))
-    window.chk_settings_share_artifact_stats.setChecked(bool(_load_app_settings(window).get("share_artifact_stats", False)))
-    window.chk_settings_share_artifact_stats.toggled.connect(
-        lambda checked: _save_app_settings(window, {"share_artifact_stats": checked})
-    )
-    cloud_layout.addWidget(window.chk_settings_share_artifact_stats)
+    window.chk_settings_cloud_learning = _switch(
+        _cloud_learning_optin(window), lambda checked: on_settings_cloud_learning_toggled(window, checked))
+    _row(window, rows, "settings.cloud_learning_optin", window.chk_settings_cloud_learning,
+         hint_key="settings.cloud_learning_optin_hint")
 
-    window.chk_settings_desktop_mobile_sync = QCheckBox(tr("settings.desktop_mobile_sync_optin"))
-    window.chk_settings_desktop_mobile_sync.setChecked(_desktop_mobile_sync_optin(window))
-    window.chk_settings_desktop_mobile_sync.toggled.connect(
-        lambda checked: on_settings_desktop_mobile_sync_toggled(window, bool(checked))
-    )
-    cloud_layout.addWidget(window.chk_settings_desktop_mobile_sync)
+    window.chk_settings_community_trends = _switch(
+        _community_build_trends_optin(window), lambda checked: on_settings_community_trends_toggled(window, checked))
+    window.rows_settings_trends = [
+        _row(window, rows, "settings.community_trends_optin", window.chk_settings_community_trends)]
+    for attr, limit, highest, on_changed in (
+        ("set_limit", _community_set_limit(window), 3, on_settings_community_set_limit_changed),
+        ("mainstat_limit", _community_mainstat_limit(window), 3, on_settings_community_mainstat_limit_changed),
+        ("art_substat_limit", _community_artifact_substat_limit(window), 2,
+         on_settings_community_art_substat_limit_changed),
+    ):
+        choice = SegmentedChoice([(f"Top {n}", n) for n in range(1, highest + 1)])
+        choice.setCurrentIndex(choice.findData(limit))
+        choice.currentIndexChanged.connect(lambda _index, changed=on_changed: changed(window))
+        setattr(window, f"choice_settings_community_{attr}", choice)
+        row = _row(window, rows, f"settings.community_{attr}_label", choice)
+        row.setProperty("first", True)  # belongs to the switch above, no line between them
+        row.body.setContentsMargins(dp(16), 0, 0, dp(9))
+        _text(window, row.setToolTip, "settings.community_limits_hint")
+        window.rows_settings_trends.append(row)
 
-    window.lbl_settings_desktop_mobile_sync_hint = _hint_label()
-    cloud_layout.addWidget(window.lbl_settings_desktop_mobile_sync_hint)
+    for name, hint_key in (("share_rune_stats", "settings.share_stats_hint"), ("share_artifact_stats", "")):
+        switch = _switch(bool(saved.get(name, False)),
+                         lambda checked, setting=name: _save_app_settings(window, {setting: checked}))
+        setattr(window, f"chk_settings_{name}", switch)
+        _row(window, rows, f"settings.{name}", switch, hint_key=hint_key)
 
-    window.btn_settings_release_mobile_device = QPushButton(tr("settings.btn_release_mobile_device"))
-    window.btn_settings_release_mobile_device.clicked.connect(window._on_settings_release_mobile_device)
-    cloud_layout.addWidget(window.btn_settings_release_mobile_device)
+    window.btn_settings_release_mobile_device = _button(
+        window, "settings.btn_release_mobile_device", window._on_settings_release_mobile_device)
+    window.chk_settings_desktop_mobile_sync = _switch(
+        _desktop_mobile_sync_optin(window), lambda checked: on_settings_desktop_mobile_sync_toggled(window, checked))
+    _row(window, rows, "settings.desktop_mobile_sync_optin", window.btn_settings_release_mobile_device,
+         window.chk_settings_desktop_mobile_sync, hint_key="settings.desktop_mobile_sync_optin_hint")
 
-    window.chk_settings_community_trends = QCheckBox(tr("settings.community_trends_optin"))
-    window.chk_settings_community_trends.setChecked(_community_build_trends_optin(window))
-    window.chk_settings_community_trends.toggled.connect(
-        lambda checked: on_settings_community_trends_toggled(window, bool(checked))
-    )
-    cloud_layout.addWidget(window.chk_settings_community_trends)
-
-    window.lbl_settings_community_trends_hint = _hint_label()
-    cloud_layout.addWidget(window.lbl_settings_community_trends_hint)
-
-    # Community limits in a form layout for proper alignment
-    limits_form = QFormLayout()
-    limits_form.setContentsMargins(dp(20), dp(4), 0, 0)
-    limits_form.setHorizontalSpacing(dp(12))
-    limits_form.setVerticalSpacing(dp(6))
-
-    _add_community_limit_row(window, limits_form, "set_limit", "settings.community_set_limit_label", _community_set_limit(window), on_settings_community_set_limit_changed, max_n=3)
-
-    _add_community_limit_row(window, limits_form, "mainstat_limit", "settings.community_mainstat_limit_label", _community_mainstat_limit(window), on_settings_community_mainstat_limit_changed, max_n=3)
-
-    _add_community_limit_row(window, limits_form, "art_substat_limit", "settings.community_art_substat_limit_label", _community_artifact_substat_limit(window), on_settings_community_art_substat_limit_changed, max_n=2)
-
-    cloud_layout.addLayout(limits_form)
-
-    window.lbl_settings_community_limit_hint = QLabel("")
-    window.lbl_settings_community_limit_hint.setWordWrap(True)
-    window.lbl_settings_community_limit_hint.setContentsMargins(dp(20), 0, 0, 0)
-    cloud_layout.addWidget(window.lbl_settings_community_limit_hint)
-
-    window.btn_settings_delete_cloud_data = QPushButton(tr("settings.btn_delete_cloud_data"))
-    window.btn_settings_delete_cloud_data.clicked.connect(window._on_settings_delete_cloud_data)
-    cloud_layout.addWidget(window.btn_settings_delete_cloud_data)
+    window.btn_settings_delete_cloud_data = _button(
+        window, "settings.btn_delete_cloud_data", window._on_settings_delete_cloud_data, danger=True)
+    _row(window, rows, "settings.cloud_data", window.btn_settings_delete_cloud_data)
     return window.grp_settings_cloud
 
 
-def _build_settings_appearance(window) -> QGroupBox:
-    window.grp_settings_appearance = QGroupBox(tr("settings.group_appearance"))
-    appearance_form = QFormLayout(window.grp_settings_appearance)
-    appearance_form.setHorizontalSpacing(dp(12))
-    appearance_form.setVerticalSpacing(dp(6))
-
-    import desktop_app.i18n as i18n
-
-    window.lbl_settings_language = QLabel(tr("settings.label_language"))
-    window.combo_settings_language = QComboBox()
-    window.combo_settings_language.setFixedWidth(dp(200))
-    for code, name in i18n.available_languages().items():
-        window.combo_settings_language.addItem(name, code)
-    idx = window.combo_settings_language.findData(i18n.get_language())
-    if idx >= 0:
-        window.combo_settings_language.setCurrentIndex(idx)
-    window.combo_settings_language.currentIndexChanged.connect(window._on_settings_language_changed)
-    appearance_form.addRow(window.lbl_settings_language, window.combo_settings_language)
-
-    window.lbl_settings_theme = QLabel(tr("settings.label_theme"))
-    window.combo_settings_theme = QComboBox()
-    window.combo_settings_theme.setFixedWidth(dp(200))
-    window.combo_settings_theme.addItem("Midnight", "classic")
-    window.combo_settings_theme.addItem("Cyberpunk HUD", "cyberpunk")
-    idx_theme = window.combo_settings_theme.findData(_theme.current_name)
-    if idx_theme >= 0:
-        window.combo_settings_theme.setCurrentIndex(idx_theme)
-    window.combo_settings_theme.currentIndexChanged.connect(
-        lambda idx: _on_theme_changed(window, idx)
-    )
-    appearance_form.addRow(window.lbl_settings_theme, window.combo_settings_theme)
-
-    window.chk_settings_extra_info = QCheckBox(tr("settings.extra_info_optin"))
-    window.chk_settings_extra_info.setChecked(ui_show_extra_info_enabled(window))
-    window.chk_settings_extra_info.toggled.connect(
-        lambda checked: on_settings_extra_info_toggled(window, bool(checked))
-    )
-    appearance_form.addRow(window.chk_settings_extra_info)
-    return window.grp_settings_appearance
+def _build_settings_optimizer(window) -> QFrame:
+    card, rows = _card(window, "settings.group_optimizer")
+    four, two = SET_GROUPS
+    picker = PickerField("Sets", (four, (*two, 25)), SET_NAMES.__getitem__,
+                         icon=lambda sid: _rune_set_icon_cached(str(_ASSETS), sid), empty_key="ui.none")
+    picker.set_checked(_broken_slot_excluded_set_ids(window))
+    picker.selection_changed.connect(lambda: on_settings_broken_sets_changed(window))
+    window.picker_settings_broken_sets = picker
+    row = _row(window, rows, "settings.broken_set_exclude_label", hint_key="settings.broken_set_exclude_hint")
+    row.body.addWidget(picker)
+    return card
 
 
-def _build_settings_data(window) -> QGroupBox:
-    window.grp_settings_data = QGroupBox(tr("settings.group_data"))
-    data_layout = QVBoxLayout(window.grp_settings_data)
-    data_layout.setSpacing(dp(6))
-
+def _build_settings_data(window) -> QFrame:
     from desktop_app.services.license_service import load_consent
-    _consent_data = load_consent()
-    window.chk_settings_consent_stats = QCheckBox(tr("settings.consent_stats_label"))
-    window.chk_settings_consent_stats.setChecked(bool(_consent_data.get("consent_given", False)))
-    window.chk_settings_consent_stats.toggled.connect(
-        lambda checked: on_settings_consent_stats_toggled(window, bool(checked))
-    )
-    data_layout.addWidget(window.chk_settings_consent_stats)
 
-    window.lbl_settings_consent_stats_hint = QLabel(tr("settings.consent_stats_hint"))
-    window.lbl_settings_consent_stats_hint.setWordWrap(True)
-    window.lbl_settings_consent_stats_hint.setContentsMargins(dp(20), 0, 0, dp(4))
-    data_layout.addWidget(window.lbl_settings_consent_stats_hint)
-
-    window.btn_settings_show_consent = QPushButton(tr("settings.consent_show_dialog"))
-    window.btn_settings_show_consent.clicked.connect(
-        lambda: on_settings_show_consent_dialog(window)
-    )
-    data_layout.addWidget(window.btn_settings_show_consent)
-
-    window.btn_settings_clear_stats = QPushButton(tr("settings.consent_clear_stats"))
-    window.btn_settings_clear_stats.clicked.connect(
-        lambda: on_settings_clear_stats(window)
-    )
-    data_layout.addWidget(window.btn_settings_clear_stats)
-
-    window.btn_settings_export_my_data = QPushButton(tr("settings.export_my_data"))
-    window.btn_settings_export_my_data.clicked.connect(
-        lambda: on_settings_export_my_data(window)
-    )
-    data_layout.addWidget(window.btn_settings_export_my_data)
-
-    window.btn_settings_reset_presets = QPushButton(tr("settings.btn_reset_presets"))
-    window.btn_settings_reset_presets.clicked.connect(window._on_settings_reset_presets)
-    data_layout.addWidget(window.btn_settings_reset_presets)
-
-    window.btn_settings_clear_optimizations = QPushButton(tr("settings.btn_clear_optimizations"))
-    window.btn_settings_clear_optimizations.clicked.connect(window._on_settings_clear_optimizations)
-    data_layout.addWidget(window.btn_settings_clear_optimizations)
-
-    window.btn_settings_clear_teams = QPushButton(tr("settings.btn_clear_teams"))
-    window.btn_settings_clear_teams.clicked.connect(window._on_settings_clear_teams)
-    data_layout.addWidget(window.btn_settings_clear_teams)
-
-    window.lbl_settings_broken_set_exclude = QLabel(tr("settings.broken_set_exclude_label"))
-    data_layout.addWidget(window.lbl_settings_broken_set_exclude)
-
-    row_broken_sets = QHBoxLayout()
-    window.edit_settings_broken_set_exclude = QLineEdit()
-    window.edit_settings_broken_set_exclude.setPlaceholderText(tr("settings.broken_set_exclude_placeholder"))
-    window.edit_settings_broken_set_exclude.setText(
-        _format_set_ids_for_input(_broken_slot_excluded_set_ids(window))
-    )
-    row_broken_sets.addWidget(window.edit_settings_broken_set_exclude, 1)
-    window.btn_settings_broken_set_exclude_save = QPushButton(tr("btn.save"))
-    window.btn_settings_broken_set_exclude_save.clicked.connect(
-        lambda: on_settings_broken_set_exclude_save(window)
-    )
-    row_broken_sets.addWidget(window.btn_settings_broken_set_exclude_save)
-    data_layout.addLayout(row_broken_sets)
-
-    window.lbl_settings_broken_set_exclude_hint = QLabel(tr("settings.broken_set_exclude_hint"))
-    window.lbl_settings_broken_set_exclude_hint.setWordWrap(True)
-    data_layout.addWidget(window.lbl_settings_broken_set_exclude_hint)
-    return window.grp_settings_data
+    card, rows = _card(window, "settings.group_data")
+    window.chk_settings_consent_stats = _switch(
+        bool(load_consent().get("consent_given", False)),
+        lambda checked: on_settings_consent_stats_toggled(window, checked))
+    _row(window, rows, "settings.consent_stats_label", window.chk_settings_consent_stats,
+         hint_key="settings.consent_stats_hint")
+    _row(window, rows, "settings.export_title",
+         _button(window, "settings.consent_clear_stats", lambda: on_settings_clear_stats(window), danger=True),
+         _button(window, "settings.download", lambda: on_settings_export_my_data(window)))
+    _row(window, rows, "settings.privacy",
+         _button(window, "settings.consent_show_dialog", lambda: on_settings_show_consent_dialog(window)),
+         _button(window, "settings.about_privacy_policy", _on_open_privacy_policy))
+    _row(window, rows, "settings.clear_local",
+         _button(window, "settings.btn_reset_presets", window._on_settings_reset_presets, danger=True),
+         _button(window, "settings.btn_clear_optimizations", window._on_settings_clear_optimizations, danger=True),
+         _button(window, "settings.btn_clear_teams", window._on_settings_clear_teams, danger=True))
+    return card
 
 
-def _build_settings_updates(window) -> QGroupBox:
-    window.grp_settings_updates = QGroupBox(tr("settings.group_updates"))
-    update_layout = QVBoxLayout(window.grp_settings_updates)
+def _discord_icon() -> QIcon:
+    path = Path(__file__).resolve().parents[2] / "assets" / "discord_icon.svg"
+    if not path.exists():
+        return QIcon()
+    try:
+        from PySide6.QtSvg import QSvgRenderer
+    except ImportError:
+        return QIcon()
+    pixmap = QPixmap(dp(36), dp(36))
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    QSvgRenderer(str(path)).render(painter)
+    painter.end()
+    return QIcon(pixmap)
 
-    window.lbl_settings_version = QLabel("")
-    update_layout.addWidget(window.lbl_settings_version)
 
-    window.btn_settings_check_update = QPushButton(tr("settings.btn_check_update"))
-    window.btn_settings_check_update.clicked.connect(window._on_settings_check_update)
-    update_layout.addWidget(window.btn_settings_check_update)
+def _build_settings_about(window) -> QFrame:
+    from desktop_app.services.update_service import _load_update_config
 
-    window.lbl_settings_catalog_status = QLabel()
-    window.lbl_settings_catalog_status.setWordWrap(True)
-    update_layout.addWidget(window.lbl_settings_catalog_status)
-    window.btn_settings_check_catalog = QPushButton(tr("settings.btn_check_catalog"))
+    card, rows = _card(window, "settings.group_about")
+    window.btn_settings_check_update = _button(
+        window, "settings.btn_check_update", window._on_settings_check_update)
+    app = _row(window, rows, "", window.btn_settings_check_update)
+    app.set_title(f"SW Team Optimizer {_load_update_config().get('app_version', 'dev')}")
+    _text(window, lambda text: app.set_hint(text.format(name=_ABOUT_CREATOR)), "settings.about_creator")
+
     window.catalog_sync = CatalogSync(window)
+    window.btn_settings_check_catalog = _button(
+        window, "settings.btn_check_catalog", lambda: window.catalog_sync.start(force=True))
+    catalog = _row(window, rows, "settings.catalog_title", window.btn_settings_check_catalog)
+    window.lbl_settings_catalog_status = catalog.hint
+    catalog.hint.show()
     window.catalog_sync.refresh_text()
-    window.btn_settings_check_catalog.clicked.connect(lambda: window.catalog_sync.start(force=True))
-    update_layout.addWidget(window.btn_settings_check_catalog)
-    return window.grp_settings_updates
 
+    discord = _button(window, "", lambda: _open_discord_dm(window))
+    discord.setText(f" {_ABOUT_DISCORD}")
+    discord.setIcon(_discord_icon())
+    discord.setIconSize(QSize(dp(18), dp(18)))
+    _text(window, discord.setToolTip, "settings.btn_open_discord_dm")
+    _row(window, rows, "settings.contact", discord,
+         _button(window, "settings.btn_report_bug", lambda: _open_bug_report_dialog(window)))
 
-def _build_settings_about(window) -> QGroupBox:
-    window.grp_settings_about = QGroupBox(tr("settings.group_about"))
-    about_layout = QVBoxLayout(window.grp_settings_about)
+    folder = _row(window, rows, "settings.about_data_dir")
+    folder.set_hint(str(window.account_persistence.data_dir))
+    folder.hint.setTextInteractionFlags(Qt.TextSelectableByMouse)
 
-    window.lbl_settings_about_version = QLabel("")
-    about_layout.addWidget(window.lbl_settings_about_version)
-
-    window.lbl_settings_about_license = QLabel("")
-    about_layout.addWidget(window.lbl_settings_about_license)
-
-    window.lbl_settings_about_creator = QLabel("")
-    about_layout.addWidget(window.lbl_settings_about_creator)
-
-    window.lbl_settings_about_discord = QLabel("")
-    about_layout.addWidget(window.lbl_settings_about_discord)
-
-    window.btn_settings_open_discord_dm = QPushButton(tr("settings.btn_open_discord_dm"))
-    window.btn_settings_open_discord_dm.clicked.connect(lambda: _open_discord_dm(window))
-    _discord_icon_path = Path(__file__).resolve().parents[2] / "assets" / "discord_icon.svg"
-    if _discord_icon_path.exists():
-        try:
-            from PySide6.QtSvg import QSvgRenderer
-            from PySide6.QtGui import QPixmap, QPainter
-            _renderer = QSvgRenderer(str(_discord_icon_path))
-            if _renderer.isValid():
-                _pix = QPixmap(18, 18)
-                _pix.fill(Qt.transparent)
-                _painter = QPainter(_pix)
-                _renderer.render(_painter)
-                _painter.end()
-                window.btn_settings_open_discord_dm.setIcon(QIcon(_pix))
-                window.btn_settings_open_discord_dm.setIconSize(QSize(dp(18), dp(18)))
-        except ImportError:
-            pass
-    about_layout.addWidget(window.btn_settings_open_discord_dm)
-
-    window.btn_settings_report_bug = QPushButton(tr("settings.btn_report_bug"))
-    window.btn_settings_report_bug.clicked.connect(lambda: _open_bug_report_dialog(window))
-    about_layout.addWidget(window.btn_settings_report_bug)
-
-    window.lbl_settings_about_open_source = _rich_link_label()
-    about_layout.addWidget(window.lbl_settings_about_open_source)
-
-    window.lbl_settings_about_data_sources = _rich_link_label()
-    about_layout.addWidget(window.lbl_settings_about_data_sources)
-
-    window.lbl_settings_about_com2us = _rich_link_label()
-    about_layout.addWidget(window.lbl_settings_about_com2us)
-
-    window.lbl_settings_about_data_dir = QLabel("")
-    window.lbl_settings_about_data_dir.setTextInteractionFlags(Qt.TextSelectableByMouse)
-    about_layout.addWidget(window.lbl_settings_about_data_dir)
-
-    window.btn_settings_about_privacy_policy = QPushButton(tr("settings.about_privacy_policy"))
-    window.btn_settings_about_privacy_policy.clicked.connect(_on_open_privacy_policy)
-    about_layout.addWidget(window.btn_settings_about_privacy_policy)
-    return window.grp_settings_about
+    legal = _Row()
+    legal.title.hide()
+    legal.set_hint(" ")
+    legal.hint.setTextFormat(Qt.RichText)
+    legal.hint.setOpenExternalLinks(True)
+    legal.hint.setTextInteractionFlags(Qt.TextBrowserInteraction)
+    keys = ("settings.about_open_source", "settings.about_data_sources", "settings.about_com2us")
+    _text(window, lambda _first: legal.hint.setText("<br>".join(tr(key) for key in keys)), keys[0])
+    rows.addWidget(legal)
+    return card
 
 
 def init_settings_ui(window) -> None:
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setFrameShape(QScrollArea.NoFrame)
+    window._settings_texts = []  # (setter, key) of every fixed text, for a language change
+    window._settings_license_worker = None
+    window._settings_cloud_delete_worker = None
+    window._settings_release_mobile_worker = None
 
-    container = QWidget()
-    container.setMaximumWidth(dp(1700))
-    columns = QHBoxLayout(container)
-    columns.setContentsMargins(dp(16), dp(12), dp(16), dp(12))
-    columns.setSpacing(dp(16))
-    # Two columns use wide screens: account/license/cloud left, everything else right.
+    page = _Page()
+    page.setMaximumWidth(dp(1700))
+    page.setStyleSheet(_page_style())
+    columns = QBoxLayout(QBoxLayout.LeftToRight, page)
+    columns.setContentsMargins(dp(4), dp(4), dp(8), dp(8))
+    columns.setSpacing(dp(14))
     for builders in (
-        (_build_settings_account, _build_settings_license, _build_settings_cloud),
-        (_build_settings_appearance, _build_settings_data, _build_settings_updates, _build_settings_about),
+        (_build_settings_account, _build_settings_appearance, _build_settings_cloud),
+        (_build_settings_optimizer, _build_settings_data, _build_settings_about),
     ):
         col = QVBoxLayout()
-        col.setSpacing(dp(16))
+        col.setSpacing(dp(14))
         for build in builders:
             col.addWidget(build(window))
         col.addStretch(1)
         columns.addLayout(col, 1)
-    scroll.setWidget(container)
 
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QScrollArea.NoFrame)
+    scroll.setWidget(page)
     tab_layout = QVBoxLayout(window.tab_settings)
     tab_layout.setContentsMargins(0, 0, 0, 0)
     tab_layout.addWidget(scroll)
 
-    # Populate dynamic labels
-    window._settings_license_worker = None
-    window._settings_cloud_delete_worker = None
-    window._settings_release_mobile_worker = None
     refresh_settings_import_status(window)
     refresh_settings_license_status(window)
-    _refresh_settings_about(window)
 
 
 # ================================================================
@@ -668,145 +592,67 @@ def init_settings_ui(window) -> None:
 
 def refresh_settings_import_status(window) -> None:
     if not window.account:
-        window.lbl_settings_import_status.setText(tr("settings.label_no_import"))
+        window.row_settings_import.set_hint(tr("settings.label_no_import"))
         return
     meta = window.account_persistence.load_meta()
     source_name = str(meta.get("source_name", "")).strip() or tr("main.source_unknown")
-    imported_at_raw = str(meta.get("imported_at", "")).strip()
-    if imported_at_raw:
-        try:
-            from datetime import datetime
-            imported_at = datetime.fromisoformat(imported_at_raw)
-            date_str = imported_at.strftime("%d.%m.%Y %H:%M")
-        except ValueError:
-            date_str = imported_at_raw
-        text = tr("settings.label_import_status", source=source_name) + "\n" + tr("settings.label_import_date", date=date_str)
-    else:
-        text = tr("settings.label_import_status", source=source_name)
-    window.lbl_settings_import_status.setText(text)
+    imported_at = str(meta.get("imported_at", "")).strip()
+    try:
+        imported_at = datetime.fromisoformat(imported_at).strftime("%d.%m.%Y %H:%M")
+    except ValueError:
+        pass
+    window.row_settings_import.set_hint(" · ".join(filter(None, (source_name, imported_at))))
 
 
 def refresh_settings_license_status(window) -> None:
     from desktop_app.services.license_service import _load_local_license_data, _parse_expires_at
     from desktop_app.ui.license_flow import _format_trial_remaining
 
+    c = _theme.C
     local_data = _load_local_license_data()
     key = str(local_data.get("key", "")).strip()
     license_type = str(local_data.get("license_type", "")).strip()
     expires_at = _parse_expires_at(local_data.get("license_expires_at"))
+    is_trial = "trial" in license_type.lower()
+    is_full = bool(key and license_type) and not is_trial
 
-    if not key:
-        window._settings_license_key_full = ""
-        window.lbl_settings_license_type.setText(tr("settings.label_no_license"))
-        window.lbl_settings_license_key.setText("")
-        window.grp_settings_cloud.setVisible(False)
-        return
+    if is_trial and expires_at:
+        type_text = tr("settings.label_license_type_trial", remaining=_format_trial_remaining(expires_at))
+    elif is_trial:
+        type_text = tr("license.trial")
+    else:
+        type_text = tr("settings.label_license_type_full") if license_type else "—"
 
     window._settings_license_key_full = key
-    window.lbl_settings_license_key.setText(
-        tr("settings.label_license_key", license_key=_mask_license_key(key))
-    )
+    window.row_settings_license.set_hint("" if key else tr("settings.label_no_license"))
+    window.btn_settings_license_key.setText(f"{_mask_license_key(key)}  ⧉")
+    window.btn_settings_license_key.setVisible(bool(key))
+    window.lbl_settings_license_type.setText(type_text)
+    window.lbl_settings_license_type.setStyleSheet(
+        "QLabel { " + pill_style(c["orange"] if is_trial else c["green"] if is_full else c["text_dim"]) + " }")
+    window.lbl_settings_license_type.setVisible(bool(key))
 
-    is_trial = "trial" in license_type.lower()
-    is_full = bool(license_type) and not is_trial
-
-    if is_trial:
-        if expires_at:
-            remaining = _format_trial_remaining(expires_at)
-            type_text = tr("settings.label_license_type_trial", remaining=remaining)
-        else:
-            type_text = tr("license.trial")
-    elif license_type:
-        type_text = tr("settings.label_license_type_full")
-    else:
-        type_text = license_type or "—"
-
-    window.lbl_settings_license_type.setText(tr("settings.label_license_type", type=type_text))
-    if is_full:
-        window.grp_settings_cloud.setVisible(True)
-        enabled = _cloud_learning_optin(window)
-        desktop_sync_enabled = _desktop_mobile_sync_optin(window)
-        trends_enabled = _community_build_trends_optin(window)
-        set_limit = _community_set_limit(window)
-        main_limit = _community_mainstat_limit(window)
-        art_sub_limit = _community_artifact_substat_limit(window)
-        window.chk_settings_cloud_learning.blockSignals(True)
-        window.chk_settings_cloud_learning.setChecked(bool(enabled))
-        window.chk_settings_cloud_learning.blockSignals(False)
-        window.chk_settings_cloud_learning.setEnabled(True)
-        window.lbl_settings_cloud_learning_hint.setText(tr("settings.cloud_learning_optin_hint"))
-
-        window.chk_settings_desktop_mobile_sync.blockSignals(True)
-        window.chk_settings_desktop_mobile_sync.setChecked(bool(desktop_sync_enabled))
-        window.chk_settings_desktop_mobile_sync.blockSignals(False)
-        window.chk_settings_desktop_mobile_sync.setEnabled(True)
-        window.lbl_settings_desktop_mobile_sync_hint.setText(tr("settings.desktop_mobile_sync_optin_hint"))
-
-        window.chk_settings_community_trends.blockSignals(True)
-        window.chk_settings_community_trends.setChecked(bool(trends_enabled))
-        window.chk_settings_community_trends.blockSignals(False)
-        window.chk_settings_community_trends.setEnabled(bool(enabled))
-        if bool(enabled):
-            window.lbl_settings_community_trends_hint.setText(tr("settings.community_trends_optin_hint"))
-        else:
-            window.lbl_settings_community_trends_hint.setText(tr("settings.community_trends_requires_cloud"))
-
-        window.combo_settings_community_set_limit.blockSignals(True)
-        idx_set = window.combo_settings_community_set_limit.findData(int(set_limit))
-        window.combo_settings_community_set_limit.setCurrentIndex(idx_set if idx_set >= 0 else 0)
-        window.combo_settings_community_set_limit.blockSignals(False)
-        window.combo_settings_community_mainstat_limit.blockSignals(True)
-        idx_main = window.combo_settings_community_mainstat_limit.findData(int(main_limit))
-        window.combo_settings_community_mainstat_limit.setCurrentIndex(idx_main if idx_main >= 0 else 0)
-        window.combo_settings_community_mainstat_limit.blockSignals(False)
-        window.combo_settings_community_art_substat_limit.blockSignals(True)
-        idx_art_sub = window.combo_settings_community_art_substat_limit.findData(int(art_sub_limit))
-        window.combo_settings_community_art_substat_limit.setCurrentIndex(idx_art_sub if idx_art_sub >= 0 else 0)
-        window.combo_settings_community_art_substat_limit.blockSignals(False)
-        window.combo_settings_community_set_limit.setEnabled(bool(enabled))
-        window.combo_settings_community_mainstat_limit.setEnabled(bool(enabled))
-        window.combo_settings_community_art_substat_limit.setEnabled(bool(enabled))
-        window.lbl_settings_community_set_limit.setEnabled(bool(enabled))
-        window.lbl_settings_community_mainstat_limit.setEnabled(bool(enabled))
-        window.lbl_settings_community_art_substat_limit.setEnabled(bool(enabled))
-        if bool(enabled):
-            window.lbl_settings_community_limit_hint.setText(tr("settings.community_limits_hint"))
-        else:
-            window.lbl_settings_community_limit_hint.setText(tr("settings.community_trends_requires_cloud"))
-        window.btn_settings_release_mobile_device.setEnabled(window._settings_release_mobile_worker is None)
-        window.btn_settings_delete_cloud_data.setEnabled(window._settings_cloud_delete_worker is None)
-    else:
-        window.grp_settings_cloud.setVisible(False)
+    window.grp_settings_cloud.setVisible(is_full)
+    if not is_full:
+        return
+    for switch, value in (
+        (window.chk_settings_cloud_learning, _cloud_learning_optin(window)),
+        (window.chk_settings_desktop_mobile_sync, _desktop_mobile_sync_optin(window)),
+        (window.chk_settings_community_trends, _community_build_trends_optin(window)),
+    ):
+        _set_silently(switch, switch.setChecked, value)
+    _refresh_trend_rows(window)
+    window.btn_settings_release_mobile_device.setEnabled(window._settings_release_mobile_worker is None)
+    window.btn_settings_delete_cloud_data.setEnabled(window._settings_cloud_delete_worker is None)
 
 
-def _refresh_settings_about(window) -> None:
-    from desktop_app.services.update_service import _load_update_config
-
-    cfg = _load_update_config()
-    version = cfg.get("app_version", "dev")
-
-    window.lbl_settings_version.setText(tr("settings.label_version", version=version))
-    window.lbl_settings_about_version.setText(tr("settings.about_version", version=version))
-
-    from desktop_app.services.license_service import _load_local_license_data
-
-    local_data = _load_local_license_data()
-    license_type = str(local_data.get("license_type", "")).strip()
-    if "trial" in license_type.lower():
-        about_license_type = tr("license.trial")
-    elif license_type:
-        about_license_type = tr("settings.label_license_type_full")
-    else:
-        about_license_type = "—"
-    window.lbl_settings_about_license.setText(tr("settings.about_license", type=about_license_type))
-    window.lbl_settings_about_creator.setText(tr("settings.about_creator", name=_ABOUT_CREATOR))
-    window.lbl_settings_about_discord.setText(tr("settings.about_discord", handle=_ABOUT_DISCORD))
-    window.lbl_settings_about_open_source.setText(tr("settings.about_open_source"))
-    window.lbl_settings_about_data_sources.setText(tr("settings.about_data_sources"))
-    window.lbl_settings_about_com2us.setText(tr("settings.about_com2us"))
-
-    data_dir = str(window.account_persistence.data_dir)
-    window.lbl_settings_about_data_dir.setText(tr("settings.about_data_dir", path=data_dir))
+def _refresh_trend_rows(window) -> None:
+    """Community trends need cloud learning; without it the rows are off and say why."""
+    enabled = window.chk_settings_cloud_learning.isChecked()
+    for row in window.rows_settings_trends:
+        row.setEnabled(enabled)
+    window.rows_settings_trends[0].set_hint(
+        tr("settings.community_trends_optin_hint" if enabled else "settings.community_trends_requires_cloud"))
 
 
 # ================================================================
@@ -817,26 +663,12 @@ def on_settings_cloud_learning_toggled(window, enabled: bool) -> None:
     from desktop_app.services.license_service import has_full_access_cached
 
     if not has_full_access_cached():
-        window.chk_settings_cloud_learning.blockSignals(True)
-        window.chk_settings_cloud_learning.setChecked(False)
-        window.chk_settings_cloud_learning.blockSignals(False)
+        _set_silently(window.chk_settings_cloud_learning, window.chk_settings_cloud_learning.setChecked, False)
         window.statusBar().showMessage(tr("settings.cloud_learning_optin_unavailable"), 5000)
         return
 
     _set_cloud_learning_optin(window, bool(enabled))
-    window.chk_settings_community_trends.setEnabled(bool(enabled))
-    window.combo_settings_community_set_limit.setEnabled(bool(enabled))
-    window.combo_settings_community_mainstat_limit.setEnabled(bool(enabled))
-    window.combo_settings_community_art_substat_limit.setEnabled(bool(enabled))
-    window.lbl_settings_community_set_limit.setEnabled(bool(enabled))
-    window.lbl_settings_community_mainstat_limit.setEnabled(bool(enabled))
-    window.lbl_settings_community_art_substat_limit.setEnabled(bool(enabled))
-    if bool(enabled):
-        window.lbl_settings_community_trends_hint.setText(tr("settings.community_trends_optin_hint"))
-        window.lbl_settings_community_limit_hint.setText(tr("settings.community_limits_hint"))
-    else:
-        window.lbl_settings_community_trends_hint.setText(tr("settings.community_trends_requires_cloud"))
-        window.lbl_settings_community_limit_hint.setText(tr("settings.community_trends_requires_cloud"))
+    _refresh_trend_rows(window)
     if bool(enabled):
         window.statusBar().showMessage(tr("settings.cloud_learning_saved_on"), 4000)
         show_toast(window, tr("settings.cloud_learning_saved_on"), "success")
@@ -849,9 +681,7 @@ def on_settings_desktop_mobile_sync_toggled(window, enabled: bool) -> None:
     from desktop_app.services.license_service import has_full_access_cached
 
     if not has_full_access_cached():
-        window.chk_settings_desktop_mobile_sync.blockSignals(True)
-        window.chk_settings_desktop_mobile_sync.setChecked(False)
-        window.chk_settings_desktop_mobile_sync.blockSignals(False)
+        _set_silently(window.chk_settings_desktop_mobile_sync, window.chk_settings_desktop_mobile_sync.setChecked, False)
         window.statusBar().showMessage(tr("settings.desktop_mobile_sync_optin_unavailable"), 5000)
         return
 
@@ -868,15 +698,11 @@ def on_settings_community_trends_toggled(window, enabled: bool) -> None:
     from desktop_app.services.license_service import has_full_access_cached
 
     if not has_full_access_cached():
-        window.chk_settings_community_trends.blockSignals(True)
-        window.chk_settings_community_trends.setChecked(False)
-        window.chk_settings_community_trends.blockSignals(False)
+        _set_silently(window.chk_settings_community_trends, window.chk_settings_community_trends.setChecked, False)
         window.statusBar().showMessage(tr("settings.community_trends_optin_unavailable"), 5000)
         return
     if not _cloud_learning_optin(window):
-        window.chk_settings_community_trends.blockSignals(True)
-        window.chk_settings_community_trends.setChecked(False)
-        window.chk_settings_community_trends.blockSignals(False)
+        _set_silently(window.chk_settings_community_trends, window.chk_settings_community_trends.setChecked, False)
         window.statusBar().showMessage(tr("settings.community_trends_requires_cloud"), 5000)
         return
 
@@ -1051,9 +877,7 @@ def on_settings_show_consent_dialog(window) -> None:
     dlg.exec()
     # Sync checkbox to whatever the user chose in the dialog
     consent = load_consent()
-    window.chk_settings_consent_stats.blockSignals(True)
-    window.chk_settings_consent_stats.setChecked(bool(consent.get("consent_given", False)))
-    window.chk_settings_consent_stats.blockSignals(False)
+    _set_silently(window.chk_settings_consent_stats, window.chk_settings_consent_stats.setChecked, bool(consent.get("consent_given", False)))
 
 
 def on_settings_community_set_limit_changed(window) -> None:
@@ -1061,7 +885,7 @@ def on_settings_community_set_limit_changed(window) -> None:
 
     if not has_full_access_cached():
         return
-    value = _clamp_top_n_limit(window.combo_settings_community_set_limit.currentData(), default=3)
+    value = _clamp_top_n_limit(window.choice_settings_community_set_limit.currentData(), default=3)
     _set_community_set_limit(window, int(value))
     window.statusBar().showMessage(tr("settings.community_set_limit_saved", n=int(value)), 4000)
 
@@ -1071,7 +895,7 @@ def on_settings_community_mainstat_limit_changed(window) -> None:
 
     if not has_full_access_cached():
         return
-    value = _clamp_top_n_limit(window.combo_settings_community_mainstat_limit.currentData(), default=3)
+    value = _clamp_top_n_limit(window.choice_settings_community_mainstat_limit.currentData(), default=3)
     _set_community_mainstat_limit(window, int(value))
     window.statusBar().showMessage(tr("settings.community_mainstat_limit_saved", n=int(value)), 4000)
 
@@ -1082,7 +906,7 @@ def on_settings_community_art_substat_limit_changed(window) -> None:
     if not has_full_access_cached():
         return
     try:
-        value = int(window.combo_settings_community_art_substat_limit.currentData() or 2)
+        value = int(window.choice_settings_community_art_substat_limit.currentData() or 2)
     except Exception:
         value = 2
     value = max(1, min(2, int(value)))
@@ -1135,13 +959,13 @@ def on_settings_clear_snapshot(window) -> None:
 def on_settings_activate_license(window) -> None:
     key = window.edit_settings_license_key.text().strip()
     if not key:
-        window.lbl_settings_license_feedback.setText(tr("lic.no_key"))
+        window.row_settings_activate.set_hint(tr("lic.no_key"))
         return
 
     if window._settings_license_worker is not None:
         return
 
-    window.lbl_settings_license_feedback.setText(tr("license.validating"))
+    window.row_settings_activate.set_hint(tr("license.validating"))
     window.btn_settings_activate.setEnabled(False)
 
     from desktop_app.services.license_service import LicenseValidation, save_license_key, validate_license_key
@@ -1154,24 +978,23 @@ def on_settings_activate_license(window) -> None:
         window._settings_license_worker = None
         window.btn_settings_activate.setEnabled(True)
         if not isinstance(result_obj, LicenseValidation):
-            window.lbl_settings_license_feedback.setText(tr("lic.check_failed"))
+            window.row_settings_activate.set_hint(tr("lic.check_failed"))
             return
         if result_obj.valid:
             save_license_key(key)
-            window.lbl_settings_license_feedback.setText(tr("settings.license_activated"))
+            window.row_settings_activate.set_hint(tr("settings.license_activated"))
             from desktop_app.ui.license_flow import _apply_license_title
             _apply_license_title(window, result_obj)
             refresh_settings_license_status(window)
-            _refresh_settings_about(window)
         else:
-            window.lbl_settings_license_feedback.setText(
+            window.row_settings_activate.set_hint(
                 tr("settings.license_activation_failed", message=result_obj.message)
             )
 
     def _on_failed(detail: str) -> None:
         window._settings_license_worker = None
         window.btn_settings_activate.setEnabled(True)
-        window.lbl_settings_license_feedback.setText(tr("lic.check_failed"))
+        window.row_settings_activate.set_hint(tr("lic.check_failed"))
 
     worker.signals.finished.connect(_on_finished)
     worker.signals.failed.connect(_on_failed)
@@ -1396,27 +1219,10 @@ def on_settings_check_update(window) -> None:
     start_manual_update_check(window)
 
 
-def _on_theme_changed(window, index: int) -> None:
-    name = window.combo_settings_theme.itemData(index)
-    if not name or name == _theme.current_name:
-        return
-    _save_app_settings(window, {"theme": name})
-    # Restart the app so the new theme is fully applied everywhere
-    import sys, os
-    from PySide6.QtCore import QProcess
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance()
-    if app:
-        project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-        QProcess.startDetached(sys.executable, [".\\apps\\desktop\\run_desktop.py"], project_root)
-        app.quit()
-
-
-
 def on_settings_language_changed(window, index: int) -> None:
     import desktop_app.i18n as i18n
 
-    code = window.combo_settings_language.itemData(index)
+    code = window.choice_settings_language.currentData()
     if code and code != i18n.get_language():
         i18n.set_language(code)
         window._retranslate_ui()
@@ -1430,21 +1236,11 @@ def on_settings_extra_info_toggled(window, enabled: bool) -> None:
         window.statusBar().showMessage(tr("settings.extra_info_saved_off"), 3000)
 
 
-def on_settings_broken_set_exclude_save(window) -> None:
-    raw = str(window.edit_settings_broken_set_exclude.text() or "")
-    parsed, unknown = _parse_set_ids_from_input(raw)
-    _set_broken_slot_excluded_set_ids(window, parsed)
-    window.edit_settings_broken_set_exclude.setText(_format_set_ids_for_input(parsed))
-    if unknown:
-        window.statusBar().showMessage(
-            tr("settings.broken_set_exclude_saved_with_unknown", unknown=", ".join(unknown)),
-            6000,
-        )
-    else:
-        window.statusBar().showMessage(
-            tr("settings.broken_set_exclude_saved", sets=_format_set_ids_for_input(parsed) or "None"),
-            5000,
-        )
+def on_settings_broken_sets_changed(window) -> None:
+    excluded = window.picker_settings_broken_sets.checked
+    _set_broken_slot_excluded_set_ids(window, excluded)
+    names = ", ".join(SET_NAMES[sid] for sid in sorted(excluded)) or "–"
+    window.statusBar().showMessage(tr("settings.broken_set_exclude_saved", sets=names), 5000)
 
 
 # ================================================================
@@ -1452,68 +1248,13 @@ def on_settings_broken_set_exclude_save(window) -> None:
 # ================================================================
 
 def retranslate_settings(window) -> None:
-    window.grp_settings_account.setTitle(tr("settings.group_account"))
-    window.btn_settings_import.setText(tr("settings.btn_import"))
-    window.btn_settings_clear_snapshot.setText(tr("settings.btn_clear_snapshot"))
-
-    window.grp_settings_license.setTitle(tr("settings.group_license"))
-    window.btn_settings_activate.setText(tr("btn.activate"))
-    window.lbl_settings_license_key.setToolTip(tr("settings.license_key_click_hint"))
-
-    window.grp_settings_cloud.setTitle(tr("settings.group_cloud"))
-    window.chk_settings_cloud_learning.setText(tr("settings.cloud_learning_optin"))
-    window.chk_settings_share_rune_stats.setText(tr("settings.share_rune_stats"))
-    window.lbl_settings_share_rune_stats_hint.setText(tr("settings.share_rune_stats_hint"))
-    window.chk_settings_share_artifact_stats.setText(tr("settings.share_artifact_stats"))
-    window.chk_settings_desktop_mobile_sync.setText(tr("settings.desktop_mobile_sync_optin"))
-    window.btn_settings_release_mobile_device.setText(tr("settings.btn_release_mobile_device"))
-    window.chk_settings_community_trends.setText(tr("settings.community_trends_optin"))
-    window.btn_settings_delete_cloud_data.setText(tr("settings.btn_delete_cloud_data"))
-    window.lbl_settings_community_set_limit.setText(tr("settings.community_set_limit_label"))
-    window.lbl_settings_community_mainstat_limit.setText(tr("settings.community_mainstat_limit_label"))
-    window.lbl_settings_community_art_substat_limit.setText(tr("settings.community_art_substat_limit_label"))
-    _populate_top_n_combo(window.combo_settings_community_set_limit)
-    _populate_top_n_combo(window.combo_settings_community_mainstat_limit)
-    _populate_top_n_combo(window.combo_settings_community_art_substat_limit, max_n=2)
-
-    window.grp_settings_appearance.setTitle(tr("settings.group_appearance"))
-    window.lbl_settings_language.setText(tr("settings.label_language"))
-    window.lbl_settings_theme.setText(tr("settings.label_theme"))
-    window.chk_settings_extra_info.setText(tr("settings.extra_info_optin"))
-
-    window.grp_settings_data.setTitle(tr("settings.group_data"))
-    window.chk_settings_consent_stats.setText(tr("settings.consent_stats_label"))
-    window.lbl_settings_consent_stats_hint.setText(tr("settings.consent_stats_hint"))
-    window.btn_settings_show_consent.setText(tr("settings.consent_show_dialog"))
-    window.btn_settings_clear_stats.setText(tr("settings.consent_clear_stats"))
-    window.btn_settings_export_my_data.setText(tr("settings.export_my_data"))
-    window.btn_settings_reset_presets.setText(tr("settings.btn_reset_presets"))
-    window.btn_settings_clear_optimizations.setText(tr("settings.btn_clear_optimizations"))
-    window.btn_settings_clear_teams.setText(tr("settings.btn_clear_teams"))
-    window.lbl_settings_broken_set_exclude.setText(tr("settings.broken_set_exclude_label"))
-    window.edit_settings_broken_set_exclude.setPlaceholderText(tr("settings.broken_set_exclude_placeholder"))
-    window.lbl_settings_broken_set_exclude_hint.setText(tr("settings.broken_set_exclude_hint"))
-    window.btn_settings_broken_set_exclude_save.setText(tr("btn.save"))
-
-    window.grp_settings_updates.setTitle(tr("settings.group_updates"))
-    window.btn_settings_check_catalog.setText(tr("settings.btn_check_catalog"))
-    window.catalog_sync.refresh_text()
-    window.btn_settings_check_update.setText(tr("settings.btn_check_update"))
-
-    window.grp_settings_about.setTitle(tr("settings.group_about"))
-    window.btn_settings_open_discord_dm.setText(tr("settings.btn_open_discord_dm"))
-
-    # Refresh dynamic content labels
-    refresh_settings_import_status(window)
-    refresh_settings_license_status(window)
-    _refresh_settings_about(window)
-
-    # Sync language combo selection
     import desktop_app.i18n as i18n
 
-    idx = window.combo_settings_language.findData(i18n.get_language())
-    if idx >= 0:
-        window.combo_settings_language.blockSignals(True)
-        window.combo_settings_language.setCurrentIndex(idx)
-        window.combo_settings_language.blockSignals(False)
-
+    for setter, key in window._settings_texts:
+        setter(tr(key))
+    window.picker_settings_broken_sets.retranslate()
+    window.catalog_sync.refresh_text()
+    refresh_settings_import_status(window)
+    refresh_settings_license_status(window)
+    choice = window.choice_settings_language
+    _set_silently(choice, choice.setCurrentIndex, choice.findData(i18n.get_language()))

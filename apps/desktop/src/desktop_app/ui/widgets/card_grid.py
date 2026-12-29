@@ -1,7 +1,7 @@
 """Card grid for rune/artifact inventories: a virtualised QListView plus shared card painting."""
 from __future__ import annotations
 
-from typing import Any, Callable, List
+from typing import Any, Callable, List, Sequence
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen
@@ -142,16 +142,13 @@ def font(base: QFont, delta_pt: float = 0.0, bold: bool = False) -> QFont:
     return f
 
 
-def eff_colour(value: float) -> QColor:
-    """Same tiers as the old tables: gold >= 120, accent >= 100, green >= 80, dim below."""
-    c = _theme.C
-    if value >= 120.0:
-        return QColor(c["orange"])
-    if value >= 100.0:
-        return QColor(c["accent"])
-    if value >= 80.0:
-        return QColor(c["green"])
-    return QColor(c["text_dim"])
+# From which efficiency on: green, accent, gold. Artifacts can't be ground, so good ones end at about 100.
+RUNE_TIERS = (80.0, 100.0, 120.0)
+ARTIFACT_TIERS = (70.0, 80.0, 90.0)
+
+
+def eff_colour(value: float, tiers: Sequence[float] = RUNE_TIERS) -> QColor:
+    return QColor(_theme.C[("text_dim", "green", "accent", "orange")[sum(value >= tier for tier in tiers)]])
 
 
 def draw_card_frame(p: QPainter, rect: QRect, accent: QColor, hovered: bool) -> QRectF:
@@ -194,7 +191,8 @@ def draw_text(p: QPainter, rect: QRectF, text: str, f: QFont, colour: QColor,
     return float(fm.horizontalAdvance(shown))
 
 
-def draw_eff_bar(p: QPainter, rect: QRectF, current: float, reachable: float | None = None) -> None:
+def draw_eff_bar(p: QPainter, rect: QRectF, current: float, reachable: float | None = None,
+                 tiers: Sequence[float] = RUNE_TIERS) -> None:
     """Track + current efficiency; *reachable* (e.g. Legend max) shows as a faded extension."""
     c = _theme.C
 
@@ -206,7 +204,7 @@ def draw_eff_bar(p: QPainter, rect: QRectF, current: float, reachable: float | N
     track = QPainterPath()
     track.addRoundedRect(rect, radius, radius)
     p.fillPath(track, QColor(c["bg_input"]))
-    colour = eff_colour(current)
+    colour = eff_colour(current, tiers)
     p.save()
     p.setClipPath(track)
     if reachable is not None and reachable > current:

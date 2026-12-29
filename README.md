@@ -47,7 +47,7 @@ Exportiere deinen Summoners War Account als JSON (z.B. via SWEX) und importiere 
 
 Mit dem optionalen [SWEX-Plugin](apps/swex-plugin/README.md) übernimmt SWTO einen vollständigen Account-Export nach dem Login automatisch aus einem lokalen Ordner. Das Plugin wird in SWEX aktiviert.
 
-Der Monster- und Skillkatalog wird nach dem App-Start im Hintergrund geprüft. Unter **Einstellungen → Updates** kannst du die Prüfung direkt starten. Ein neuer Datenstand wird beim nächsten App-Start verwendet. Der GitHub-Workflow [Publish monster catalog](.github/workflows/monster-catalog.yml) aktualisiert das separate Datenpaket täglich und lässt sich auch manuell auslösen. Er startet den kostenlosen Standard-Runner nur in einem öffentlichen Repository. In privaten oder internen Repositorys wird der Job übersprungen.
+Der Monster- und Skillkatalog wird nach dem App-Start im Hintergrund geprüft. Unter **Einstellungen → Über & Updates** kannst du die Prüfung direkt starten. Ein neuer Datenstand wird beim nächsten App-Start verwendet. Der GitHub-Workflow [Publish monster catalog](.github/workflows/monster-catalog.yml) aktualisiert das separate Datenpaket täglich und lässt sich auch manuell auslösen. Er startet den kostenlosen Standard-Runner nur in einem öffentlichen Repository. In privaten oder internen Repositorys wird der Job übersprungen.
 
 Das Datenpaket lässt sich mit `requests` und `tqdm` auch lokal in PowerShell erstellen.
 
@@ -61,9 +61,9 @@ Die App lädt `monster-catalog.json.gz` und `monster-catalog.sha256` aus dem öf
 ### 2. Übersicht prüfen
 
 Im Tab **Übersicht** siehst du:
-- Anzahl Monster, Runen und Artefakte
+- Anzahl Monster, Runen und Artefakte, ihre Ø-Effizienz und deine beste Rune
 - Runen-Effizienz-Diagramm mit Hover-Details (Strg+Scrollen ändert die Top-N-Anzeige)
-- Runen-Set-Verteilung mit einem Klick vom Set zum Slot und zu den Hauptwerten
+- Runen-Sets mit Anzahl und Ø-Effizienz; ein Klick führt vom Set zum Slot und zu den Hauptwerten und filtert das Diagramm
 - Artefakt-Effizienz
 
 ### 3. Aktuelle Aufstellungen ansehen

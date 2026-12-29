@@ -9,7 +9,8 @@ STRINGS: dict[str, str] = {
     "main.swex_invalid": "The file does not contain a valid SWEX account export.",
     "main.swex_imported": "Account imported from the SWEX plugin.",
     "main.swex_import_failed": "SWEX import failed: {detail}",
-    "settings.btn_check_catalog": "Check monster and skill data",
+    "settings.btn_check_catalog": "Check",
+    "settings.catalog_title": "Monster and skill data",
     "settings.catalog_idle": "The game catalog is checked automatically after startup.",
     "settings.catalog_checking": "Checking monster and skill data…",
     "settings.catalog_skipped": "The automatic check runs at most once a day.",
@@ -498,6 +499,7 @@ STRINGS: dict[str, str] = {
     "ui.slot": "Slot",
     "ui.main": "Main",
     "ui.any": "Any",
+    "ui.none": "None",
     "picker.clear": "Clear selection",
     "picker.remove": "Remove {name}",
     "ui.prefix": "Prefix",
@@ -536,11 +538,13 @@ STRINGS: dict[str, str] = {
     "consent.accept": "Allow optional statistics",
     "consent.decline": "Use required data only",
     "consent.privacy_policy": "Privacy Policy",
-    "settings.consent_stats_label": "Store optional statistics (app version, language)",
+    "settings.consent_stats_label": "Optional statistics",
     "settings.consent_stats_hint": "App version and UI language will be stored linked to your license.",
     "settings.consent_saved_on": "Statistics will be stored from now on.",
     "settings.consent_saved_off": "Statistics will no longer be stored.",
-    "settings.consent_show_dialog": "Show privacy notice",
+    "settings.consent_show_dialog": "Privacy notice",
+    "settings.privacy": "Privacy",
+    "settings.download": "Download",
     "settings.consent_clear_stats": "Delete statistics data from server",
     "settings.consent_clear_stats_ok": "Statistics data has been deleted from the server.",
     "settings.consent_clear_stats_fail": "Deletion failed. Please try again.",
@@ -613,8 +617,8 @@ STRINGS: dict[str, str] = {
         "<h3 style='color:#76d4c3; margin-top:14px;'>1 · Import your account</h3><p>Use <b>Import JSON</b>"
         " to load your SWEX export. For automatic imports, enable <b>SWTOAutoImport</b> in SWEX and log in to the game"
         " with SWEX running. SWTO imports the export automatically.</p>"
-        "<p><b>Overview</b> shows rune and artifact efficiency. In the rune set distribution, choose a set and then"
-        " a slot to see its main stats. <b>Monster collection</b> shows your monsters and their equipment.</p>"
+        "<p><b>Overview</b> shows rune and artifact efficiency. In the <b>Rune sets</b> list, choose a set and then"
+        " a slot. The curve then only shows those runes. <b>Monster collection</b> shows your monsters and their equipment.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>"
         "2 · Current defs</h3><p><b>Siege → Current</b>"
         " shows your in-game defs as cards. Hover runes, artifacts or the relic to see their values. <b>RTA → Current</b>"
@@ -651,7 +655,7 @@ STRINGS: dict[str, str] = {
         " In <b>Settings</b>, you can choose separately which aggregate values to share. Your account export stays on your device."
         " Confirmed collaboration counterparts can use the same statistics. Cloud learning for full licenses has its own setting.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>9 · Updates</h3><p>SWTO checks for app updates and changes to the monster"
-        " and skill catalog in the background. You can also start both checks under <b>Settings → Updates</b>."
+        " and skill catalog in the background. You can also start both checks under <b>Settings → About &amp; updates</b>."
         " New catalog data takes effect the next time SWTO starts.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>Tips</h3><ul><li><b>Ctrl + mouse wheel</b>"
         " in the rune chart changes the number of top runes.</li><li>"
@@ -747,53 +751,26 @@ STRINGS: dict[str, str] = {
 
     # -- Overview widget -----------------------------------------
     "overview.monsters": "Monsters",
-    "overview.runes": "Runes",
-    "overview.artifacts": "Artifacts",
-    "overview.rune_eff": "Rune eff",
-    "overview.attr_art_eff": "Attribute artifact eff",
-    "overview.type_art_eff": "Type artifact eff",
+    "overview.runes": "Runes from +12",
+    "overview.rune_eff": "Rune efficiency",
     "overview.best_rune": "Best Rune",
-    "overview.set_eff": "{name} eff",
-    "overview.sub_collected": "Collected & analyzed",
-    "overview.sub_rune_eff": "Rune Efficiency up to {pct}%",
-    "overview.sub_best_rune": "Efficiency Score",
-    "overview.sub_set_eff": "Top-tier set efficiency",
-    "overview.chart_top_label": "Top runes in chart:",
-    "overview.rune_set_filter_label": "Set Filter:",
-    "overview.filter_all_sets": "All Sets",
-    "overview.rune_eff_chart": "Rune Efficiency (Top {n})",
-    "overview.set_dist_chart": "Rune Set Distribution",
-    "overview.set_slot_dist_chart": "Slot Distribution - {name}",
-    "overview.slot_mainstat_dist_chart": "Main Stat Distribution - {name} - Slot {slot}",
-    "overview.drill_center_sets": "All Sets",
-    "overview.drill_center_count": "{count} Runes",
-    "overview.drill_hint_sets": "Click a set to see its slots",
-    "overview.drill_hint_slots": "Click a slot to see its main stats",
-    "overview.set_eff_chart": "Important Sets Efficiency (Top {n})",
-    "overview.art_eff_chart": "Artifact Efficiency (Top {n})",
-    "overview.rune_pool_dist_chart": "Rune Pool Distribution",
-    "overview.artifact_pool_dist_chart": "Artifact Pool Distribution",
+    "overview.art_eff": "Artifact efficiency",
+    "overview.rune_sets": "Rune sets",
+    "overview.drill_hint": "Click a row for its slots, then main stats; the curve follows",
     "overview.quality_legend": "Legend",
     "overview.quality_hero": "Hero",
     "overview.quality_rare": "Rare",
     "overview.quality_magic": "Magic",
     "overview.quality_normal": "Normal",
     "overview.quality_other": "Other",
-    "overview.axis_count": "Rank",
-    "overview.axis_eff": "Efficiency (%)",
     "overview.series_current": "Current",
     "overview.series_hero_max": "Hero max",
     "overview.series_legend_max": "Legend max",
-    "overview.series_attr_art": "Attribute Artifact",
-    "overview.series_type_art": "Type Artifact",
-    "overview.other": "Other ({count})",
-    "overview.other_sets": "Other Sets",
+    "overview.series_attr_art": "Attribute artifacts",
+    "overview.series_type_art": "Type artifacts",
     "overview.rank": "Rank #{idx}",
     "overview.efficiency": "Efficiency",
     "overview.quality": "Quality",
-    "overview.current_eff": "Current: {eff}%",
-    "overview.hero_max": "Hero max (Grind/Gem): {eff}%",
-    "overview.legend_max": "Legend max (Grind/Gem): {eff}%",
     "tooltip.ancient": "Ancient",
 
     # -- Monster collection --------------------------------------
@@ -836,44 +813,42 @@ STRINGS: dict[str, str] = {
     "tab.settings": "Settings",
 
     # -- Settings tab --------------------------------------------
-    "settings.group_account": "Account / JSON Import",
-    "settings.group_license": "License Management",
-    "settings.group_cloud": "Cloud && Community",  # && = literal & in QGroupBox titles
+    "settings.group_account": "Account",
+    "settings.import": "Account import",
+    "settings.license": "License",
+    "settings.new_key": "New key",
+    "settings.group_cloud": "Cloud & community",
     "settings.group_appearance": "Appearance",
-    "settings.group_data": "Data Management",
-    "settings.group_updates": "Updates",
-    "settings.group_about": "About",
+    "settings.group_optimizer": "Optimizer",
+    "settings.group_data": "Data & privacy",
+    "settings.group_about": "About & updates",
     "settings.about_privacy_policy": "Privacy Policy",
 
     "settings.btn_import": "Import JSON…",
     "settings.btn_clear_snapshot": "Clear Snapshot",
-    "settings.label_import_status": "Current: {source}",
-    "settings.label_import_date": "Imported: {date}",
     "settings.label_no_import": "No import loaded.",
 
-    "settings.label_license_type": "License: {type}",
     "settings.label_license_type_trial": "Trial ({remaining} remaining)",
     "settings.label_license_type_full": "Full",
-    "settings.label_license_key": "Key: {license_key}",
-    "settings.license_key_click_hint": "Click the key to copy it.",
+    "settings.license_key_click_hint": "Copy the key",
     "settings.license_key_copied": "License key copied to clipboard.",
     "settings.label_no_license": "No license active.",
     "settings.license_activated": "License activated successfully.",
     "settings.license_activation_failed": "Activation failed: {message}",
-    "settings.cloud_learning_optin": "Enable cloud learning (share data online to improve)",
-    "settings.cloud_learning_optin_hint": "Full license only: if disabled, learning remains fully local.",
-    "settings.share_rune_stats": "Share in-game rune statistics",
-    "settings.share_artifact_stats": "Share in-game artifact statistics",
-    "settings.share_rune_stats_hint": "Shares the aggregate statistics SWEX receives from Monster Info with the shared catalog. Your game profile stays on your device.",
+    "settings.cloud_learning_optin": "Cloud learning",
+    "settings.cloud_learning_optin_hint": "Shares data online to improve. Off: learning remains fully local.",
+    "settings.share_rune_stats": "Share rune statistics",
+    "settings.share_artifact_stats": "Share artifact statistics",
+    "settings.share_stats_hint": "Shares the aggregate statistics SWEX receives from Monster Info with the shared catalog. Your game profile stays on your device.",
     "settings.cloud_learning_optin_unavailable": "Cloud learning is available for full licenses only.",
     "settings.cloud_learning_saved_on": "Cloud learning enabled.",
     "settings.cloud_learning_saved_off": "Cloud learning disabled (local only).",
-    "settings.desktop_mobile_sync_optin": "Enable desktop-to-mobile sync (mobile view)",
-    "settings.desktop_mobile_sync_optin_hint": "Full license only: when disabled, desktop optimizations are not synced to mobile.",
+    "settings.desktop_mobile_sync_optin": "Desktop-to-mobile sync",
+    "settings.desktop_mobile_sync_optin_hint": "Syncs desktop optimizations for the mobile view.",
     "settings.desktop_mobile_sync_optin_unavailable": "Desktop-to-mobile sync is available for full licenses only.",
     "settings.desktop_mobile_sync_saved_on": "Desktop-to-mobile sync enabled.",
     "settings.desktop_mobile_sync_saved_off": "Desktop-to-mobile sync disabled.",
-    "settings.btn_release_mobile_device": "Release Mobile Device",
+    "settings.btn_release_mobile_device": "Release device",
     "settings.release_mobile_unavailable": "Releasing a mobile device is available for full licenses only.",
     "settings.release_mobile_in_progress": "Releasing mobile device binding…",
     "settings.release_mobile_success": (
@@ -891,21 +866,21 @@ STRINGS: dict[str, str] = {
         "Existing mobile activations/sessions for this license will be removed.\n"
         "Continue?"
     ),
-    "settings.community_trends_optin": "Apply community build trends (load sets/mainstats/artifacts)",
-    "settings.community_trends_optin_hint": "Full license only: uses community trends as additional build preselection.",
+    "settings.community_trends_optin": "Community build trends",
+    "settings.community_trends_optin_hint": "Additional preselection for sets, mainstats and artifacts.",
     "settings.community_trends_requires_cloud": "Community build trends require cloud learning to be enabled.",
     "settings.community_trends_optin_unavailable": "Community build trends are available for full licenses only.",
     "settings.community_trends_saved_on": "Community build trends enabled.",
     "settings.community_trends_saved_off": "Community build trends disabled.",
-    "settings.community_set_limit_label": "Apply set combos:",
-    "settings.community_mainstat_limit_label": "Apply mainstats:",
-    "settings.community_art_substat_limit_label": "Apply artifact substats:",
-    "settings.community_limits_hint": "Defines how many top community suggestions are applied (sets/mainstats 1-3, artifact substats 1-2).",
+    "settings.community_set_limit_label": "Set combos",
+    "settings.community_mainstat_limit_label": "Mainstats",
+    "settings.community_art_substat_limit_label": "Artifact substats",
+    "settings.community_limits_hint": "How many of the top community suggestions are applied.",
     "settings.community_set_limit_saved": "Community set selection: Top {n}.",
     "settings.community_mainstat_limit_saved": "Community mainstat selection: Top {n}.",
     "settings.community_art_substat_limit_saved": "Community artifact substats: Top {n}.",
-    "settings.top_n_option": "Top {n}",
-    "settings.btn_delete_cloud_data": "Delete All Cloud Data",
+    "settings.btn_delete_cloud_data": "Delete all",
+    "settings.cloud_data": "Cloud data",
     "settings.cloud_delete_unavailable": "Deleting cloud data is available for full licenses only.",
     "settings.cloud_delete_in_progress": "Deleting cloud data…",
     "settings.cloud_delete_success": "Cloud data deleted (learning runs: {learning_runs}, build events: {build_events}).",
@@ -922,27 +897,23 @@ STRINGS: dict[str, str] = {
         "Continue?"
     ),
 
-    "settings.label_language": "Language:",
+    "settings.label_language": "Language",
 
-    "settings.label_theme": "UI Theme:",
-    "settings.extra_info_optin": "Show extra info (progress/debug details)",
+    "settings.extra_info_optin": "Extra info",
+    "settings.extra_info_hint": "Shows progress and debug details.",
     "settings.extra_info_saved_on": "Extra info enabled.",
     "settings.extra_info_saved_off": "Extra info disabled.",
-    "settings.theme_applied": "Theme applied. Some views update on next data load.",
 
-    "settings.btn_reset_presets": "Reset Build Presets",
-    "settings.btn_clear_optimizations": "Clear Saved Optimizations",
-    "settings.btn_clear_teams": "Clear Teams",
-    "settings.broken_set_exclude_label": "Exclude sets for broken slots:",
-    "settings.broken_set_exclude_placeholder": "e.g. Violent, Will",
+    "settings.btn_reset_presets": "Build presets",
+    "settings.btn_clear_optimizations": "Optimizations",
+    "settings.btn_clear_teams": "Teams",
+    "settings.clear_local": "Delete local data",
+    "settings.broken_set_exclude_label": "Exclude sets for broken slots",
     "settings.broken_set_exclude_hint": (
         "If a build uses partial set options (e.g. Swift + broken), these sets are blocked "
         "for broken slots so they remain available for other builds."
     ),
     "settings.broken_set_exclude_saved": "Broken-slot excluded sets saved: {sets}",
-    "settings.broken_set_exclude_saved_with_unknown": (
-        "Saved. Unknown set tokens ignored: {unknown}"
-    ),
     "settings.confirm_reset_presets": "Really reset all build presets to defaults?",
     "settings.confirm_clear_optimizations": "Really delete all saved optimizations?",
     "settings.confirm_clear_teams": "Really delete all teams?",
@@ -952,16 +923,13 @@ STRINGS: dict[str, str] = {
     "settings.data_cleared": "{name} cleared.",
 
     "settings.btn_check_update": "Check for Updates",
-    "settings.label_version": "Version: {version}",
     "settings.update_checking": "Checking for updates…",
     "settings.update_no_update": "You are on the latest version ({version}).",
     "settings.update_error": "Update check failed.",
 
-    "settings.about_version": "App Version: {version}",
-    "settings.about_license": "License: {type}",
     "settings.about_creator": "Creator: {name}",
-    "settings.about_discord": "Discord: {handle}",
     "settings.btn_open_discord_dm": "Open Discord DM",
+    "settings.contact": "Contact",
     "settings.btn_report_bug": "Report a Bug",
     "settings.bug_report_title": "Report a Bug",
     "settings.bug_report_hint": "Describe the bug (e.g. typo, wrong text, wrong translation):",
@@ -979,7 +947,7 @@ STRINGS: dict[str, str] = {
         "<a href='https://swarfarm.com/api/'>Swarfarm API</a> "
         "(monsters, skills, skill icons)."
     ),
-    "settings.about_data_dir": "Data Directory: {path}",
+    "settings.about_data_dir": "Data directory",
     "settings.about_com2us": (
         "Summoners War, all monsters, icons and game content are property of "
         "<a href='https://www.com2us.com/'>Com2uS</a>. "
