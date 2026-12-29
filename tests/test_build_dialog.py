@@ -160,7 +160,7 @@ def test_community_suggestions_color_only_untouched_builds(tmp_path, monkeypatch
         untouched = dialog._editor_refs(1)
         saved = dialog._editor_refs(2)
         edited = dialog._editor_refs(3)
-        edited.ms2._chips["HP%"].click()
+        edited.ms2.toggle("HP%")
         assert untouched.ms2.checked_values() == []
         ready.set()
         for _ in range(50):
@@ -169,16 +169,16 @@ def test_community_suggestions_color_only_untouched_builds(tmp_path, monkeypatch
                 break
         assert requests == [("siege", [30001, 30003], 6)]
         assert untouched.set1.checked_ids() == [13]
-        assert untouched.set1.property("communitySuggestion")
-        assert untouched.ms2._chips["SPD"].property("communitySuggestion")
+        assert untouched.set1.suggested == {13}
+        assert untouched.ms2.suggested == {"SPD"}
         assert untouched.art_attr_focus.currentData() == "HP"
         assert untouched.art_attr_focus._group.checkedButton().property("communitySuggestion")
         assert saved.set1.checked_ids() == [3]
-        assert not saved.set1.property("communitySuggestion")
+        assert not saved.set1.suggested
         assert edited.ms2.checked_values() == ["HP%"]
-        untouched.ms2._chips["SPD"].click()
-        assert not untouched.ms2._chips["SPD"].property("communitySuggestion")
-        assert untouched.ms4._chips["HP%"].property("communitySuggestion")
+        untouched.ms2.toggle("SPD")
+        assert not untouched.ms2.suggested
+        assert untouched.ms4.suggested == {"HP%"}
     finally:
         ready.set()
         dialog.reject()

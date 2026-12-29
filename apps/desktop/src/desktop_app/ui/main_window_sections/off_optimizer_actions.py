@@ -7,7 +7,7 @@ from typing import Dict, List, Tuple
 
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from desktop_app.domain.optimization_store import SavedOptimization, SavedUnitResult
 from desktop_app.engine.off_optimizer import (
@@ -26,6 +26,7 @@ from desktop_app.ui.dialogs.build_dialog import BuildDialog
 from desktop_app.ui.dpi import dp
 from desktop_app.ui.toast import show_toast
 from desktop_app.ui.widgets import chips
+from desktop_app.ui.widgets.content_tile import ContentTile
 from desktop_app.ui.widgets.unit_slot_card import element_colour
 from desktop_app.ui.main_window_sections import optimizer_context as ctx
 
@@ -34,11 +35,21 @@ def _selection_path(window) -> Path:
     return Path(window.config_dir) / "off_optimizer_selection.json"
 
 
-def _current_pool_mode(window) -> str:
-    combo = getattr(window, "combo_off_optimizer_pool", None)
-    if combo is None:
-        return "siege"
-    return str(combo.currentData() or "siege")
+# Content tiles by group: (key, equipment pool, tile colour). Labels: "off.content_<key>".
+_CONTENT_GROUPS = (
+    ("off.group_arena", (
+        ("arena_off", "arena", "#8a3444"),
+        ("arena_def", "arena", "#8a4310"),
+        ("server_def", "arena", "#15705f"),
+    )),
+    ("off.group_guild", (
+        ("siege_off", "siege", "#86590a"),
+        ("siege_def", "siege", "#6f6408"),
+        ("wgb_off", "wgb", "#2c578c"),
+    )),
+)
+_POOL_BY_CONTENT = {key: pool for _group, tiles in _CONTENT_GROUPS for key, pool, _colour in tiles}
+_DEFAULT_CONTENT = "siege_off"
 
 
 def _team_size(ids: List[int]) -> int:
@@ -80,9 +91,9 @@ def _units_for_action(window) -> List[int]:
     ids = collect_off_optimizer_unit_ids(window)
     if not ids:
         QMessageBox.warning(window, tr("off.title"), tr("off.need_unit"))
-    elif len(ids) >= OFF_OPTIMIZER_MAX_TEAM_SIZE:
+    elif len(ids) >= OFF_OPTIMIZER_MAX_TEAM_SIZE and window.off_pool_mode != "arena":
         # 4-unit offenses only exist in Arena.
-        window.combo_off_optimizer_pool.setCurrentIndex(window.combo_off_optimizer_pool.findData("arena"))
+        set_content(window, "arena_off")
     return ids
 
 
@@ -92,7 +103,7 @@ def _leader_bonus(window, ids: List[int]) -> Dict[int, int]:
         ids,
         leader_uid=int(getattr(window, "off_optimizer_speed_lead_uid", 0) or 0),
         lead_pct_override=int(getattr(window, "off_optimizer_speed_lead_pct", 0) or 0),
-        pool_mode=_current_pool_mode(window),
+        pool_mode=window.off_pool_mode,
     )
 
 
@@ -165,7 +176,7 @@ def _speed_lead_pct_by_uid(window, unit_ids: List[int]) -> Dict[int, int]:
         unit = window.account.units_by_id.get(int(uid))
         if unit is None:
             continue
-        if _current_pool_mode(window) == "arena":
+        if window.off_pool_mode == "arena":
             pct = int(window.monster_db.rta_speed_lead_percent_for(int(unit.unit_master_id or 0)) or 0)
         else:
             pct = int(window.monster_db.speed_lead_percent_for(int(unit.unit_master_id or 0)) or 0)
@@ -178,7 +189,7 @@ def save_state(window) -> None:
     try:
         payload = {
             "unit_ids": collect_off_optimizer_unit_ids(window),
-            "pool_mode": str(window.combo_off_optimizer_pool.currentData() or "siege"),
+            "content": window.off_content,
             "strategy": str(window.combo_off_optimizer_strategy.currentData() or STRATEGY_FIRST_TURN),
             "speed_lead_uid": int(getattr(window, "off_optimizer_speed_lead_uid", 0) or 0),
             "speed_lead_pct": int(getattr(window, "off_optimizer_speed_lead_pct", 0) or 0),
@@ -201,10 +212,9 @@ def restore_state(window) -> None:
             return
         raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
         _set_units(window, [int(uid) for uid in list(raw.get("unit_ids") or [])[:4] if int(uid or 0) > 0])
+        # Files written before the content tiles only know the pool.
         pool = str(raw.get("pool_mode") or "siege")
-        pidx = window.combo_off_optimizer_pool.findData(pool)
-        if pidx >= 0:
-            window.combo_off_optimizer_pool.setCurrentIndex(pidx)
+        set_content(window, str(raw.get("content") or f"{pool}_off"))
         strategy = str(raw.get("strategy") or STRATEGY_FIRST_TURN)
         sidx = window.combo_off_optimizer_strategy.findData(strategy)
         if sidx >= 0:
@@ -230,62 +240,101 @@ def _set_units(window, ids: List[int]) -> None:
             cmb._sync_line_edit_to_current()
 
 
-# In-game attack deck tabs offered here: (deck_type in the export, pool mode, i18n key).
-# 1 and 22 were matched against the game's Arena / Siege deck lists; 2 is the other 3-unit guild list (WGB).
-_DECK_TABS = ((1, "arena", "off.deck_arena"), (22, "siege", "off.deck_siege"), (2, "wgb", "off.deck_wgb"))
+def _content_decks(window, content: str) -> List[Tuple[int, List[int]]]:
+    """(number, unit ids) of the in-game teams saved for one content tile; units no longer owned are left out."""
+    acc = window.account
+    if not acc:
+        return []
+    # deck_type in the export: 1 and 22 were matched against the game's Arena / Siege deck lists;
+    # 2 is the other 3-unit guild list (WGB). The export has no WGB defenses.
+    decks = {
+        "arena_off": lambda: acc.attack_decks.get(1, []),
+        "arena_def": lambda: [(1, acc.arena_def_team())],
+        "server_def": lambda: [(1, acc.server_arena_defense_unit_list)],
+        "siege_off": lambda: acc.attack_decks.get(22, []),
+        "siege_def": lambda: enumerate(acc.siege_def_teams(), start=1),
+        "wgb_off": lambda: acc.attack_decks.get(2, []),
+    }[content]()
+    owned = [(int(seq), [u for u in ids if u in acc.units_by_id]) for seq, ids in decks]
+    return [(seq, ids) for seq, ids in owned if ids]
 
 
 def init_deck_picker(window) -> QWidget:
-    """Category chips plus the saved in-game decks as portrait tiles; a click loads the deck into the slots."""
+    """Content tiles plus the saved in-game teams of the chosen one; a click loads a team into the slots."""
     c = theme.C
     box = QWidget()
     box.setStyleSheet(
-        f"QPushButton#offDeckTile {{ background: transparent; border: 1px solid transparent;"
-        f" border-radius: {dp(18)}px; padding: {dp(2)}px {dp(8)}px {dp(2)}px {dp(6)}px;"
+        f"QLabel#offContentGroup {{ color: {c['text_dim']}; font-size: 10pt; font-weight: 700; }}"
+        f"QFrame#offContentLine {{ background: {c['border']}; }}"
+        f"QPushButton#offDeckTile {{ background: {c['bg_mid']}; border: 1px solid {c['border']};"
+        f" border-radius: {dp(10)}px; padding: {dp(5)}px {dp(10)}px {dp(5)}px {dp(8)}px;"
         f" font-size: 10pt; font-weight: 700; color: {c['text_dim']}; min-height: 0px; }}"
-        f"QPushButton#offDeckTile:hover {{ background: {c['bg_mid']}; border-color: {c['border']}; color: {c['text']}; }}"
+        f"QPushButton#offDeckTile:hover {{ background: {c['bg_card']}; border-color: {c['accent']}; color: {c['text']}; }}"
     )
     lay = QVBoxLayout(box)
     lay.setContentsMargins(0, 0, 0, 0)
-    lay.setSpacing(dp(6))
-    row = QHBoxLayout()
-    row.setSpacing(dp(6))
-    lbl = QLabel(tr("off.decks"))
-    lbl.setStyleSheet(f"color: {c['text_dim']};")
-    row.addWidget(lbl)
-    window.off_deck_tabs = {t: chips.chip(row, tr(key), lambda on, t=t: _on_deck_tab(window, t, on))
-                            for t, _pool, key in _DECK_TABS}
-    row.addStretch(1)
-    lay.addLayout(row)
-    window.off_deck_flow = chips.FlowLayout(spacing=dp(2))
+    lay.setSpacing(dp(10))
+    groups = QHBoxLayout()
+    groups.setSpacing(dp(18))
+    lay.addLayout(groups)
+    window.off_content_tiles = {}
+    for group, tiles in _CONTENT_GROUPS:
+        col = QVBoxLayout()
+        col.setSpacing(dp(6))
+        groups.addLayout(col, len(tiles))
+        head = QHBoxLayout()
+        head.setSpacing(dp(10))
+        col.addLayout(head)
+        lbl = QLabel(tr(group))
+        lbl.setObjectName("offContentGroup")
+        head.addWidget(lbl)
+        line = QFrame()
+        line.setObjectName("offContentLine")
+        line.setFixedHeight(1)
+        head.addWidget(line, 1)
+        row = QHBoxLayout()
+        row.setSpacing(dp(8))
+        col.addLayout(row)
+        for key, _pool, colour in tiles:
+            tile = ContentTile(tr(f"off.content_{key}"), colour)
+            tile.clicked.connect(lambda _on=False, k=key: _on_content_tile(window, k))
+            row.addWidget(tile, 1)
+            window.off_content_tiles[key] = tile
+    window.off_decks_open = False
+    window.off_deck_flow = chips.FlowLayout(spacing=dp(8))
     lay.addLayout(window.off_deck_flow)
+    set_content(window, _DEFAULT_CONTENT)
     return box
 
 
-def _on_deck_tab(window, deck_type: int, on: bool) -> None:
-    if on:  # one deck list at a time; clicking the open tab again closes it
-        chips.uncheck_all(b for t, b in window.off_deck_tabs.items() if t != deck_type)
+def set_content(window, content: str) -> None:
+    """Choose the content tile; it decides which equipment and leader skills count."""
+    window.off_content = content if content in _POOL_BY_CONTENT else _DEFAULT_CONTENT
+    window.off_pool_mode = _POOL_BY_CONTENT[window.off_content]
+    for key, tile in window.off_content_tiles.items():
+        tile.setChecked(key == window.off_content)
+
+
+def _on_content_tile(window, content: str) -> None:
+    window.off_decks_open = content != window.off_content or not window.off_decks_open
+    set_content(window, content)
     refresh_decks(window)
 
 
 def refresh_decks(window) -> None:
-    flow = getattr(window, "off_deck_flow", None)
-    if flow is None:
-        return
+    for key, tile in window.off_content_tiles.items():
+        tile.set_count(len(_content_decks(window, key)))
+    flow = window.off_deck_flow
     while flow.count():
-        item = flow.takeAt(0)
-        if item.widget():
-            item.widget().deleteLater()
-    active = next((t for t, b in window.off_deck_tabs.items() if b.isChecked()), 0)
-    if not active:
+        old = flow.takeAt(0).widget()
+        old.hide()
+        old.deleteLater()
+    if not window.off_decks_open:
         return
-    acc = window.account
-    decks = [(seq, [u for u in ids if u in acc.units_by_id]) for seq, ids in acc.attack_decks.get(active, [])] if acc else []
-    decks = [(seq, ids) for seq, ids in decks if ids]
+    decks = _content_decks(window, window.off_content)
     if not decks:
         flow.addWidget(QLabel(tr("off.decks_empty")))
         return
-    pool = next(p for t, p, _key in _DECK_TABS if t == active)
     for seq, ids in decks:
         btn = QPushButton(str(seq))
         btn.setObjectName("offDeckTile")
@@ -293,14 +342,16 @@ def refresh_decks(window) -> None:
         icon, size = _deck_icon(window, ids)
         btn.setIcon(icon)
         btn.setIconSize(size)
-        btn.setToolTip(", ".join(_short_name(window, u) for u in ids))
-        btn.clicked.connect(lambda _c=False, s=seq, i=ids: _load_deck(window, s, i, pool))
+        names = ", ".join(_short_name(window, u) for u in ids)
+        btn.setToolTip(names)
+        btn.setAccessibleName(f"{seq}: {names}")
+        btn.clicked.connect(lambda _c=False, s=seq, i=ids: _load_deck(window, s, i))
         flow.addWidget(btn)
 
 
 def _deck_icon(window, ids: List[int]) -> Tuple[QIcon, QSize]:
     """Overlapping round portraits (avatar stack); the background-coloured ring separates them."""
-    px, step = dp(30), dp(23)
+    px, step = dp(38), dp(31)
     width = px + (len(ids) - 1) * step
     pix = QPixmap(width * 2, px * 2)
     pix.setDevicePixelRatio(2.0)
@@ -325,14 +376,11 @@ def _deck_icon(window, ids: List[int]) -> Tuple[QIcon, QSize]:
     return QIcon(pix), QSize(width, px)
 
 
-def _load_deck(window, seq: int, ids: List[int], pool: str) -> None:
+def _load_deck(window, seq: int, ids: List[int]) -> None:
     _set_units(window, ids)
-    pidx = window.combo_off_optimizer_pool.findData(pool)
-    if pidx >= 0:
-        window.combo_off_optimizer_pool.setCurrentIndex(pidx)
     window.lbl_off_optimizer_validate.setText(
         tr("off.deck_loaded", n=seq, names=", ".join(_short_name(window, u) for u in ids)))
-    chips.uncheck_all(window.off_deck_tabs.values())  # fold the list away so the results get the room
+    window.off_decks_open = False  # fold the list away so the results get the room
     refresh_decks(window)
 
 
@@ -366,7 +414,7 @@ def on_edit_presets(window) -> None:
         order_speed_lead_pct_by_unit=speed_lead_pct_by_uid,
         order_speed_lead_pct_by_team=[int(getattr(window, "off_optimizer_speed_lead_pct", 0) or 0)],
         skill_icon_path=lambda name: window.monster_db.asset_path(Path("skills") / name, window.assets_dir),
-        current_rune_mode="arena" if _current_pool_mode(window) == "arena" else "siege",
+        current_rune_mode="arena" if window.off_pool_mode == "arena" else "siege",
     )
     if dlg.exec() != QDialog.Accepted:
         return
@@ -442,7 +490,7 @@ def on_optimize(window) -> None:
             window.presets,
             OffOptimizerRequest(
                 unit_ids=ids,
-                pool_mode=str(window.combo_off_optimizer_pool.currentData() or "siege"),
+                pool_mode=window.off_pool_mode,
                 strategy=strategy,
                 expected_opening_order=order,
                 unit_turn_order={int(uid): idx + 1 for idx, uid in enumerate(order)},
@@ -499,7 +547,7 @@ def on_optimize(window) -> None:
         window.account,
         window.monster_db,
         window.assets_dir,
-        rune_mode="arena" if _current_pool_mode(window) == "arena" else "siege",
+        rune_mode="arena" if window.off_pool_mode == "arena" else "siege",
     )
     if results:
         window._show_optimize_results(

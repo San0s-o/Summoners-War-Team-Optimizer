@@ -4,8 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, TYPE_CHECKING
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QButtonGroup,
@@ -19,7 +18,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSlider,
     QSpinBox,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -38,6 +36,7 @@ from desktop_app.ui import theme as _theme
 from desktop_app.ui.rune_optimization_widget import _main_label
 from desktop_app.ui.siege_cards_widget import _rune_set_icon_cached
 from desktop_app.ui.widgets import chips
+from desktop_app.ui.widgets.picker_field import PickerField
 from desktop_app.ui.widgets.selection_combos import _NoScrollComboBox
 
 if TYPE_CHECKING:
@@ -97,31 +96,28 @@ def set_art_sub_combo_value(cmb: QComboBox, effect_id: int) -> None:
 # Pickers
 # ----------------------------------------------------------------------
 
-class SetPicker(QPushButton):
-    """Rune set field: shows the chosen set icons, click opens a grid of all sets.
+# In-game order: 4-sets first, then 2-sets.
+_SET_GROUPS = (
+    (5, 8, 3, 13, 10, 11),
+    (4, 19, 15, 16, 14, 17, 18, 1, 24, 7, 2, 6, 21, 22, 23, 20),
+)
 
-    Multi-select; once a set is picked only sets of the same size (2/4) stay selectable.
-    """
 
-    selection_changed = Signal()
+class SetPicker(PickerField):
+    """Rune sets of one set slot; once a set is picked only sets of the same size (2/4) stay selectable."""
+
     EXCLUDED_SET_IDS = {25}  # Intangible is handled automatically by the optimizer.
 
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setObjectName("setPickerField")
-        self.setFixedWidth(dp(210))
-        self._ids: set[int] = set()
+    def __init__(self, title: str, parent: QWidget | None = None):
         self._enforced_size: int | None = None
-        self._popup: QFrame | None = None
-        self._buttons: Dict[int, QToolButton] = {}
-        self.clicked.connect(self._open_popup)
-        self._refresh()
+        super().__init__(title, _SET_GROUPS, SET_NAMES.__getitem__,
+                         icon=lambda sid: _rune_set_icon_cached(_ASSETS, sid), parent=parent)
 
     def checked_ids(self) -> List[int]:
-        return sorted(self._ids)
+        return sorted(self.checked)
 
     def checked_sizes(self) -> set[int]:
-        return {int(SET_SIZES.get(s, 2)) for s in self._ids}
+        return {int(SET_SIZES.get(s, 2)) for s in self.checked}
 
     def selected_size(self) -> int | None:
         sizes = self.checked_sizes()
@@ -130,151 +126,40 @@ class SetPicker(QPushButton):
     def set_enforced_size(self, size: int | None) -> None:
         self._enforced_size = int(size) if size in (2, 4) else None
         if self._enforced_size:
-            self._ids = {s for s in self._ids if SET_SIZES.get(s, 2) == self._enforced_size}
+            self.checked = {s for s in self.checked if SET_SIZES.get(s, 2) == self._enforced_size}
         self._refresh()
 
     def clear_checked(self) -> None:
         self.set_checked_ids([])
 
     def set_checked_ids(self, set_ids: List[int]) -> None:
-        mark_community_suggestion(self, False)
-        ids = [int(x) for x in (set_ids or []) if int(x) in SET_NAMES and int(x) not in self.EXCLUDED_SET_IDS]
+        ids = [int(x) for x in (set_ids or []) if int(x) in self._keys]
         size = self._enforced_size or (int(SET_SIZES.get(ids[0], 2)) if ids else None)
-        self._ids = {s for s in ids if SET_SIZES.get(s, 2) == size}
-        self._refresh()
+        self.set_checked(s for s in ids if SET_SIZES.get(s, 2) == size)
 
-    def _toggle(self, set_id: int, on: bool) -> None:
-        mark_community_suggestion(self, False)
-        self._ids = self._ids | {set_id} if on else self._ids - {set_id}
-        self._refresh()
-        self.selection_changed.emit()
-
-    def _refresh(self) -> None:
-        ids = self.checked_ids()
-        self.setText(", ".join(SET_NAMES[s] for s in ids) if 0 < len(ids) <= 2 else ("" if ids else tr("ui.any")))
-        if ids:
-            px, gap = dp(20), dp(3)
-            width = len(ids) * px + (len(ids) - 1) * gap
-            dpr = self.devicePixelRatioF()
-            pix = QPixmap(int(width * dpr), int(px * dpr))
-            pix.setDevicePixelRatio(dpr)
-            pix.fill(Qt.transparent)
-            painter = QPainter(pix)
-            for i, sid in enumerate(ids):
-                _rune_set_icon_cached(_ASSETS, sid).paint(painter, QRect(i * (px + gap), 0, px, px))
-            painter.end()
-            self.setIcon(QIcon(pix))
-            self.setIconSize(QSize(width, px))
-        else:
-            self.setIcon(QIcon())
-        eff = self._enforced_size or self.selected_size()
-        for sid, btn in self._buttons.items():
-            btn.blockSignals(True)
-            btn.setChecked(sid in self._ids)
-            btn.blockSignals(False)
-            btn.setEnabled(eff is None or SET_SIZES.get(sid, 2) == eff)
-
-    def _build_popup(self) -> QFrame:
-        c = _theme.C
-        popup = QFrame(self, Qt.Popup)
-        popup.setObjectName("setPickerPopup")
-        lay = QVBoxLayout(popup)
-        lay.setContentsMargins(dp(10), dp(8), dp(10), dp(10))
-        lay.setSpacing(dp(4))
-        for size in (4, 2):
-            lay.addWidget(QLabel(tr("build.sets_4" if size == 4 else "build.sets_2")))
-            grid = QGridLayout()
-            grid.setSpacing(dp(4))
-            ids = [s for s in sorted(SET_NAMES) if s not in self.EXCLUDED_SET_IDS and SET_SIZES.get(s, 2) == size]
-            for i, sid in enumerate(ids):
-                btn = QToolButton()
-                btn.setCheckable(True)
-                btn.setIcon(_rune_set_icon_cached(_ASSETS, sid))
-                btn.setIconSize(QSize(dp(30), dp(30)))
-                btn.setText(SET_NAMES[sid])
-                btn.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-                btn.setFixedWidth(dp(116))
-                btn.setCursor(Qt.PointingHandCursor)
-                btn.toggled.connect(lambda on, s=sid: self._toggle(s, on))
-                grid.addWidget(btn, i // 6, i % 6)
-                self._buttons[sid] = btn
-            lay.addLayout(grid)
-        popup.setStyleSheet(
-            f"""
-            QFrame#setPickerPopup {{ background: {c['popup_bg']}; border: 1px solid {c['border']}; }}
-            QLabel {{ color: {c['text_dim']}; font-weight: 600; padding-top: {dp(4)}px; }}
-            QToolButton {{
-                background: transparent; color: {c['text_dim']};
-                border: 1px solid transparent; border-radius: {dp(8)}px; padding: {dp(4)}px;
-            }}
-            QToolButton:hover {{ background: {c['bg_mid']}; color: {c['text']}; }}
-            QToolButton:checked {{ background: {c['highlight_bg']}; color: {c['accent']}; border-color: {c['accent']}; }}
-            QToolButton:disabled {{ color: {c['text_disabled']}; }}
-            """
-        )
-        return popup
-
-    def _open_popup(self) -> None:
-        if self._popup is None:
-            self._popup = self._build_popup()
-            self._refresh()
-        self._popup.adjustSize()
-        pos = self.mapToGlobal(QPoint(0, self.height() + dp(4)))
-        screen = self.screen().availableGeometry()
-        pos.setX(max(screen.left(), min(pos.x(), screen.right() - self._popup.width())))
-        if pos.y() + self._popup.height() > screen.bottom():
-            pos.setY(self.mapToGlobal(QPoint(0, 0)).y() - self._popup.height() - dp(4))
-        self._popup.move(pos)
-        self._popup.show()
+    def _selectable(self, key: int) -> bool:
+        size = self._enforced_size or self.selected_size()
+        return size is None or SET_SIZES.get(key, 2) == size
 
 
-class MainstatChips(QWidget):
-    """Allowed mainstats of one rune slot as toggle chips; none selected = any."""
+class MainstatPicker(PickerField):
+    """Allowed mainstats of one rune slot."""
 
     def __init__(self, slot: int, parent: QWidget | None = None):
-        super().__init__(parent)
-        flow = chips.FlowLayout(self, spacing=dp(4))
-        self._any = chips.chip(flow, tr("ui.any"), self._on_any)
-        self._chips: Dict[str, QPushButton] = {}
-        for key in _SLOT_MAINS[slot] + ["HP%", "ATK%", "DEF%"]:
-            self._chips[key] = chips.chip(flow, _main_label(key), lambda _, k=key: self._on_edit(k))
-        chips.divider(flow)
-        for key in ("HP", "ATK", "DEF"):
-            self._chips[key] = chips.chip(flow, _main_label(key), lambda _, k=key: self._on_edit(k))
-            self._chips[key].setToolTip(tr("build.flat_main"))
-        self._sync()
+        flat = ("HP", "ATK", "DEF")
+        super().__init__(
+            tr("build.slot", n=slot),
+            (_SLOT_MAINS[slot] + ["HP%", "ATK%", "DEF%"], flat),
+            lambda key: _main_label(key) + ("+" if key in flat else ""),
+            tooltip=lambda key: tr("build.flat_main") if key in flat else "",
+            parent=parent,
+        )
 
     def checked_values(self) -> List[str]:
-        return [k for k in MAINSTAT_KEYS if k in self._chips and self._chips[k].isChecked()]
+        return [k for k in MAINSTAT_KEYS if k in self.checked]
 
     def set_checked_values(self, values: List[str]) -> None:
-        wanted = {str(v) for v in (values or [])}
-        for key, btn in self._chips.items():
-            mark_community_suggestion(btn, False)
-            btn.blockSignals(True)
-            btn.setChecked(key in wanted)
-            btn.blockSignals(False)
-        self._sync()
-
-    def mark_community_suggestions(self) -> None:
-        for btn in self._chips.values():
-            mark_community_suggestion(btn, btn.isChecked())
-
-    def _on_edit(self, key: str) -> None:
-        mark_community_suggestion(self._chips[key], False)
-        self._sync()
-
-    def _on_any(self, on: bool) -> None:
-        if on:
-            chips.uncheck_all(self._chips.values())
-            for btn in self._chips.values():
-                mark_community_suggestion(btn, False)
-        self._sync()
-
-    def _sync(self, *_args) -> None:
-        self._any.blockSignals(True)
-        self._any.setChecked(not self.checked_values())
-        self._any.blockSignals(False)
+        self.set_checked(str(v) for v in (values or []))
 
 
 class SegmentedChoice(QWidget):
@@ -559,7 +444,7 @@ class UnitBuildEditorWidget(QScrollArea):
         content_layout.setSpacing(dp(10))
 
         # ---- Rune sets ----
-        set_pickers = [SetPicker(), SetPicker(), SetPicker()]
+        set_pickers = [SetPicker(tr(f"header.set{n}")) for n in (1, 2, 3)]
         for picker, tip in zip(set_pickers, ("tooltip.set_multi", "tooltip.set_multi", "tooltip.set3")):
             picker.setToolTip(tr(tip))
             picker.selection_changed.connect(lambda: self.set_constraints_changed.emit(uid))
@@ -567,7 +452,7 @@ class UnitBuildEditorWidget(QScrollArea):
             picker.set_checked_ids(ids)
 
         # ---- Mainstats ----
-        mains = {slot: MainstatChips(slot) for slot in (2, 4, 6)}
+        mains = {slot: MainstatPicker(slot) for slot in (2, 4, 6)}
         for slot, widget in mains.items():
             if (build.mainstats or {}).get(slot):
                 widget.set_checked_values([str(x) for x in build.mainstats[slot]])
@@ -680,17 +565,15 @@ class UnitBuildEditorWidget(QScrollArea):
         ]
         runes_card, runes_lay = _card(tr("group.build_runes"), *rune_actions)
         runes_grid = QGridLayout()
-        runes_grid.setHorizontalSpacing(dp(10))
+        runes_grid.setHorizontalSpacing(dp(22))
         runes_grid.setVerticalSpacing(dp(8))
-        runes_grid.addWidget(_sub_head(tr("group.build_rune_sets")), 0, 0, 1, 2)
-        runes_grid.addWidget(_sub_head(tr("group.build_mainstats")), 0, 3, 1, 2)
+        runes_grid.addWidget(_sub_head(tr("group.build_rune_sets")), 0, 0)
+        runes_grid.addWidget(_sub_head(tr("group.build_mainstats")), 0, 1)
         for row, (picker, slot) in enumerate(zip(set_pickers, (2, 4, 6)), start=1):
-            runes_grid.addWidget(QLabel(tr(f"header.set{row}")), row, 0)
-            runes_grid.addWidget(picker, row, 1)
-            runes_grid.addWidget(QLabel(tr("build.slot", n=slot)), row, 3)
-            runes_grid.addWidget(mains[slot], row, 4)
-        runes_grid.setColumnMinimumWidth(2, dp(12))
-        runes_grid.setColumnStretch(4, 1)
+            runes_grid.addWidget(picker, row, 0, Qt.AlignTop)
+            runes_grid.addWidget(mains[slot], row, 1, Qt.AlignTop)
+        runes_grid.setColumnStretch(0, 1)
+        runes_grid.setColumnStretch(1, 1)
         runes_lay.addLayout(runes_grid)
         community_status_lbl = QLabel(community_status_text)
         community_status_lbl.setObjectName("editorDim")
@@ -766,17 +649,6 @@ class UnitBuildEditorWidget(QScrollArea):
                 padding: {dp(3)}px {dp(7)}px {dp(3)}px {dp(5)}px;
             }}
             QLabel#editorStatName {{ color: {c['text']}; font-weight: 600; }}
-            QPushButton#setPickerField {{
-                text-align: left;
-                background: {c['bg_input']};
-                border: 1px solid {c['border']};
-                border-radius: {dp(8)}px;
-                padding: {dp(5)}px {dp(10)}px;
-                min-height: {dp(24)}px;
-            }}
-            QPushButton#setPickerField:hover {{ border-color: {c['border_hover']}; }}
-            QPushButton#setPickerField:disabled {{ color: {c['text_disabled']}; }}
-            QPushButton#setPickerField[communitySuggestion="true"],
             QPushButton[chip="true"][communitySuggestion="true"]:checked,
             QComboBox[communitySuggestion="true"] {{
                 color: {c['purple']}; border: 1px solid {c['purple']};

@@ -34,6 +34,12 @@ def _safe_int(x: Any, default: int = 0) -> int:
         return default
 
 
+def _unit_ids_by_position(rows: Any) -> List[int]:
+    """Unit ids of [{"unit_id", "pos_id"}, ...] in slot order."""
+    placed = [row for row in (rows or []) if isinstance(row, dict) and _safe_int(row.get("unit_id")) > 0]
+    return [_safe_int(row["unit_id"]) for row in sorted(placed, key=lambda row: _safe_int(row.get("pos_id"), 999))]
+
+
 def _safe_float(x: Any, default: float = 0.0) -> float:
     try:
         if isinstance(x, str):
@@ -566,17 +572,11 @@ def _normalize_account_data(data: Dict[str, Any]) -> AccountData:
         for x in ((data.get("defense_deck_info") or {}).get("unit_id_list") or [])
         if _safe_int(x) > 0
     ]
-    arena_def_from_server: List[int] = []
-    for row in sorted(
-        (data.get("server_arena_defense_unit_list") or []),
-        key=lambda x: _safe_int((x or {}).get("pos_id"), 999),
-    ):
-        if not isinstance(row, dict):
-            continue
-        uid = _safe_int(row.get("unit_id"))
-        if uid > 0:
-            arena_def_from_server.append(uid)
+    arena_def_from_server = _unit_ids_by_position(data.get("server_arena_defense_unit_list"))
     acc.arena_defense_unit_list = (arena_def_from_deck or arena_def_from_server)[:4]
+    acc.server_arena_defense_unit_list = _unit_ids_by_position(
+        (data.get("server_arena_defense_deck_info") or {}).get("unit_id_list")
+    )[:4]
 
     # Classic Arena deck presets (deck_type=1, 4 units)
     arena_deck_teams: List[List[int]] = []

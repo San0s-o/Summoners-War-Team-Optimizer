@@ -537,10 +537,6 @@ def init_off_optimizer_builder_ui(window) -> None:
     window.btn_optimize_off_optimizer.clicked.connect(lambda: _off_on_optimize(window))
     btn_row.addWidget(window.btn_optimize_off_optimizer)
 
-    window.combo_off_optimizer_pool = QComboBox()
-    window.combo_off_optimizer_pool.addItem("Siege", "siege")
-    window.combo_off_optimizer_pool.addItem("WGB", "wgb")
-    window.combo_off_optimizer_pool.addItem("Arena", "arena")
     window.combo_off_optimizer_strategy = QComboBox()
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_first_turn"), "first_turn")
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_boosted"), "boosted_damage")
@@ -555,13 +551,12 @@ def init_off_optimizer_builder_ui(window) -> None:
     window.combo_quality_profile_off_optimizer.setCurrentIndex(idx_gpu if idx_gpu >= 0 else 0)
     window.combo_quality_profile_off_optimizer.currentIndexChanged.connect(window._sync_worker_controls)
     v.insertWidget(0, _make_settings_frame(
-        tr("off.label_pool"), window.combo_off_optimizer_pool,
         tr("off.label_strategy"), window.combo_off_optimizer_strategy,
         tr("label.mode"), window.combo_quality_profile_off_optimizer,
         window.lbl_off_optimizer_workers, window.combo_workers_off_optimizer,
     ), 0, Qt.AlignLeft)
     from desktop_app.ui.main_window_sections.off_optimizer_actions import init_deck_picker
-    v.insertWidget(1, init_deck_picker(window))
+    v.insertWidget(0, init_deck_picker(window))
     window._sync_worker_controls()
 
     btn_row.addStretch(1)

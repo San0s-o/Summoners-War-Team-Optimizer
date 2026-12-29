@@ -31,8 +31,7 @@ def show_optimize_results(
     rune_lookup: Dict[int, Rune] = {r.rune_id: r for r in window.account.runes}
     artifact_lookup: Dict[int, Artifact] = {int(a.artifact_id): a for a in window.account.artifacts}
     deck_mode = "siege" if mode in ("siege", "guild", "wgb", "off_optimizer") else str(mode or "")
-    off_pool = getattr(window, "combo_off_optimizer_pool", None)
-    if mode == "off_optimizer" and off_pool is not None and str(off_pool.currentData() or "").strip().lower() == "arena":
+    if mode == "off_optimizer" and window.off_pool_mode == "arena":
         deck_mode = "arena"
     # rune_id -> unit currently wearing it in this mode's deck ("aktuell auf ..." in the result cards)
     mode_rune_owner: Dict[int, int] = {

@@ -253,9 +253,7 @@ def team_leader_skill(window, team_unit_ids: List[int]):
                 lead_unit = window.account.units_by_id.get(int(lead_uid))
                 if lead_unit is not None:
                     ls = window.monster_db.leader_skill_for(int(lead_unit.unit_master_id))
-                    combo = getattr(window, "combo_off_optimizer_pool", None)
-                    pool = str(combo.currentData() or "siege") if combo is not None else "siege"
-                    if ls and str(ls.stat).strip().upper() == "SPD%" and str(ls.area).strip() in lead_areas_for_pool(pool):
+                    if ls and str(ls.stat).strip().upper() == "SPD%" and str(ls.area).strip() in lead_areas_for_pool(window.off_pool_mode):
                         lead_pct = int(ls.amount or 0)
             if lead_pct > 0:
                 return SimpleNamespace(stat="SPD%", amount=int(lead_pct), area="Arena", element="")

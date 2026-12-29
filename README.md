@@ -90,8 +90,8 @@ Wechsle zum **Builder**-Unter-Tab des gewünschten Modus:
 - **Aktuelle RTA Monster übernehmen** – lädt die Ingame-Aufstellung
 
 **Off-Optimierer** (`Off-Optimierer → Builder`)
-- Wähle die Angriffsmonster und den Ausrüstungspool. Vier Monster wählen automatisch den Arena-Pool.
-- Unter **Ingame-Decks** kannst du ein gespeichertes Deck aus Arena, Belagerung oder WGK laden, sofern es im Export enthalten ist.
+- Wähle eine Kachel: Arena Offense, Arena Defense, Interserver-Arena, Siege Offense, Siege Defense oder WGB Offense. Sie legt fest, welche Ausrüstung und Leader-Skills zählen. Vier Monster wählen automatisch eine Arena-Kachel.
+- Darunter erscheinen deine Ingame-Teams aus dem Export. Ein Klick lädt ein Team in die Slots; alternativ suchst du die Monster dort selbst.
 - Mit **Optimieren** startest du direkt. Wenn ein Monster mit den gewählten Vorgaben nicht gebaut werden kann, zeigt das Ergebnis den Grund.
 - Die Simulation zeigt die ersten Züge. Gespeicherte Ergebnisse findest du unter **Gespeichert**.
 

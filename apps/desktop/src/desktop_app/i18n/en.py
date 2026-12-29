@@ -165,8 +165,6 @@ STRINGS: dict[str, str] = {
     "group.build_runes": "Runes",
     "group.build_stat_targets": "Stat targets",
     "build.stat_targets_hint": "Min = total value on the monster profile (base + runes + relic, without leader skill and totem). Priority weights the stat in the optimizer (0 = ignore, 0.5 = normal, 1 = double).",
-    "build.sets_4": "4-sets",
-    "build.sets_2": "2-sets",
     "build.load": "Load",
     "build.save": "Save",
     "build.community": "Community trend",
@@ -401,14 +399,20 @@ STRINGS: dict[str, str] = {
     "off.title": "Off Optimizer",
     "off.builds_title": "Build Settings · Off Optimizer",
     "off.ready": "Ready. Pick monsters → Build Settings → Optimize.",
-    "off.decks": "In-game decks:",
-    "off.deck_arena": "Arena",
-    "off.deck_siege": "Siege",
-    "off.deck_wgb": "WGB",
-    "off.decks_empty": "No saved decks in the import.",
+    "off.group_arena": "ARENA",
+    "off.group_guild": "GUILD",
+    "off.content_arena_off": "Arena Offense",
+    "off.content_arena_def": "Arena Defense",
+    "off.content_server_def": "Interserver Arena",
+    "off.content_siege_off": "Siege Offense",
+    "off.content_siege_def": "Siege Defense",
+    "off.content_wgb_off": "WGB Offense",
+    "off.teams": "{n} teams",
+    "off.teams_one": "1 team",
+    "off.teams_none": "No teams",
+    "off.decks_empty": "No saved teams in the import. Pick the monsters below yourself.",
     "off.deck_loaded": "Deck {n} loaded: {names}",
     "off.need_unit": "Off Optimizer: please select at least one monster.",
-    "off.label_pool": "Pool",
     "off.label_strategy": "Strategy",
     "off.strategy_first_turn": "First Turn / Speed Tune",
     "off.strategy_boosted": "Boosted Damage",
@@ -477,6 +481,8 @@ STRINGS: dict[str, str] = {
     "ui.slot": "Slot",
     "ui.main": "Main",
     "ui.any": "Any",
+    "picker.clear": "Clear selection",
+    "picker.remove": "Remove {name}",
     "ui.prefix": "Prefix",
     "ui.subs": "Subs",
     "ui.rolls": "Rolls {n}",
@@ -587,7 +593,7 @@ STRINGS: dict[str, str] = {
         "<td style='padding:4px 10px;'>up to 25 monsters</td>"
         "<td style='padding:4px 10px; color:#8b9aa6;'>Current · Builder · Saved</td></tr>"
         "<tr bgcolor='#1a2229'><td style='padding:4px 10px; font-weight:bold;'>Off optimizer</td>"
-        "<td style='padding:4px 10px;'>offense teams for Siege, WGB and Arena</td>"
+        "<td style='padding:4px 10px;'>single teams for Arena, Siege and WGB</td>"
         "<td style='padding:4px 10px; color:#8b9aa6;'>Builder · Saved</td></tr></table>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>1 · Import your account</h3><p>Use <b>Import JSON</b>"
         " to load your SWEX export. For automatic imports, enable <b>SWTOAutoImport</b> in SWEX and log in to the game"
@@ -600,8 +606,9 @@ STRINGS: dict[str, str] = {
         " shows your in-game RTA picks with a switchable SPD lead.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>3 · Teams in the builder</h3><p>"
         "Build teams in the <b>Builder</b> or load your in-game setup with <b>Load current …</b>"
-        ". For RTA, use <b>Add</b> and drag &amp; drop the numbered cards to set the turn order. The <b>Off Optimizer</b> can"
-        " load saved <b>In-game Decks</b> from Arena, Siege and WGB when they are included in the export.</p>"
+        ". For RTA, use <b>Add</b> and drag &amp; drop the numbered cards to set the turn order. In the <b>Off Optimizer</b>, choose"
+        " a tile (e.g. <b>Siege Offense</b>) and click your in-game team. The tile also decides which equipment and"
+        " leader skills count.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>4 · Build Settings</h3><p>You can set the following for each monster:</p>"
         "<p>For monsters without your own preferences, SWTO loads suggestions in the background."
         " Purple chips and fields show which suggestions were applied.</p><ul><li><b>Sets</b>"

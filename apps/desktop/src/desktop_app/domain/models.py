@@ -149,6 +149,8 @@ class AccountData:
     rta_favorite_unit_ids: List[int] = field(default_factory=list)
     # Saved in-game attack decks: deck_type (1 Arena, 22 Siege, 2 WGB, ...) -> [(deck number, unit ids)]
     attack_decks: Dict[int, List[Tuple[int, List[int]]]] = field(default_factory=dict)
+    # Interserver Arena defense, separate from the classic arena_defense_unit_list
+    server_arena_defense_unit_list: List[int] = field(default_factory=list)
     # Siege/Guild artifact equipment: unit_id -> [artifact_id, ...]
     guild_artifact_equip: Dict[int, List[int]] = field(default_factory=dict)
     # Classic Arena artifact equipment: unit_id -> [artifact_id, ...]

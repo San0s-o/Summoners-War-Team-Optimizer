@@ -165,8 +165,6 @@ STRINGS: dict[str, str] = {
     "group.build_runes": "Runen",
     "group.build_stat_targets": "Stat-Vorgaben",
     "build.stat_targets_hint": "Min = Gesamtwert im Monsterprofil (Basis + Runen + Relikt, ohne Leader-Skill und Totem). Priorität gewichtet den Stat im Optimierer (0 = egal, 0.5 = normal, 1 = doppelt).",
-    "build.sets_4": "4er-Sets",
-    "build.sets_2": "2er-Sets",
     "build.load": "Laden",
     "build.save": "Speichern",
     "build.community": "Community-Trend",
@@ -401,14 +399,20 @@ STRINGS: dict[str, str] = {
     "off.title": "Off-Optimierer",
     "off.builds_title": "Build-Einstellungen · Off-Optimierer",
     "off.ready": "Bereit. Monster wählen → Build-Einstellungen → Optimieren.",
-    "off.decks": "Ingame-Decks:",
-    "off.deck_arena": "Arena",
-    "off.deck_siege": "Belagerung",
-    "off.deck_wgb": "WGK",
-    "off.decks_empty": "Keine gespeicherten Decks im Import.",
+    "off.group_arena": "ARENA",
+    "off.group_guild": "GILDE",
+    "off.content_arena_off": "Arena Offense",
+    "off.content_arena_def": "Arena Defense",
+    "off.content_server_def": "Interserver-Arena",
+    "off.content_siege_off": "Siege Offense",
+    "off.content_siege_def": "Siege Defense",
+    "off.content_wgb_off": "WGB Offense",
+    "off.teams": "{n} Teams",
+    "off.teams_one": "1 Team",
+    "off.teams_none": "Keine Teams",
+    "off.decks_empty": "Keine gespeicherten Teams im Import. Monster unten selbst wählen.",
     "off.deck_loaded": "Deck {n} geladen: {names}",
     "off.need_unit": "Off-Optimierer: Bitte mindestens ein Monster auswählen.",
-    "off.label_pool": "Pool",
     "off.label_strategy": "Strategie",
     "off.strategy_first_turn": "First Turn / Speed Tune",
     "off.strategy_boosted": "Boosted Damage",
@@ -481,6 +485,8 @@ STRINGS: dict[str, str] = {
     "ui.slot": "Slot",
     "ui.main": "Main",
     "ui.any": "Beliebig",
+    "picker.clear": "Auswahl leeren",
+    "picker.remove": "{name} entfernen",
     "ui.prefix": "Prefix",
     "ui.subs": "Subs",
     "ui.rolls": "Rolls {n}",
@@ -591,7 +597,7 @@ STRINGS: dict[str, str] = {
         "<td style='padding:4px 10px;'>bis zu 25 Monster</td>"
         "<td style='padding:4px 10px; color:#8b9aa6;'>Aktuell · Builder · Gespeichert</td></tr>"
         "<tr bgcolor='#1a2229'><td style='padding:4px 10px; font-weight:bold;'>Off-Optimierer</td>"
-        "<td style='padding:4px 10px;'>Angriffsteams für Belagerung, WGK und Arena</td>"
+        "<td style='padding:4px 10px;'>einzelne Teams für Arena, Siege und WGB</td>"
         "<td style='padding:4px 10px; color:#8b9aa6;'>Builder · Gespeichert</td></tr></table>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>1 · Account importieren</h3><p>Mit <b>JSON importieren</b>"
         " lädst du deinen SWEX-Export. Für den automatischen Import aktiviere <b>SWTOAutoImport</b>"
@@ -605,8 +611,9 @@ STRINGS: dict[str, str] = {
         "<h3 style='color:#76d4c3; margin-top:14px;'>3 · Teams im Builder</h3><p>Im <b>Builder</b>"
         " Teams zusammenstellen oder mit <b>Aktuelle … übernehmen</b>"
         " die Ingame-Aufstellung laden. Bei RTA Monster per <b>Hinzufügen</b>"
-        " und ändere die Zugreihenfolge der nummerierten Karten per Drag &amp; Drop. Im <b>Off-Optimierer</b> kannst du"
-        " gespeicherte <b>Ingame-Decks</b> aus Arena, Belagerung und WGK übernehmen, wenn sie im Export enthalten sind.</p>"
+        " und ändere die Zugreihenfolge der nummerierten Karten per Drag &amp; Drop. Im <b>Off-Optimierer</b> wählst du"
+        " eine Kachel (z. B. <b>Siege Offense</b>) und klickst dein Ingame-Team an. Die Kachel legt auch fest, welche"
+        " Ausrüstung und welche Leader Skills zählen.</p>"
         "<h3 style='color:#76d4c3; margin-top:14px;'>"
         "4 · Build-Einstellungen</h3><p>Ohne eigene Vorgaben lädt SWTO Vorschläge im Hintergrund. Violette Chips"
         " und Auswahlfelder zeigen übernommene Vorschläge an.</p><ul><li><b>Sets</b>"

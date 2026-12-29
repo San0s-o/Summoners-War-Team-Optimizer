@@ -1040,7 +1040,7 @@ class BuildDialog(QDialog):
         self._sync_set_combo_constraints_for_unit(int(uid))
         for picker, set_ids in ((refs.set1, slot1_ids), (refs.set2, slot2_ids), (refs.set3, slot3_ids)):
             if set_ids and picker.checked_ids():
-                mark_community_suggestion(picker, True)
+                picker.mark_community_suggestions()
 
         by_slot = mainstats_from_community_trend(trend, build_trends_mainstat_limit())
         if by_slot.get(2):
@@ -1049,9 +1049,9 @@ class BuildDialog(QDialog):
             refs.ms4.set_checked_values([str(x) for x in list(by_slot.get(4) or [])])
         if by_slot.get(6):
             refs.ms6.set_checked_values([str(x) for x in list(by_slot.get(6) or [])])
-        for slot, chips in ((2, refs.ms2), (4, refs.ms4), (6, refs.ms6)):
+        for slot, picker in ((2, refs.ms2), (4, refs.ms4), (6, refs.ms6)):
             if by_slot.get(slot):
-                chips.mark_community_suggestions()
+                picker.mark_community_suggestions()
 
         trend_art_focus, trend_art_subs = artifact_prefs_from_trend(trend, build_trends_artifact_substat_limit())
         artifact_signal = self._load_artifact_prefs_into_editor(
