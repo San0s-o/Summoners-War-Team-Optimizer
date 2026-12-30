@@ -556,7 +556,7 @@ class _IndexedLineChartView(QChartView):
         self._popup_layout.addWidget(self._popup_label)
         self.setRenderHint(QPainter.Antialiasing)
         self.setViewportUpdateMode(QChartView.FullViewportUpdate)  # the names follow the lines
-        self.setMinimumHeight(dp(170))
+        self.setMinimumHeight(dp(250))  # flatter ones lose the numbers of their axis
         self.setStyleSheet("background: transparent; border: none;")
         self._reset_zoom()
         self.setMouseTracking(True)
@@ -928,7 +928,7 @@ class OverviewWidget(QWidget):
         self._top_n.currentIndexChanged.connect(lambda _index: self._show_curves())
         self._rune_curves.head.addWidget(self._top_n)
         self._fastest = _FastestSets()
-        for i, widget in enumerate((rune_card, self._rune_curves, self._artifact_curves, self._fastest)):
+        for i, widget in enumerate((rune_card, self._fastest, self._artifact_curves, self._rune_curves)):
             graphs.addWidget(widget, i // 2, i % 2)
             graphs.setRowStretch(i // 2, 1)
             graphs.setColumnStretch(i % 2, 1)
