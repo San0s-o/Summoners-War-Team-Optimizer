@@ -155,7 +155,10 @@ class CardGridView(QListView):
         super().resizeEvent(event)
 
     def _fit_grid(self) -> None:
-        avail = max(self._min_w, self.viewport().width() - dp(2))
+        # The place of the scroll bar stays free: cards that grow when it goes no longer fit beside each other in
+        # Qt's layout, the extra row brings it back, and so on forever.
+        bar = self.style().pixelMetric(QStyle.PM_ScrollBarExtent, None, self.verticalScrollBar())
+        avail = max(self._min_w, self.maximumViewportSize().width() - bar - dp(2))
         cols = max(1, avail // (self._min_w + self.gap))
         size = QSize(avail // cols, self._card_h + self.gap)
         if size != self.gridSize():

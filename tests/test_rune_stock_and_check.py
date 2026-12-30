@@ -1,6 +1,8 @@
 """Rune tab: what the stones in stock improve right now, and what to do with runes below +12."""
 from collections import Counter
 
+from PySide6.QtCore import QEvent, QObject
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from desktop_app import i18n
@@ -11,6 +13,7 @@ from desktop_app.i18n import de
 from desktop_app.importer.sw_json_importer import load_account_from_data
 from desktop_app.ui.relic_overview_widget import RelicOverviewWidget
 from desktop_app.ui.rune_optimization_widget import RuneOptimizationWidget
+from desktop_app.ui.widgets.card_grid import CardGridView, CardListModel
 
 HP_FLAT, HP, ATK, DEF, SPD, CR, CD, RES, ACC = 1, 2, 4, 6, 8, 9, 10, 11, 12
 GEM, GRIND, ANY_GEM, ANY_GRIND, OLD_GEM, OLD_GRIND = 1, 2, 3, 4, 5, 6  # craft_type
@@ -177,4 +180,33 @@ def test_relic_chips_combine():
     tab._on_reset_filters()
     assert tab.table.rowCount() == 4
     tab.deleteLater()
+    app.processEvents()
+
+
+def test_a_full_card_grid_settles_when_the_scroll_bar_goes():
+    app = QApplication.instance() or QApplication([])
+
+    class Resizes(QObject):
+        count = 0
+
+        def eventFilter(self, _view, event):
+            self.count += event.type() == QEvent.Resize
+            return False
+
+    view, resizes = CardGridView(100, 90), Resizes()
+    model = CardListModel(lambda _row: "", view)
+    view.setModel(model)
+    view.viewport().installEventFilter(resizes)
+    view.resize(700, 420)
+    view.show()
+    QTest.qWait(150)
+    full = view.viewport().width() // view.gridSize().width() * (view.viewport().height() // view.gridSize().height())
+    model.set_rows([None] * (full + 1))
+    QTest.qWait(150)
+    assert view.verticalScrollBar().isVisible()
+    resizes.count = 0
+    model.set_rows([None] * full)
+    QTest.qWait(400)
+    assert not view.verticalScrollBar().isVisible() and resizes.count == 1  # it used to come and go forever
+    view.deleteLater()
     app.processEvents()
