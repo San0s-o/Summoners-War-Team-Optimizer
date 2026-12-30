@@ -3,8 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
+from PySide6.QtCore import QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -20,12 +20,12 @@ from PySide6.QtWidgets import (
 from desktop_app.domain.models import AccountData, Rune
 from desktop_app.domain.presets import SET_NAMES, EFFECT_ID_TO_MAINSTAT_KEY
 from desktop_app.engine.efficiency import (
-    RuneCheck, StockPlan, SubUpgrade, rune_checks, rune_efficiency, rune_efficiency_max, rune_upgrade_plan, stock_plans, worn_rune_ids,
+    RuneCheck, StockPlan, SubUpgrade, rune_checks, rune_efficiency, rune_efficiency_max, rune_upgrade_plan, stock_plans, worn_runes,
 )
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui import theme as _theme
-from desktop_app.ui.siege_cards_widget import _RUNE_QUALITY_BORDER, _rune_rich_tooltip, rune_icon, slot_icon
+from desktop_app.ui.siege_cards_widget import _RUNE_QUALITY_BORDER, _rune_rich_tooltip, pixmap_html, rune_icon, slot_icon
 from desktop_app.ui.widgets.card_grid import (
     CardDelegate,
     CardGridView,
@@ -217,14 +217,8 @@ def _plan_tooltip(row: _RuneRow, tier: str) -> str:
 
 def _row_tooltip(row: _RuneRow) -> str:
     html = _rune_rich_tooltip(row.rune) + f"<p>{tr('rune_opt.col.current_eff')}: <b>{row.eff:.2f}%</b></p>"
-    if row.check:
-        check = row.check
-        worn = tr("rune_opt.check_weakest", v=f"{check.weakest:.1f}") if check.weakest else tr("rune_opt.check_none_worn")
-        return html + (
-            f"<p><b style='color:{_theme.C[_VERDICTS[check.verdict]]}'>{tr(f'rune_opt.check_{check.verdict}')}</b><br>"
-            f"{tr(f'rune_opt.check_{check.verdict}_tip')}</p>"
-            f"<p>{tr('rune_opt.check_values', average=f'{check.average:.1f}', best=f'{check.best:.1f}')}<br>{worn}</p>"
-        )
+    if row.check:  # nobody wears one like it, and the card itself says the rest
+        return html
     reachable = [("rune_opt.col.stock_max_eff", "stock_tip", row.stock_max)] if row.stock_max else []
     reachable += [("rune_opt.col.legend_max_eff", "legend", row.legend_max), ("rune_opt.col.hero_max_eff", "hero", row.hero_max)]
     for label, tier, reach in reachable:
@@ -234,6 +228,12 @@ def _row_tooltip(row: _RuneRow) -> str:
             + _plan_tooltip(row, tier)
         )
     return html
+
+
+def _content_name(mode: str) -> str:
+    """Where a monster wears a rune it does not always wear; the game's names are the same in every language."""
+    kind = mode.removeprefix("deck_").split("_")[0]
+    return {"": "", "rta": "RTA", "siege": "Siege", "22": "Siege", "arena": "Arena", "1": "Arena"}.get(kind, "Deck")
 
 
 class _RuneCardDelegate(CardDelegate):
@@ -343,7 +343,7 @@ class RuneOptimizationWidget(QWidget):
         self._rows: List[_RuneRow] = []  # all +12 runes, built once per account
         self._low_rows: Optional[List[_RuneRow]] = None  # those below, checked when they are first shown
         self._stock_planned = False
-        self._worn: set[int] = set()
+        self._worn: Dict[int, tuple[int, str]] = {}
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(dp(8), dp(8), dp(8), dp(8))
@@ -412,10 +412,12 @@ class RuneOptimizationWidget(QWidget):
         layout.addWidget(filter_frame)
 
         self.view = CardGridView(min_card_width=dp(300), card_height=dp(244))
-        self.model = CardListModel(_row_tooltip, self.view)
+        self.model = CardListModel(self._tooltip, self.view)
         self.view.setModel(self.model)
         self._delegate = _RuneCardDelegate(self.view, monster_icon_fn)
         self.view.setItemDelegate(self._delegate)
+        self._compared = _RuneCardDelegate(self.view, monster_icon_fn)
+        self._compared.tier = "hero"  # like the values of a RuneCheck
         layout.addWidget(self.view, 1)
 
         self.retranslate()
@@ -451,7 +453,7 @@ class RuneOptimizationWidget(QWidget):
         self._account = account
         self._rows = self._build_rows([r for r in (account.runes if account else []) if int(r.upgrade_curr or 0) >= 12])
         self._low_rows, self._stock_planned = None, False
-        self._worn = worn_rune_ids(account) if account else set()
+        self._worn = worn_runes(account) if account else {}
         self._stock_chip.setHidden(not (account and account.rune_stones))
         if self._stock_chip.isHidden() and self._stock_chip.isChecked():
             self._all_chip.setChecked(True)
@@ -461,6 +463,27 @@ class RuneOptimizationWidget(QWidget):
     def _build_rows(self, runes: List[Rune]) -> List[_RuneRow]:
         name_fn = self._monster_name_fn or (lambda _uid: "")
         return [_build_row(r, name_fn(int(r.occupied_id or 0)) if int(r.occupied_type or 0) == 1 else "") for r in runes]
+
+    def _tooltip(self, row: _RuneRow) -> str:
+        """A rune below +12 beside the worn one it is measured by, everything else as text."""
+        rival = row.check.rival if row.check else None
+        if rival is None:
+            return _row_tooltip(row)
+        uid, mode = self._worn[int(rival.rune_id)]
+        name = self._monster_name_fn(uid) if self._monster_name_fn else ""
+        worn = _build_row(rival, " · ".join(filter(None, (name, _content_name(mode)))))
+        worn.monster_uid, worn.hero_max = uid, row.check.weakest
+        card = QRect(0, 0, dp(320), self.view.card_size().height())
+        size, ratio = QSize(2 * card.width() + dp(12), card.height()), self.devicePixelRatioF()
+        both = QPixmap(size * ratio)
+        both.setDevicePixelRatio(ratio)
+        both.fill(Qt.transparent)
+        painter = QPainter(both)
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        self._compared.paint_card(painter, card, row, False, self.view.font())
+        self._compared.paint_card(painter, card.translated(size.width() - card.width(), 0), worn, False, self.view.font())
+        painter.end()
+        return pixmap_html(both, size.width(), size.height())
 
     def _checked_low_rows(self) -> List[_RuneRow]:
         if self._low_rows is None:

@@ -100,11 +100,15 @@ def _rune_stat_parts(eff_id: int, value: int) -> Tuple[str, str]:
 @lru_cache(maxsize=256)
 def _icon_html(icon: QIcon, px: int) -> str:
     """The icon as an <img>, rich text can't show a QIcon."""
+    return pixmap_html(icon.pixmap(px * 2, px * 2), px, px)
+
+
+def pixmap_html(pixmap: QPixmap, width: int, height: int) -> str:
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.WriteOnly)
-    icon.pixmap(px * 2, px * 2).save(buffer, "PNG")
-    return f"<img src='data:image/png;base64,{bytes(data.toBase64()).decode()}' width='{px}' height='{px}'>"
+    pixmap.save(buffer, "PNG")
+    return f"<img src='data:image/png;base64,{bytes(data.toBase64()).decode()}' width='{width}' height='{height}'>"
 
 
 def _tooltip_head(img: str, title: str, sub: str, tier_text: str, colour: str, level: int, main: str) -> str:

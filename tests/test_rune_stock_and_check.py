@@ -1,14 +1,15 @@
 """Rune tab: what the stones in stock improve right now, and what to do with runes below +12."""
 from collections import Counter
+from dataclasses import replace
 
 from PySide6.QtCore import QEvent, QObject
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from desktop_app import i18n
-from desktop_app.domain.models import AccountData, Relic, Rune
+from desktop_app.domain.models import AccountData, Relic, Rune, Unit
 from desktop_app.engine import efficiency as eff
-from desktop_app.engine.efficiency import SubUpgrade, rune_checks, rune_efficiency, stock_plans
+from desktop_app.engine.efficiency import SubUpgrade, rune_checks, rune_efficiency, stock_plans, worn_runes
 from desktop_app.i18n import de
 from desktop_app.importer.sw_json_importer import load_account_from_data
 from desktop_app.ui.relic_overview_widget import RelicOverviewWidget
@@ -109,8 +110,33 @@ def test_verdicts():
     checks = rune_checks(_account(worn, good, lucky, bad))
     assert {rid: c.verdict for rid, c in checks.items()} == {2: "raise", 3: "test", 4: "sell"}
     assert checks[2].weakest == round(eff.rune_efficiency_max(worn, "hero"), 1) and checks[3].average < checks[3].weakest < checks[3].best
+    better = _rune(9, (HP, 24, 0, 7), (CR, 18), (CD, 14), (DEF, 16, 0, 7), worn=True)
+    assert [rune_checks(_account(*pair, bad))[4].rival for pair in ((worn, better), (better, worn))] == [worn, worn]
     assert rune_checks(_account(worn, bad, locked_rune_ids={4}))[4].verdict == "keep"
     assert rune_checks(_account(worn, _rune(4, *((s[0], s[1]) for s in bad.sec_eff), level=9, quality=4, worn=True)))[4].verdict == "keep"
+
+
+def test_worn_in_any_content():
+    account = _account(*(_rune(i, (HP, 5)) for i in range(1, 6)), _rune(6, (HP, 5), worn=True))
+    account.rta_rune_equip = {10: [1]}
+    account.guild_rune_equip = {10: [2]}
+    account.arena_rune_equip = {10: [3]}
+    account.deck_equip = {"deck_1_1": ({10: [4]}, {10: [99]})}  # 99 is an artifact
+    assert worn_runes(account) == {1: (10, "rta"), 2: (10, "siege"), 3: (10, "arena"), 4: (10, "deck_1_1"), 6: (7, "")}
+
+
+def test_only_monsters_at_6_stars_level_40_count_as_wearers():
+    worn = _rune(1, (HP, 30, 0, 7), (CR, 18), (CD, 21), worn=True), _rune(2, (HP, 5), worn=True)
+    low = _rune(3, (HP, 5), (CR, 4), (CD, 4), level=9, quality=4, worn=True)
+    account = _account(*worn, low, stones=[_stone(GRIND, VIOLENT, HP)])
+    for level, grade, wearer in ((40, 6, True), (35, 6, False), (35, 5, False)):
+        account.units_by_id = {7: Unit(7, 10001, 1, level, grade, 700, 750, 650, 102, 15, 0, 15, 50)}
+        assert set(worn_runes(account)) == ({1, 2, 3} if wearer else set()) and bool(stock_plans(account)) == wearer
+    account.units_by_id[8] = Unit(8, 10001, 1, 40, 6, 700, 750, 650, 102, 15, 0, 15, 50)
+    account.rta_rune_equip = {8: [1]}
+    assert worn_runes(account) == {1: (8, "rta")}  # the grown one that also wears it
+    check = rune_checks(account)[3]
+    assert check.rival is worn[0] and check.verdict == "sell"
 
 
 def test_runes_that_must_not_be_sold():
@@ -149,6 +175,10 @@ def test_filters_in_the_rune_tab(monkeypatch):
     tab._low_chip.setChecked(True)
     assert shown() == [4] and not tab._stock_chip.isChecked()
     verdict = tab.model._rows[0].check.verdict
+    row = tab.model._rows[0]
+    assert row.check.rival is account.runes[1] and tab.model._tooltip_fn(row).count("<img") == 1  # both cards in one picture
+    row.check = replace(row.check, rival=None)
+    assert "ATK" in tab.model._tooltip_fn(row) and i18n.tr(f"rune_opt.check_{verdict}") not in tab.model._tooltip_fn(row)
     assert not tab._verdict_chips[verdict].isHidden() and "1" in tab._verdict_chips[verdict].text()
     tab._verdict_chips["sell" if verdict != "sell" else "raise"].setChecked(True)
     assert shown() == []

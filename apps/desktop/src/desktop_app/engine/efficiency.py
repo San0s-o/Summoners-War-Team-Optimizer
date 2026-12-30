@@ -4,7 +4,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import statistics
-from typing import Dict, List, Literal, Set, Tuple
+from typing import Container, Dict, List, Literal, Optional, Tuple
 
 from desktop_app.domain.models import AccountData, Artifact, Rune
 
@@ -216,11 +216,16 @@ def _stock_plan(rune: Rune, stock: Dict[Tuple[int, int], int]) -> StockPlan:
     return StockPlan(subs, _rune_efficiency_internal(rune, subs), stones)
 
 
-def worn_rune_ids(account: AccountData) -> Set[int]:
-    """Runes a monster wears, in any content."""
-    worn = {int(r.rune_id) for r in account.runes if int(r.occupied_type or 0) == 1}
-    for equip in (account.guild_rune_equip, account.arena_rune_equip, account.rta_rune_equip):
-        worn.update(int(rid) for ids in equip.values() for rid in ids)
+def worn_runes(account: AccountData) -> Dict[int, Tuple[int, str]]:
+    """rune_id -> (unit that wears it, "" or the mode it only does so in, see rune_equip_for_mode).
+    Only units at 6* level 40 count: what a smaller one wears is parked there and says nothing about the account."""
+    small = {int(uid) for uid, u in account.units_by_id.items() if (int(u.unit_class or 0), int(u.unit_level or 0)) < (6, 40)}
+    worn = {int(r.rune_id): (int(r.occupied_id or 0), "") for r in account.runes
+            if int(r.occupied_type or 0) == 1 and int(r.occupied_id or 0) not in small}
+    for mode in ("rta", "siege", "arena", *account.deck_equip):
+        for uid, ids in account.rune_equip_for_mode(mode).items():
+            for rid in ids if int(uid) not in small else ():
+                worn.setdefault(int(rid), (int(uid), mode))
     return worn
 
 
@@ -229,20 +234,17 @@ def _kind(rune: Rune) -> Tuple[int, int, int]:
     return int(rune.set_id or 0), int(rune.slot_no or 0), int((rune.pri_eff or (0,))[0] or 0)
 
 
-def weakest_worn(account: AccountData, worn: Set[int], value=rune_efficiency) -> Dict[Tuple[int, int, int], float]:
-    """*value* of the weakest worn +12 rune of every kind."""
-    out: Dict[Tuple[int, int, int], float] = {}
-    for rune in account.runes:
-        if int(rune.rune_id) in worn and int(rune.upgrade_curr or 0) >= 12:
-            out[_kind(rune)] = min(out.get(_kind(rune), 999.0), value(rune))
-    return out
+def weakest_worn(account: AccountData, worn: Container[int], value=rune_efficiency) -> Dict[Tuple[int, int, int], Rune]:
+    """The worn +12 rune of every kind with the lowest *value*."""
+    finished = [r for r in account.runes if int(r.rune_id) in worn and int(r.upgrade_curr or 0) >= 12]
+    return {_kind(r): r for r in sorted(finished, key=value, reverse=True)}  # the last one stays
 
 
 def stock_plans(account: AccountData) -> Dict[int, StockPlan]:
     """rune_id -> what to gem and grind with the stones in stock. Every stone is planned once: for worn runes first,
     then for those that end up best, or the best stones would go to the worst runes. Runes nobody wears only count if
     they get better than the weakest worn one of their kind."""
-    worn = worn_rune_ids(account)
+    worn = worn_runes(account)
     weakest = weakest_worn(account, worn)
     left = dict(account.rune_stones)
     queue = []
@@ -254,7 +256,7 @@ def stock_plans(account: AccountData) -> Dict[int, StockPlan]:
     out: Dict[int, StockPlan] = {}
     for unworn, _efficiency, rune_id, rune in sorted(queue, key=lambda entry: entry[:3]):
         plan = _stock_plan(rune, left)
-        if not plan.stones or (unworn and plan.efficiency <= weakest[_kind(rune)]):
+        if not plan.stones or (unworn and plan.efficiency <= rune_efficiency(weakest[_kind(rune)])):
             continue
         for stone in plan.stones:
             left[stone] -= 1
@@ -282,6 +284,7 @@ class RuneCheck:
     average: float
     best: float
     weakest: float  # of the worn runes of the same kind, 0 = nobody wears one
+    rival: Optional[Rune] = None  # that weakest one
 
 
 def _outcomes(rune: Rune, high: bool) -> List[Rune]:
@@ -303,7 +306,7 @@ def _outcomes(rune: Rune, high: bool) -> List[Rune]:
 
 def rune_checks(account: AccountData) -> Dict[int, RuneCheck]:
     """rune_id -> what to do with every rune below +12, measured by the weakest worn rune of its kind."""
-    worn = worn_rune_ids(account)
+    worn = worn_runes(account)
 
     def finished(rune: Rune) -> float:
         main_lost = 1 - _GRADE_SHARE.get(int(rune.rune_class or 0) % 10, 1.0)  # not part of the efficiency formula
@@ -318,7 +321,8 @@ def rune_checks(account: AccountData) -> Dict[int, RuneCheck]:
             continue
         average = [finished(r) for r in _outcomes(rune, False)]
         lucky = _outcomes(rune, True)
-        mean, best, bar = sum(average) / len(average), max(map(finished, lucky)), weakest.get(_kind(rune), 0.0)
+        mean, best, rival = sum(average) / len(average), max(map(finished, lucky)), weakest.get(_kind(rune))
+        bar = finished(rival) if rival else 0.0
         flat_main = int(rune.slot_no or 0) % 2 == 0 and int((rune.pri_eff or (0,))[0] or 0) in _FLAT_STATS
         spd = max(sec[1] for r in lucky for sec in (*r.sec_eff, (8, 0)) if sec[0] == 8)
         if flat_main or bar and best <= min(bar, usual):
@@ -326,7 +330,7 @@ def rune_checks(account: AccountData) -> Dict[int, RuneCheck]:
             verdict = "test" if spd >= _HIGH_SPD else "keep" if keep else "sell"
         else:
             verdict = "raise" if bar and mean > bar else "test"
-        out[int(rune.rune_id)] = RuneCheck(verdict, round(mean, 1), round(best, 1), round(bar, 1))
+        out[int(rune.rune_id)] = RuneCheck(verdict, round(mean, 1), round(best, 1), round(bar, 1), rival)
     return out
 
 
