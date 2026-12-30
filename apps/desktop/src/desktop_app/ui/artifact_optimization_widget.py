@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QLabel,
@@ -47,9 +47,11 @@ from desktop_app.ui.widgets.card_grid import (
     filter_bar,
     font,
     plan_colour,
+    reset_button,
     sort_rows,
 )
 from desktop_app.ui.widgets import chips
+from desktop_app.ui.widgets.def_board import ToggleSwitch
 
 
 _ASSETS_UI = Path(__file__).resolve().parents[1] / "assets" / "ui"
@@ -247,38 +249,33 @@ class ArtifactOptimizationWidget(QWidget):
 
         self._search_box = QLineEdit()
         self._search_box.textChanged.connect(self._on_search_changed)
-        filter_frame, search_row, fb = filter_bar(self._search_box)
+        filter_frame, search_row, groups, side = filter_bar(self._search_box)
 
-        self.lbl_sort = QLabel("")
-        search_row.addWidget(self.lbl_sort)
         self.combo_sort = QComboBox()
         self.combo_sort.setMinimumWidth(dp(140))
         self.combo_sort.currentIndexChanged.connect(self.refresh)
         search_row.addWidget(self.combo_sort)
         self.btn_direction = direction_button(search_row, self.refresh)
         search_row.addStretch(1)
+        self.btn_reset_filters = reset_button(search_row, self._on_reset_filters)
         self.lbl_info = QLabel("")
         search_row.addWidget(self.lbl_info)
-        self.btn_reset_filters = chips.chip(search_row, on_toggle=self._on_reset_filters, checkable=False)
-        policy = self.btn_reset_filters.sizePolicy()
-        policy.setRetainSizeWhenHidden(True)
-        self.btn_reset_filters.setSizePolicy(policy)
 
-        flow = chips.FlowLayout(spacing=dp(6))
-        fb.addLayout(flow, 1)
-        self._type_chips = {t: chips.chip(flow, "", self.refresh) for t in (1, 2)}
-        chips.divider(flow)
-        self._center_chips = {}
-        for slug in _ELEMENTS + _ARCHETYPES:
-            if slug == "attack":
-                chips.divider(flow)
-            self._center_chips[slug] = chips.chip(flow, "", self.refresh, icon=_center_icon(slug))
-        chips.divider(flow)
-        self._main_chips = {k: chips.chip(flow, k, self.refresh) for k in ("HP", "ATK", "DEF")}
-        chips.divider(flow)
-        self._quality_chips = {q: chips.chip(flow, artifact_rank_label(q), self.refresh) for q in _QUALITIES}
-        chips.divider(flow)
-        self._inventory_chip = chips.chip(flow, "", self.refresh)
+        self.lbl_kind, row = chips.group(groups)
+        self._type_chips = {t: chips.chip(row, "", self.refresh) for t in (1, 2)}
+        self.lbl_element, row = chips.group(groups)
+        self._center_chips = {slug: chips.chip(row, "", self.refresh, icon=_center_icon(slug)) for slug in _ELEMENTS}
+        self.lbl_type, row = chips.group(groups)
+        self._center_chips |= {slug: chips.chip(row, "", self.refresh, icon=_center_icon(slug)) for slug in _ARCHETYPES}
+        self.lbl_main, row = chips.group(groups)
+        self._main_chips = {k: chips.chip(row, k, self.refresh) for k in ("HP", "ATK", "DEF")}
+        self.lbl_quality, row = chips.group(groups)
+        self._quality_chips = {q: chips.chip(row, artifact_rank_label(q), self.refresh) for q in _QUALITIES}
+        for q, btn in self._quality_chips.items():
+            chips.tint(btn, _RUNE_QUALITY_BORDER[q])
+        self._inventory_chip = ToggleSwitch()
+        self._inventory_chip.toggled.connect(self.refresh)
+        side.addWidget(self._inventory_chip, 0, Qt.AlignBottom)
         layout.addWidget(filter_frame)
 
         self.view = CardGridView(min_card_width=dp(380), card_height=CARD_HEIGHT)
@@ -290,12 +287,15 @@ class ArtifactOptimizationWidget(QWidget):
         self.retranslate()
 
     def retranslate(self) -> None:
-        self.lbl_sort.setText(tr("rune_opt.sort_label"))
+        self.combo_sort.setToolTip(tr("rune_opt.sort_label"))
+        for caption, key in ((self.lbl_kind, "art_opt.kind"), (self.lbl_element, "art_opt.type_attribute"), (self.lbl_type, "art_opt.type_type"),
+                             (self.lbl_main, "ui.main_stat"), (self.lbl_quality, "art_opt.col.quality")):
+            caption.setText(tr(key).upper())
         self.btn_reset_filters.setText(tr("art_opt.filter_reset"))
         self._type_chips[1].setText(tr("art_opt.type_attribute"))
         self._type_chips[2].setText(tr("art_opt.type_type"))
         for slug, btn in self._center_chips.items():
-            btn.setText(tr(f"art_opt.center.{slug}"))
+            chips.icon_chip(btn, tr(f"art_opt.center.{slug}"))
         self._inventory_chip.setText(tr("rune_opt.filter_inventory"))
         self._search_box.setPlaceholderText(tr("art_opt.search_placeholder"))
         current_sort = max(0, self.combo_sort.currentIndex())
@@ -376,6 +376,12 @@ class ArtifactOptimizationWidget(QWidget):
 
 
 def _center_icon(slug: str) -> QIcon:
-    """Small element/archetype symbol (legend colour) for the filter chips."""
-    path = _ASSETS_UI / f"artifact_symbol_{slug}_legend.png"
-    return QIcon(str(path)) if path.exists() else QIcon()
+    """Element/archetype symbol for the filter chips: elements in their colour, all without the white edge."""
+    image = QImage(str(_ASSETS_UI / f"artifact_symbol_{slug}_legend.png")).convertToFormat(QImage.Format_ARGB32)
+    colour = QColor(_theme.C[f"elem_{slug}" if slug in _ELEMENTS else "text"])
+    for y in range(image.height()):
+        for x in range(image.width()):
+            old = image.pixelColor(x, y)
+            colour.setAlphaF(old.alphaF() * min(1.0, old.saturationF() * 1.5))  # the symbol is orange, its edge white
+            image.setPixelColor(x, y, colour)
+    return QIcon(QPixmap.fromImage(image))

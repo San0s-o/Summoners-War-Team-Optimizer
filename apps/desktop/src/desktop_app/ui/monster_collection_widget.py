@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame,
@@ -24,7 +24,8 @@ from desktop_app.ui.dpi import dp
 from desktop_app.ui.dialogs.monster_detail_dialog import MonsterDetailDialog
 from desktop_app.ui.siege_cards_widget import _icon_for, _rune_set_icon_cached
 from desktop_app.ui.widgets import chips as chip_kit
-from desktop_app.ui.widgets.card_grid import filter_bar
+from desktop_app.ui.widgets.card_grid import filter_bar, reset_button
+from desktop_app.ui.widgets.def_board import ToggleSwitch
 from desktop_app.ui.widgets.close_button import _mix
 from desktop_app.ui.widgets.selection_combos import _NoScrollComboBox
 from desktop_app.ui.widgets.unit_slot_card import element_colour
@@ -228,35 +229,33 @@ class MonsterCollectionWidget(QWidget):
 
         self._search = QLineEdit()
         self._search.textChanged.connect(self._apply_filters)
-        filters, top, chip_row = filter_bar(self._search)
+        filters, top, groups, side = filter_bar(self._search)
         outer.addWidget(filters)
         self._sort = _NoScrollComboBox()
         self._sort.currentIndexChanged.connect(self._apply_filters)
         top.addWidget(self._sort)
         top.addStretch(1)
+        self._reset_btn = reset_button(top, self._reset_filters)
         self._count_label = QLabel("")
         top.addWidget(self._count_label)
 
-        chips = chip_kit.FlowLayout(spacing=dp(6))
-        chip_row.addLayout(chips, 1)
+        self._lbl_element, chips = chip_kit.group(groups)
         self._elem_chips: Dict[str, QPushButton] = {}
         for elem in _ELEMENTS:
             self._elem_chips[elem] = chip_kit.chip(chips, "", self._apply_filters, chip_kit.dot_icon(element_colour(elem), dp(10)))
-        chip_kit.divider(chips)
+            self._elem_chips[elem].setIconSize(QSize(dp(10), dp(10)))
+        self._lbl_stars, chips = chip_kit.group(groups)
         self._nat_chips: Dict[int, QPushButton] = {}
         for stars in (5, 4, 3, 2, 1):
             self._nat_chips[stars] = chip_kit.chip(chips, f"{stars}★", self._apply_filters)
-        chip_kit.divider(chips)
+        self._lbl_type, chips = chip_kit.group(groups)
         self._arch_chips: Dict[str, QPushButton] = {}
         for arch, label in _ARCHETYPES:
             self._arch_chips[arch] = chip_kit.chip(chips, label, self._apply_filters)
-        chip_kit.divider(chips)
-        self._chip_2a = chip_kit.chip(chips, "2A", self._apply_filters)
-        self._chip_skillups = chip_kit.chip(chips, "", self._apply_filters)
-        self._reset_btn = chip_kit.chip(chips, "", self._reset_filters, checkable=False)
-        policy = self._reset_btn.sizePolicy()
-        policy.setRetainSizeWhenHidden(True)
-        self._reset_btn.setSizePolicy(policy)
+        self._chip_2a, self._chip_skillups = ToggleSwitch("2A"), ToggleSwitch()
+        for switch in (self._chip_2a, self._chip_skillups):
+            switch.toggled.connect(self._apply_filters)
+            side.addWidget(switch)
 
         self._hint = QLabel("")
         self._hint.setAlignment(Qt.AlignCenter)
@@ -297,6 +296,8 @@ class MonsterCollectionWidget(QWidget):
         nats = {int(tile.info.natural_stars or 0) for tile in self._tiles}
         for stars, btn in self._nat_chips.items():
             btn.setVisible(not self._tiles or stars in nats)
+        for caption, key in ((self._lbl_element, "art_opt.type_attribute"), (self._lbl_stars, "collection.stars"), (self._lbl_type, "art_opt.type_type")):
+            caption.setText(tr(key).upper())
         self._chip_skillups.setText(tr("collection.filter_missing_skillups"))
         self._reset_btn.setText(tr("collection.reset"))
         self._apply_filters()

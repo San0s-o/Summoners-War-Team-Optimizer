@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import Counter
 from typing import Dict, List, Optional, Set, Tuple
 
 from ortools.sat.python import cp_model
 
 from desktop_app.domain.models import AccountData, Rune, Artifact
 from desktop_app.domain.presets import BuildStore, Build
+from desktop_app.domain.skill_damage import ATK_SKILL
 from desktop_app.domain.speed_ticks import min_spd_for_tick
 from desktop_app.engine.efficiency import rune_efficiency, artifact_efficiency
 from desktop_app.engine.greedy_optimizer import (
@@ -50,6 +52,7 @@ from desktop_app.engine.greedy_optimizer import (
     _add_unit_speed_model,
     _rune_set_hint_terms,
     _set_choice_vars,
+    _team_set_bonus,
 )
 from desktop_app.i18n import tr
 
@@ -380,7 +383,8 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
         if unit_min_tick_floor > 0:
             model.Add(final_spd >= int(unit_min_tick_floor))
 
-        combat_bonus = dict((req.unit_leader_stat_bonus or {}).get(int(uid)) or {})
+        # Nobody is built yet here, so of the team sets only the demanded ones are known.
+        combat_bonus = Counter((req.unit_leader_stat_bonus or {}).get(int(uid)) or {}) + Counter(_team_set_bonus(account, presets, req, uid, []))
         overcap_cr = int(base_cr or 0) + int(combat_bonus.get("CR", 0) or 0)
         overcap_res = int(base_res or 0) + int(combat_bonus.get("RES", 0) or 0)
         overcap_acc = int(base_acc or 0) + int(combat_bonus.get("ACC", 0) or 0)
@@ -389,7 +393,9 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
         )
         if int(uid) in damage_uids:
             damage_parts_by_uid[int(uid)] = _add_damage_parts(
-                model, uid, rune_candidates_by_slot, xs, art_candidates_by_type, xas, set_choice_vars, overcap_cr, combat_bonus
+                model, uid, rune_candidates_by_slot, xs, art_candidates_by_type, xas, set_choice_vars,
+                {"HP": base_hp, "ATK": base_atk, "DEF": base_def, "SPD": base_spd, "CR": base_cr, "CD": base_cd},
+                sm.final, combat_bonus, account.relic_stat_pct(uid), (req.unit_damage_skill_by_uid or {}).get(int(uid), ATK_SKILL),
             )
 
         baseline_guard_weight = int(
@@ -496,13 +502,11 @@ def optimize_global(account: AccountData, presets: BuildStore, req: GreedyReques
         r = runes_by_id.get(rid)
         if r is not None and int(uid) not in damage_uids:  # a damage dealer's runes count only through damage
             obj_terms.append(rune_obj_coef(uid, r) * vv)
-    for uid, parts in damage_parts_by_uid.items():
-        base_atk = int(unit_base_stats_by_uid[int(uid)][1])
+    for parts in damage_parts_by_uid.values():
         # Same weight against rune efficiency as in the per-unit solver.
         # ponytail: linearised once at a typical nuker (ATK 3.2x base, CD 250, CR 100), not re-centred like Smart;
         # the ATK/CD trade-off barely moves with the reference (Lushen: 8.23 vs 8.26).
-        lead_atk = int(((req.unit_leader_stat_bonus or {}).get(int(uid)) or {}).get("ATK", 0) or 0)
-        obj_terms.append(GLOBAL_RUNE_EFFICIENCY_WEIGHT * _damage_objective(parts, base_atk, (3.2 * base_atk + lead_atk, 250.0, 100.0)))
+        obj_terms.append(GLOBAL_RUNE_EFFICIENCY_WEIGHT * _damage_objective(parts, parts.start))
     artifacts_by_id = {int(aa.artifact_id): aa for aa in artifact_pool}
     for (uid, t, aid), vv in xa.items():
         a = artifacts_by_id.get(int(aid))

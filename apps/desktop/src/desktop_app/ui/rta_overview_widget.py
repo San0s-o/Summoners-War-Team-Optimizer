@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -10,7 +11,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QGridLayout, QPushButton,
 )
 
-from desktop_app.domain.models import AccountData, Unit, Rune, Artifact, Relic, compute_unit_stats
+from desktop_app.domain.models import AccountData, Unit, Rune, Artifact, Relic, compute_unit_stats, team_set_bonus
 from desktop_app.domain.monster_db import MonsterDB, leader_bonus
 from desktop_app.ui.siege_cards_widget import LeadPicker, MonsterCard, _icon_for, _build_stat_breakdown
 from desktop_app.i18n import tr
@@ -118,7 +119,8 @@ class RtaOverviewWidget(QWidget):
             artifacts = self._equipped_artifacts_for(uid)
             # buildings (SPD totem) don't apply in RTA
             stats = compute_unit_stats(unit, runes, relic_pct=self._account.relic_stat_pct(uid))
-            breakdown = _build_stat_breakdown(unit, artifacts, stats, leader_bonus(self._lead_picker.lead(), unit, element))
+            breakdown = _build_stat_breakdown(unit, artifacts, stats, Counter(leader_bonus(self._lead_picker.lead(), unit, element))
+                                              + Counter(team_set_bonus(unit, [[r.set_id for r in runes]])))
             entries.append((unit, name, element, icon, runes, artifacts, breakdown, breakdown["SPD"]["battle"], self._account.unit_relics.get(uid)))
 
         # Sort by SPD descending (turn order: fastest first)

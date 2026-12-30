@@ -13,12 +13,15 @@ from PySide6.QtWidgets import (
 )
 
 from desktop_app.domain.models import Artifact, Rune
+from desktop_app.domain.skill_damage import ATK_SKILL, SkillDamage
 from desktop_app.engine.efficiency import rune_efficiency
 from desktop_app.engine.greedy_optimizer import GreedyUnitResult
 from desktop_app.i18n import tr
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.dialogs.monster_detail_dialog import header_style
 from desktop_app.ui.dpi import dp
+from desktop_app.ui.main_window_sections.optimizer_context import damage_skill
+from desktop_app.ui.main_window_sections.stats_helpers import unit_team_set_bonus
 from desktop_app.ui.siege_cards_widget import (
     RuneStar, _artifact_stat_bonus, _card_stat_label, _main_stat_key, _relic_tooltip, _set_chips, _tile, lead_text,
     relic_icon,
@@ -32,11 +35,6 @@ from desktop_app.ui.widgets.team_panel import STATS, _label, _number, label_styl
 from desktop_app.ui.widgets.unit_slot_card import element_colour
 
 Gear = Dict[int, Dict[int, int]]  # unit id -> slot (rune) or type (artifact) -> item id
-
-
-def _damage(stats: Dict[str, int]) -> int:
-    """Average hit before the skill multiplier."""
-    return round(stats["ATK"] * (1 + stats["CD"] * min(100, stats["CR"]) / 10000))
 
 
 def _effective_hp(stats: Dict[str, int]) -> int:
@@ -62,6 +60,8 @@ class _Member:
     after: Dict[str, int] = field(default_factory=dict)
     before: Dict[str, int] = field(default_factory=dict)  # empty: wears nothing yet
     metrics: List[_Metric] = field(default_factory=list)
+    skill: SkillDamage = ATK_SKILL
+    team_sets: Dict[str, int] = field(default_factory=dict)  # share of *after* that comes from the team's sets
 
 
 def _member_tooltip(row: _Member) -> str:
@@ -79,7 +79,7 @@ def _member_tooltip(row: _Member) -> str:
         lines.append("<tr>" + "".join(
             f"<td align='{'right' if i else 'left'}' style='padding-right:14px'>{cell}</td>" for i, cell in enumerate(cells)) + "</tr>")
     return (f"<b>{row.name}</b><table cellspacing='0' cellpadding='1'>{''.join(lines)}</table>"
-            f"<p style='color:{c['text_dim']}'>{tr('result.metrics_tip')}</p>")
+            f"<p style='color:{c['text_dim']}'>{tr('result.metrics_tip_skill' if row.skill.slot else 'result.metrics_tip')}</p>")
 
 
 class _MemberDelegate(CardDelegate):
@@ -392,7 +392,9 @@ class OptimizeResultDialog(QDialog):
                       self._window._unit_icon_for_unit_id(uid), element_colour(element), leader)
         if not result.ok:
             return row
+        row.skill = damage_skill(self._window, uid)
         row.after = self._window._unit_final_stats_values(uid, self._team_ids, *after)
+        row.team_sets = unit_team_set_bonus(self._window, uid, self._team_ids, after[0])
         old_eff = None
         if self._before_runes.get(uid):
             row.before = self._window._unit_final_stats_values(uid, self._team_ids, self._before_runes, self._before_artifacts)
@@ -403,7 +405,7 @@ class OptimizeResultDialog(QDialog):
 
         row.metrics = [
             metric(_card_stat_label("SPD"), lambda s: s["SPD"], lambda v: _number("SPD", round(v))),
-            metric(tr("result.damage"), _damage, lambda v: _number("ATK", round(v))),
+            metric(tr("result.damage") + (f" S{row.skill.slot}" if row.skill.slot else ""), row.skill.amount, lambda v: _number("ATK", round(v))),
             metric(tr("result.ehp"), _effective_hp, lambda v: f"{v / 1000:.0f}k"),
             _Metric(tr("card.eff"), self._efficiency(result.runes_by_slot or {}), old_eff, lambda v: f"{v:.0f}%"),
         ]
@@ -448,6 +450,7 @@ class OptimizeResultDialog(QDialog):
             (tr("ui.artifacts_title"), _artifact_stat_bonus(list(artifacts.values()))),
             (tr("header.totem"), self._window._unit_totem_bonus(uid)),
             (tr("header.leader"), self._window._unit_leader_bonus(uid, self._team_ids)),
+            (tr("header.team_sets"), row.team_sets),
         ]
         for stat in STATS:
             total = row.after[stat]

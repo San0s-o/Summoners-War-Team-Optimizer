@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import Dict, List, Literal
+import itertools
+import statistics
+from typing import Dict, List, Literal, Set, Tuple
 
-from desktop_app.domain.models import Rune, Artifact
+from desktop_app.domain.models import AccountData, Artifact, Rune
 
 
 # ============================================================
@@ -118,12 +120,16 @@ def _gem_options(rune: Rune, subs: List[tuple[int, float, int, float]], i: int) 
 def rune_upgrade_plan(rune: Rune, tier: Literal["hero", "legend"]) -> List[SubUpgrade]:
     """The gem and grinds behind rune_efficiency_max, one entry per rune.sec_eff item."""
     ancient = _is_ancient_rune(rune)
-    grind_caps = (_GRIND_MAX_ANCIENT if ancient else _GRIND_MAX)[tier]
-    gem_caps = (_GEM_MAX_ANCIENT if ancient else _GEM_MAX)[tier]
+    return _upgrade_plan(
+        rune, (_GEM_MAX_ANCIENT if ancient else _GEM_MAX)[tier], (_GRIND_MAX_ANCIENT if ancient else _GRIND_MAX)[tier])
+
+
+def _upgrade_plan(rune: Rune, gem_caps: Dict[int, int], grind_caps: Dict[int, int], regrind: float = 1.0) -> List[SubUpgrade]:
+    """*regrind*: share of the highest value that a grind already on the rune must be below to be replaced."""
     subs = _parsed_subs(rune)
 
     # 1) Max grinds on existing grindable substats
-    plan = [SubUpgrade(grind=cap) if (cap := grind_caps.get(eff_id, 0)) > grind else SubUpgrade()
+    plan = [SubUpgrade(grind=cap) if (cap := grind_caps.get(eff_id, 0)) * regrind > grind else SubUpgrade()
             for eff_id, _val, _enchanted, grind in subs]
 
     # 2) At most one gem upgrade, where it adds the most efficiency, and only if no sub was already enchanted
@@ -136,14 +142,14 @@ def rune_upgrade_plan(rune: Rune, tier: Literal["hero", "legend"]) -> List[SubUp
         for stat in _gem_options(rune, subs, i):
             gem, new_grind = gem_caps.get(stat, 0), grind_caps.get(stat, 0)
             gain = (gem + new_grind) * _EFF_WEIGHT.get(stat, 0.0) - now
-            if gain > best_gain + 1e-9 and (stat != eff_id or gem > val):
+            if gem and gain > best_gain + 1e-9 and (stat != eff_id or gem > val):
                 best, best_gain = (i, SubUpgrade(gem, new_grind, stat if stat != eff_id else 0)), gain
     if best:
         plan[best[0]] = best[1]
     return plan
 
 
-def _rune_efficiency_internal(rune: Rune, max_tier: Literal["hero", "legend"] | None = None) -> float:
+def _rune_efficiency_internal(rune: Rune, plan: List[SubUpgrade] | None = None) -> float:
     score = 1.0
     # prefix (innate) stat
     try:
@@ -153,7 +159,7 @@ def _rune_efficiency_internal(rune: Rune, max_tier: Literal["hero", "legend"] | 
 
     # substats: as they are (incl. grinds), or after following the upgrade plan
     subs = _parsed_subs(rune)
-    plan = rune_upgrade_plan(rune, max_tier) if max_tier else [SubUpgrade()] * len(subs)
+    plan = plan or [SubUpgrade()] * len(subs)
     for (eff_id, val, _enchanted, grind), up in zip(subs, plan):
         total = up.gem + up.grind if up.gem else val + (up.grind or grind)
         score += total * _EFF_WEIGHT.get(up.stat or eff_id, 0.0)
@@ -165,7 +171,163 @@ def rune_efficiency(rune: Rune) -> float:
 
 
 def rune_efficiency_max(rune: Rune, tier: Literal["hero", "legend"]) -> float:
-    return _rune_efficiency_internal(rune, max_tier=tier)
+    return _rune_efficiency_internal(rune, rune_upgrade_plan(rune, tier))
+
+
+# ============================================================
+# What the stock allows right now
+# ============================================================
+# craft_type of the stones that fit a rune, and their set: 0 = that of the rune, 99 = Immemorial, fits every set.
+# Ancient stones only go on ancient runes; whether normal ones do as well is not certain, so they are not planned there.
+_GEM_TYPES = {False: ((3, 99), (1, 0)), True: ((5, 0),)}
+_GRIND_TYPES = {False: ((4, 99), (2, 0)), True: ((6, 0),)}
+_REGRIND_BELOW = 0.7  # an average roll of a stone is about 3/4 of its highest value: only replace less than that
+
+
+@dataclasses.dataclass(frozen=True)
+class StockPlan:
+    subs: List[SubUpgrade]  # one entry per rune.sec_eff item
+    efficiency: float       # with the highest value of every stone
+    stones: List[Tuple[int, int]]  # keys of AccountData.rune_stones, one per use
+
+
+def _stock_caps(rune: Rune, stock: Dict[Tuple[int, int], int], types, tables) -> Dict[int, Tuple[int, Tuple[int, int]]]:
+    """Stat -> (highest value, stone) of the best stone in stock for this rune."""
+    ancient = _is_ancient_rune(rune)
+    out: Dict[int, Tuple[int, Tuple[int, int]]] = {}
+    for grade, tier in ((4, "hero"), (5, "legend")):  # the better one overwrites, and so does the set's own stone
+        for craft_type, any_set in types[ancient]:
+            for stat, cap in tables[ancient][tier].items():
+                stone = (craft_type, (any_set or int(rune.set_id or 0)) * 10000 + stat * 100 + grade + 10 * ancient)
+                if stock.get(stone, 0) > 0:
+                    out[stat] = (cap, stone)
+    return out
+
+
+def _stock_plan(rune: Rune, stock: Dict[Tuple[int, int], int]) -> StockPlan:
+    gems = _stock_caps(rune, stock, _GEM_TYPES, (_GEM_MAX, _GEM_MAX_ANCIENT))
+    grinds = _stock_caps(rune, stock, _GRIND_TYPES, (_GRIND_MAX, _GRIND_MAX_ANCIENT))
+    subs = _upgrade_plan(rune, {stat: cap for stat, (cap, _) in gems.items()}, {stat: cap for stat, (cap, _) in grinds.items()},
+                         _REGRIND_BELOW)
+    stones = []
+    for (eff_id, *_rest), up in zip(_parsed_subs(rune), subs):
+        stat = up.stat or eff_id
+        stones += [caps[stat][1] for used, caps in ((up.gem, gems), (up.grind, grinds)) if used]
+    return StockPlan(subs, _rune_efficiency_internal(rune, subs), stones)
+
+
+def worn_rune_ids(account: AccountData) -> Set[int]:
+    """Runes a monster wears, in any content."""
+    worn = {int(r.rune_id) for r in account.runes if int(r.occupied_type or 0) == 1}
+    for equip in (account.guild_rune_equip, account.arena_rune_equip, account.rta_rune_equip):
+        worn.update(int(rid) for ids in equip.values() for rid in ids)
+    return worn
+
+
+def _kind(rune: Rune) -> Tuple[int, int, int]:
+    """Runes that can replace each other: same set, slot and main stat."""
+    return int(rune.set_id or 0), int(rune.slot_no or 0), int((rune.pri_eff or (0,))[0] or 0)
+
+
+def weakest_worn(account: AccountData, worn: Set[int], value=rune_efficiency) -> Dict[Tuple[int, int, int], float]:
+    """*value* of the weakest worn +12 rune of every kind."""
+    out: Dict[Tuple[int, int, int], float] = {}
+    for rune in account.runes:
+        if int(rune.rune_id) in worn and int(rune.upgrade_curr or 0) >= 12:
+            out[_kind(rune)] = min(out.get(_kind(rune), 999.0), value(rune))
+    return out
+
+
+def stock_plans(account: AccountData) -> Dict[int, StockPlan]:
+    """rune_id -> what to gem and grind with the stones in stock. Every stone is planned once: for worn runes first,
+    then for those that end up best, or the best stones would go to the worst runes. Runes nobody wears only count if
+    they get better than the weakest worn one of their kind."""
+    worn = worn_rune_ids(account)
+    weakest = weakest_worn(account, worn)
+    left = dict(account.rune_stones)
+    queue = []
+    for rune in account.runes:
+        if int(rune.upgrade_curr or 0) >= 12 and (int(rune.rune_id) in worn or _kind(rune) in weakest):
+            plan = _stock_plan(rune, left)
+            if plan.stones:
+                queue.append((int(rune.rune_id) not in worn, -plan.efficiency, int(rune.rune_id), rune))
+    out: Dict[int, StockPlan] = {}
+    for unworn, _efficiency, rune_id, rune in sorted(queue, key=lambda entry: entry[:3]):
+        plan = _stock_plan(rune, left)
+        if not plan.stones or (unworn and plan.efficiency <= weakest[_kind(rune)]):
+            continue
+        for stone in plan.stones:
+            left[stone] -= 1
+        out[rune_id] = plan
+    return out
+
+
+# ============================================================
+# Runes below +12: raise, try or sell
+# ============================================================
+# Average and highest roll of a 6* rune; the lower grades by share of it, like the main stats
+_ROLL: Dict[int, Tuple[float, float]] = {
+    1: (255, 375), 2: (6.5, 8), 3: (15, 20), 4: (6.5, 8), 5: (15, 20), 6: (6.5, 8),
+    8: (5, 6), 9: (5, 6), 10: (5.5, 7), 11: (6, 8), 12: (6, 8),
+}
+_GRADE_SHARE = {6: 1.0, 5: 0.85, 4: 0.7, 3: 0.6, 2: 0.4, 1: 0.25}
+_HIGH_SPD = 18  # three good rolls: worth a try whatever the rest of the rune looks like
+
+
+@dataclasses.dataclass(frozen=True)
+class RuneCheck:
+    """All values are the efficiency at +12 with the best Hero gem and grinds, like rune_efficiency_max."""
+
+    verdict: str    # raise | test | sell | keep
+    average: float
+    best: float
+    weakest: float  # of the worn runes of the same kind, 0 = nobody wears one
+
+
+def _outcomes(rune: Rune, high: bool) -> List[Rune]:
+    """What the rune can look like at +12, every outcome equally likely, with average or highest rolls.
+    Power-ups first raise the substats it dropped with, the rest add new ones."""
+    share = _GRADE_SHARE.get(int(rune.rune_class or 0) % 10, 1.0)
+    subs = [tuple(sec) for sec in rune.sec_eff or [] if sec]
+    new = max(0, 4 - len(subs))
+    raised = max(0, 4 - min(12, int(rune.upgrade_curr or 0)) // 3 - new) if subs else 0
+    taken = {int((eff or (0,))[0] or 0) for eff in (rune.pri_eff, rune.prefix_eff, *subs)}
+    free = [stat for stat in _ROLL if stat not in taken and stat not in _NEVER_IN_SLOT.get(int(rune.slot_no or 0), ())]
+    out = []
+    for picks in itertools.product(range(len(subs)), repeat=raised):
+        rolled = [(sec[0], sec[1] + picks.count(i) * _ROLL.get(int(sec[0]), (0, 0))[high] * share, *sec[2:]) for i, sec in enumerate(subs)]
+        for added in itertools.combinations(free, new):
+            out.append(dataclasses.replace(rune, upgrade_curr=12, sec_eff=rolled + [(stat, _ROLL[stat][high] * share, 0, 0) for stat in added]))
+    return out
+
+
+def rune_checks(account: AccountData) -> Dict[int, RuneCheck]:
+    """rune_id -> what to do with every rune below +12, measured by the weakest worn rune of its kind."""
+    worn = worn_rune_ids(account)
+
+    def finished(rune: Rune) -> float:
+        main_lost = 1 - _GRADE_SHARE.get(int(rune.rune_class or 0) % 10, 1.0)  # not part of the efficiency formula
+        return rune_efficiency_max(rune, "hero") - main_lost / 2.8 * 100
+
+    weakest = weakest_worn(account, worn, finished)
+    # With only one strong rune of a kind the weakest says little: a rune above the middle of all worn ones is not sold.
+    usual = statistics.median([finished(r) for r in account.runes if int(r.rune_id) in worn and int(r.upgrade_curr or 0) >= 12] or [0.0])
+    out: Dict[int, RuneCheck] = {}
+    for rune in account.runes:
+        if int(rune.upgrade_curr or 0) >= 12:
+            continue
+        average = [finished(r) for r in _outcomes(rune, False)]
+        lucky = _outcomes(rune, True)
+        mean, best, bar = sum(average) / len(average), max(map(finished, lucky)), weakest.get(_kind(rune), 0.0)
+        flat_main = int(rune.slot_no or 0) % 2 == 0 and int((rune.pri_eff or (0,))[0] or 0) in _FLAT_STATS
+        spd = max(sec[1] for r in lucky for sec in (*r.sec_eff, (8, 0)) if sec[0] == 8)
+        if flat_main or bar and best <= min(bar, usual):
+            keep = int(rune.rune_id) in worn or int(rune.rune_id) in account.locked_rune_ids
+            verdict = "test" if spd >= _HIGH_SPD else "keep" if keep else "sell"
+        else:
+            verdict = "raise" if bar and mean > bar else "test"
+        out[int(rune.rune_id)] = RuneCheck(verdict, round(mean, 1), round(best, 1), round(bar, 1))
+    return out
 
 
 # ============================================================

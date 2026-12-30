@@ -36,7 +36,7 @@ from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.rune_optimization_widget import _main_label
-from desktop_app.ui.siege_cards_widget import _artifact_type_icon, _rune_set_icon_cached
+from desktop_app.ui.siege_cards_widget import _artifact_stat_bonus, _artifact_type_icon, _rune_set_icon_cached
 from desktop_app.ui.widgets import chips
 from desktop_app.ui.widgets.close_button import _mix
 from desktop_app.ui.widgets.def_board import pill_style
@@ -222,7 +222,9 @@ def _current_stats(account: "AccountData | None", unit_id: int, rune_mode: str) 
     if unit is None:
         return {}
     runes = account.equipped_runes_for(int(unit_id), rune_mode)
-    return compute_unit_stats(unit, runes, relic_pct=account.relic_stat_pct(int(unit_id)))
+    artifacts = _artifact_stat_bonus(list(account.equipped_artifacts_for(int(unit_id), rune_mode, fill_missing_from_pve=False).values()))
+    stats = compute_unit_stats(unit, runes, relic_pct=account.relic_stat_pct(int(unit_id)))
+    return {stat: value + artifacts[stat] for stat, value in stats.items()}
 
 
 def _card(title: str, *actions: QWidget) -> tuple[QFrame, QVBoxLayout]:
@@ -405,10 +407,13 @@ class UnitBuildEditorWidget(QScrollArea):
         icon: QIcon | None = None,
         role_combo: QComboBox | None = None,
         tick_combo: QComboBox | None = None,
+        skill_combo: QComboBox | None = None,
         weight_start: Dict[str, float] | None = None,
     ) -> None:
         super().__init__(parent)
         self._weight_start = dict(weight_start or {})  # slider positions where the build has no weight of its own
+        self._own_weights = set(getattr(build, "stat_weights", {}) or {})
+        self._skill_combo = skill_combo
         self._name, self._icon, self._role_combo, self._tick_combo = name, icon or QIcon(), role_combo, tick_combo
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
@@ -439,8 +444,15 @@ class UnitBuildEditorWidget(QScrollArea):
         self._role.show()
         if self._tick_combo is not None:
             self._tick_box.setVisible(role.uses_tick)
+        if self._skill_combo is not None:
+            self._skill_box.setVisible("damage" in role.name)
         for widget in self._weight_widgets:
             widget.setVisible(role.uses_weights)
+        # The sliders the user left alone follow the role, or its old start would be saved as the user's own choice.
+        for stat, slider in self.refs.all_stat_weight_sliders().items():
+            if stat not in self._own_weights and slider.value() == round(self._weight_start.get(stat, 0.5) * 10):
+                slider.setValue(round(role.stat_weights.get(stat, 0.5) * 10))
+        self._weight_start = dict(role.stat_weights)
         self._stats_hint.setText(tr("build.stat_targets_short" if role.uses_weights else "build.stat_targets_damage"))
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -704,7 +716,7 @@ class UnitBuildEditorWidget(QScrollArea):
         place_row.addStretch(1)
         title_col.addStretch(1)
         head.addLayout(title_col)
-        for label, combo in (("build.role", self._role_combo), ("build.tick", self._tick_combo)):
+        for label, combo in (("build.role", self._role_combo), ("build.skill", self._skill_combo), ("build.tick", self._tick_combo)):
             if combo is None:
                 continue
             box = QWidget()
@@ -719,6 +731,8 @@ class UnitBuildEditorWidget(QScrollArea):
             combo.show()
             if combo is self._tick_combo:
                 self._tick_box = box
+            elif combo is self._skill_combo:
+                self._skill_box = box
         head.addStretch(1)
         self._actions = QWidget()
         action_row = QHBoxLayout(self._actions)

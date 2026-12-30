@@ -7,14 +7,15 @@ from functools import lru_cache
 import json
 from pathlib import Path
 import threading
-from typing import Dict, List, Tuple, Set, Optional, Callable, Any
+from typing import Dict, Iterable, List, Tuple, Set, Optional, Callable, Any
 
 from ortools.sat.python import cp_model
 
 from desktop_app.domain.artifact_effects import artifact_effect_is_legacy, ARTIFACT_EFFECT_IDS_BY_ARTIFACT_TYPE
-from desktop_app.domain.models import AccountData, Rune, Artifact
+from desktop_app.domain.models import AccountData, Rune, Artifact, team_set_bonus
 from desktop_app.domain.models import projected_mainstat_value as _projected_rune_mainstat_value
 from desktop_app.domain.rune_stats import available_stats
+from desktop_app.domain.skill_damage import ATK_SKILL, SkillDamage
 from desktop_app.domain.speed_ticks import spd_bounds_for_tick
 from desktop_app.engine.efficiency import rune_efficiency, artifact_efficiency
 from desktop_app.domain.presets import (
@@ -1776,8 +1777,9 @@ class GreedyRequest:
     unit_leader_stat_bonus: Dict[int, Dict[str, int]] | None = None
     # Stat weights (Build.stat_weights scale, 0.5 = neutral) for units whose build sets none, e.g. the off strategy.
     unit_stat_weights_by_uid: Dict[int, Dict[str, float]] | None = None
-    # Damage dealers whose runes count only through expected damage (ATK, CD, CR up to 100).
+    # Damage dealers whose runes count only through the expected damage of their skill (plain ATK if none is given).
     unit_damage_focus_uids: Set[int] | None = None
+    unit_damage_skill_by_uid: Dict[int, SkillDamage] | None = None
     unit_min_final_speed: Dict[int, int] | None = None
     unit_max_final_speed: Dict[int, int] | None = None
     unit_speed_tiebreak_weight: Dict[int, int] | None = None
@@ -2059,6 +2061,29 @@ def _builds_for_unit(presets: BuildStore, req: GreedyRequest, uid: int) -> List[
     return sorted(presets.get_unit_builds(req.mode, uid), key=lambda build: build.priority) or [Build.default_any()]
 
 
+def _team_set_bonus(
+    account: AccountData, presets: BuildStore, req: GreedyRequest, uid: int, results: Iterable[GreedyUnitResult]
+) -> Dict[str, int]:
+    """Fight, Tolerance, ... sets in the unit's team (RTA: its own): of *results* where a member is built already,
+    otherwise the sets its builds demand. Counted, but no reason for the solver to pick such a set."""
+    unit, team_of = account.units_by_id.get(int(uid)), dict(req.unit_team_index or {})
+    if unit is None:
+        return {}
+    built = {int(r.unit_id): r for r in results if r.ok}
+    set_of = {r.rune_id: int(r.set_id or 0) for r in account.runes}
+    sets_by_member: List[List[int]] = []
+    for member in req.unit_ids_in_order:
+        if member != uid and (req.mode == "rta" or uid not in team_of or team_of.get(member) != team_of[uid]):
+            continue
+        if member in built:
+            sets_by_member.append([set_of.get(int(rid), 0) for rid in built[member].runes_by_slot.values()])
+            continue
+        options = [option for build in _builds_for_unit(presets, req, member) for option in build.set_options]
+        if len(options) == 1:
+            sets_by_member.append(list(Counter(_count_required_set_pieces(options[0])).elements()))
+    return team_set_bonus(unit, sets_by_member)
+
+
 def _count_required_set_pieces(set_names: List[str]) -> Dict[int, int]:
     needed: Dict[int, int] = {}
     for name in set_names:
@@ -2087,16 +2112,28 @@ def _add_set_stat_bonus_terms(
         terms_by_effect[int(eff_id)].append(int(bonus) * done)
 
 
-_ARTIFACT_FLAT_ATK_MAIN = 101
+_ARTIFACT_MAIN_STAT = {100: "HP", 101: "ATK", 102: "DEF"}
+_STAT_EFFECT_IDS = {"HP": (1, 2), "ATK": (3, 4), "DEF": (5, 6)}  # flat, percent
+
+
+def _artifact_main_bonus(art: Artifact) -> Tuple[str, int]:
+    """("ATK", 100) for an artifact with ATK main stat."""
+    eff_id, value = (int(v or 0) for v in (art.pri_effect or (0, 0))[:2])
+    return _ARTIFACT_MAIN_STAT.get(eff_id, ""), value
 
 
 @dataclass
 class _DamageParts:
-    """Model expressions behind expected damage: ATK% and flat ATK bonus, CD, and CR capped at 100."""
-    atk_pct: Any
-    atk_flat: Any
+    """Model expressions behind the damage of *skill*: the bonuses on HP, ATK and DEF, SPD, CD, and CR capped at 100."""
+    skill: SkillDamage
+    base: Dict[str, int]
+    pct: Dict[str, Any]
+    flat: Dict[str, Any]
+    spd: Any
     cd: Any
     cr: Any
+    start: Dict[str, float]  # first point the damage is linearised at: a typical nuker
+    scale: float  # brings the skill's multiplier down to 1x ATK, the size the other objective terms are tuned for
 
 
 def _add_damage_parts(
@@ -2107,10 +2144,14 @@ def _add_damage_parts(
     artifacts_by_type: Dict[int, List[Artifact]],
     xas: Dict[Tuple[int, int], Any],
     set_piece_vars: Dict[int, List[Any]],
-    base_cr_total: int,
+    base: Dict[str, int],
+    final_speed: Any,
     lead: Dict[str, int],
+    relic_pct: Dict[str, int],
+    skill: SkillDamage,
 ) -> _DamageParts:
-    terms: Dict[int, List[Any]] = {3: [], 4: [], 9: [], 10: []}
+    """*base* holds HP, ATK, DEF, SPD, CR and CD without gear; *final_speed* the combat speed of the model."""
+    terms: Dict[int, List[Any]] = {eff_id: [] for eff_id in (1, 2, 3, 4, 5, 6, 9, 10)}
     for slot in range(1, 7):
         for r in runes_by_slot[slot]:
             xv = xs[(slot, int(r.rune_id))]
@@ -2121,48 +2162,63 @@ def _add_damage_parts(
     _add_set_stat_bonus_terms(model, set_piece_vars, terms, f"dmg_u{uid}")
     for art_type in (1, 2):
         for art in artifacts_by_type[art_type]:
-            if art.pri_effect and int(art.pri_effect[0] or 0) == _ARTIFACT_FLAT_ATK_MAIN:
-                terms[3].append(int(art.pri_effect[1] or 0) * xas[(art_type, int(art.artifact_id))])
+            stat, value = _artifact_main_bonus(art)
+            if stat:
+                terms[_STAT_EFFECT_IDS[stat][0]].append(value * xas[(art_type, int(art.artifact_id))])
     cr = model.NewIntVar(0, 100, f"dmg_cr_u{uid}")
-    model.Add(cr <= int(base_cr_total) + sum(terms[9]))
-    return _DamageParts(sum(terms[4]), sum(terms[3]) + int(lead.get("ATK", 0)), sum(terms[10]) + int(lead.get("CD", 0)), cr)
-
-
-def _damage_objective(parts: _DamageParts, base_atk: int, ref: Tuple[float, float, float]) -> Any:
-    """Expected damage ATK * (1 + CD% * CR% / 10^4), linearised at ref = (ATK, CD, CR), x100."""
-    atk, cd, cr = ref
-    d_atk = 1.0 + cd * cr / 10000.0
-    return (
-        int(round(d_atk * base_atk)) * parts.atk_pct
-        + int(round(100 * d_atk)) * parts.atk_flat
-        + int(round(atk * cr / 100.0)) * parts.cd
-        + int(round(atk * cd / 100.0)) * parts.cr
+    model.Add(cr <= int(base["CR"]) + int(lead.get("CR", 0)) + sum(terms[9]))
+    start = {stat: factor * base[stat] + lead.get(stat, 0) for stat, factor in (("HP", 2.2), ("ATK", 3.2), ("DEF", 2.0))}
+    start.update(SPD=base["SPD"] + 100.0, CD=250.0, CR=100.0)
+    plain = skill.amount({**start, "CD": 0, "CR": 0}) / (1 + skill.skill_ups)
+    return _DamageParts(
+        skill=skill,
+        base=base,
+        pct={stat: sum(terms[pct]) + int(relic_pct.get(stat, 0)) for stat, (_flat, pct) in _STAT_EFFECT_IDS.items()},
+        flat={stat: sum(terms[flat]) + int(lead.get(stat, 0)) for stat, (flat, _pct) in _STAT_EFFECT_IDS.items()},
+        spd=final_speed,
+        cd=sum(terms[10]) + int(lead.get("CD", 0)),
+        cr=cr,
+        start=start,
+        scale=start["ATK"] / plain if plain > 0 else 1.0,
     )
 
 
-def _damage_ref_from(solver: cp_model.CpSolver, parts: _DamageParts, base_atk: int, base_cd: int) -> Tuple[float, float, float]:
+def _damage_objective(parts: _DamageParts, ref: Dict[str, float]) -> Any:
+    """Expected damage of the skill, linearised at the stats *ref*, x100."""
+    gain = {stat: 100 * parts.scale * value for stat, value in parts.skill.gradient(ref).items()}
+    out = int(round(gain["SPD"])) * parts.spd + int(round(gain["CD"])) * parts.cd + int(round(gain["CR"])) * parts.cr
+    for stat in _STAT_EFFECT_IDS:
+        out += int(round(gain[stat] * parts.base[stat] / 100.0)) * parts.pct[stat] + int(round(gain[stat])) * parts.flat[stat]
+    return out
+
+
+def _damage_ref_from(solver: cp_model.CpSolver, parts: _DamageParts) -> Dict[str, float]:
     def value(expr: Any) -> int:
         return int(expr) if isinstance(expr, int) else int(solver.Value(expr))
-    return (
-        base_atk * (1 + value(parts.atk_pct) / 100.0) + value(parts.atk_flat),
-        float(base_cd + value(parts.cd)),
-        float(value(parts.cr)),
-    )
+    out = {stat: parts.base[stat] * (1 + value(parts.pct[stat]) / 100.0) + value(parts.flat[stat]) for stat in _STAT_EFFECT_IDS}
+    return {**out, "SPD": float(value(parts.spd)), "CD": float(parts.base["CD"] + value(parts.cd)), "CR": float(value(parts.cr))}
 
 
 def _expected_damage(
-    runes: List[Rune], artifacts: List[Artifact], base_atk: int, base_cd: int, base_cr: int, lead: Dict[str, int]
+    runes: List[Rune], artifacts: List[Artifact], base: Dict[str, int], final_speed: int, lead: Dict[str, int],
+    relic_pct: Dict[str, int], skill: SkillDamage,
 ) -> float:
     """Same quantity the damage objective maximises, for a finished build."""
-    total = {eff_id: sum(_rune_stat_total(r, eff_id) for r in runes) for eff_id in (3, 4, 9, 10)}
+    total = {eff_id: sum(_rune_stat_total(r, eff_id) for r in runes) for eff_id in (1, 2, 3, 4, 5, 6, 9, 10)}
     set_ids = [int(r.set_id or 0) for r in runes]
     for sid, (eff_id, bonus) in SET_STAT_BONUS.items():
         if int(eff_id) in total:
             total[int(eff_id)] += int(bonus) * (set_ids.count(int(sid)) // int(SET_SIZES.get(int(sid), 2) or 2))
-    total[3] += sum(int(a.pri_effect[1] or 0) for a in artifacts if a.pri_effect and int(a.pri_effect[0] or 0) == _ARTIFACT_FLAT_ATK_MAIN)
-    atk = base_atk * (1 + total[4] / 100.0) + total[3] + lead.get("ATK", 0)
-    cd = base_cd + total[10] + lead.get("CD", 0)
-    return atk * (1 + cd * min(100, base_cr + total[9] + lead.get("CR", 0)) / 10000.0)
+    for stat, value in map(_artifact_main_bonus, artifacts):
+        if stat:
+            total[_STAT_EFFECT_IDS[stat][0]] += value
+    stats = {
+        stat: base[stat] * (1 + (total[pct] + relic_pct.get(stat, 0)) / 100.0) + total[flat] + lead.get(stat, 0)
+        for stat, (flat, pct) in _STAT_EFFECT_IDS.items()
+    }
+    return skill.amount({
+        **stats, "SPD": final_speed, "CD": base["CD"] + total[10] + lead.get("CD", 0), "CR": base["CR"] + total[9] + lead.get("CR", 0),
+    })
 
 
 def _max_set_stat_bonus(eff_id: int) -> int:
@@ -2415,6 +2471,7 @@ def _diagnose_single_unit_infeasible(
 
 def _diagnose_single_unit_hard_constraint_conflict(
     runes_by_slot: Dict[int, List[Rune]],
+    artifacts_by_type: Dict[int, List[Artifact]],
     builds: List[Build],
     base_hp: int,
     base_atk: int,
@@ -2493,10 +2550,14 @@ def _diagnose_single_unit_hard_constraint_conflict(
             total += int(best)
         return int(total)
 
+    def _max_artifact_main(stat: str) -> int:
+        mains = {t: map(_artifact_main_bonus, arts) for t, arts in artifacts_by_type.items()}
+        return sum(max((value for name, value in per_type if name == stat), default=0) for per_type in mains.values())
+
     relic_pct = relic_pct or {}
-    hp_bonus_max = _max_primary_bonus(int(base_hp or 0), 1, 2) + int(int(base_hp or 0) * (_max_set_stat_bonus(2) + relic_pct.get("HP", 0)) / 100)
-    atk_bonus_max = _max_primary_bonus(int(base_atk or 0), 3, 4) + int(int(base_atk or 0) * (_max_set_stat_bonus(4) + relic_pct.get("ATK", 0)) / 100)
-    def_bonus_max = _max_primary_bonus(int(base_def or 0), 5, 6) + int(int(base_def or 0) * (_max_set_stat_bonus(6) + relic_pct.get("DEF", 0)) / 100)
+    hp_bonus_max = _max_primary_bonus(int(base_hp or 0), 1, 2) + int(int(base_hp or 0) * (_max_set_stat_bonus(2) + relic_pct.get("HP", 0)) / 100) + _max_artifact_main("HP")
+    atk_bonus_max = _max_primary_bonus(int(base_atk or 0), 3, 4) + int(int(base_atk or 0) * (_max_set_stat_bonus(4) + relic_pct.get("ATK", 0)) / 100) + _max_artifact_main("ATK")
+    def_bonus_max = _max_primary_bonus(int(base_def or 0), 5, 6) + int(int(base_def or 0) * (_max_set_stat_bonus(6) + relic_pct.get("DEF", 0)) / 100) + _max_artifact_main("DEF")
     cr_bonus_max = _max_sum_for_effect(9) + _max_set_stat_bonus(9)
     cd_bonus_max = _max_sum_for_effect(10) + _max_set_stat_bonus(10)
     res_bonus_max = _max_sum_for_effect(11) + _max_set_stat_bonus(11)
@@ -2825,6 +2886,7 @@ def _add_build_constraints(
 
     min_stats = dict(getattr(b, "min_stats", {}) or {})
     if min_stats:
+        main_by_artifact = {(t, int(a.artifact_id)): _artifact_main_bonus(a) for t in (1, 2) for a in artifacts_by_type[t]}
         terms: Dict[int, List[Any]] = {eff_id: [] for eff_id in (9, 10, 11, 12, 1, 2, 3, 4, 5, 6)}
         for slot in range(1, 7):
             for r in runes_by_slot[slot]:
@@ -2833,6 +2895,10 @@ def _add_build_constraints(
                     value = _rune_stat_total(r, eff_id)
                     if value:
                         eff_terms.append(value * xv)
+        for (art_type, art_id), xav in xas.items():
+            stat, value = main_by_artifact[(art_type, art_id)]
+            if stat:
+                terms[_STAT_EFFECT_IDS[stat][0]].append(value * xav)
         _add_set_stat_bonus_terms(model, set_choice_vars, {k: terms[k] for k in (9, 10, 11, 12, 2, 4, 6)}, f"mns_u{uid}_b{b_idx}")
         for key, base_value, eff_id in (("CR", base_cr, 9), ("CD", base_cd, 10), ("RES", base_res, 11), ("ACC", base_acc, 12)):
             if int(min_stats.get(key, 0) or 0) > 0:
@@ -3122,6 +3188,7 @@ def _solve_single_unit_best(
     combat_stat_bonus: Optional[Dict[str, int]] = None,
     default_stat_weights: Optional[Dict[str, float]] = None,
     damage_focus: bool = False,
+    damage_skill: SkillDamage = ATK_SKILL,
 ) -> GreedyUnitResult:
     """
     Solve for ONE unit:
@@ -3276,9 +3343,14 @@ def _solve_single_unit_best(
     overcap_acc = int(base_acc or 0) + int(combat_bonus.get("ACC", 0) or 0)
     overcap_penalty_expr = _add_overcap_penalty(model, uid, overcap_cr, overcap_res, overcap_acc, sm, set_choice_vars)
     damage_parts = None
-    damage_ref = (3.2 * int(base_atk or 0) + int(combat_bonus.get("ATK", 0) or 0), 250.0, 100.0)  # start: a typical nuker, refined after each solve
+    damage_ref: Dict[str, float] = {}  # refined after each solve
     if damage_focus:
-        damage_parts = _add_damage_parts(model, uid, runes_by_slot, x, artifacts_by_type, xa, set_choice_vars, overcap_cr, combat_bonus)
+        damage_parts = _add_damage_parts(
+            model, uid, runes_by_slot, x, artifacts_by_type, xa, set_choice_vars,
+            {"HP": base_hp, "ATK": base_atk, "DEF": base_def, "SPD": base_spd, "CR": base_cr, "CD": base_cd},
+            sm.final, combat_bonus, account.relic_stat_pct(uid) if account else {}, damage_skill,
+        )
+        damage_ref = damage_parts.start
 
     # quality objective (2nd phase after speed is pinned)
     unit_role = _arena_role_from_archetype(str(unit_archetype or ""))
@@ -3512,7 +3584,14 @@ def _solve_single_unit_best(
     def quality_sum() -> Any:
         if damage_parts is None:
             return sum(quality_terms)
-        return sum(quality_terms) + _damage_objective(damage_parts, int(base_atk or 0), damage_ref)
+        return sum(quality_terms) + _damage_objective(damage_parts, damage_ref)
+
+    def start_from_found() -> None:
+        """The next solve starts from the build found last, so it stays feasible however short its time is."""
+        found = list(solver.ResponseProto().solution)
+        model.ClearHints()
+        model.Proto().solution_hint.vars.extend(range(len(found)))
+        model.Proto().solution_hint.values.extend(found)
 
     objective: Optional[Callable[[], Any]] = None
     best_speed = 0
@@ -3540,6 +3619,7 @@ def _solve_single_unit_best(
                 keep_speed_min = max(0, int(best_speed) - max(0, int(speed_slack_for_quality)))
             # Keep speed near optimum but allow small slack so quality can win.
             model.Add(final_speed_expr >= keep_speed_min)
+            start_from_found()
             objective = lambda: quality_sum() + (int(speed_tiebreak_weight) * final_speed_expr)
             model.Maximize(objective())
             solver.parameters.max_time_in_seconds = float(time_limit_s)
@@ -3561,16 +3641,13 @@ def _solve_single_unit_best(
     if damage_parts is not None and objective is not None and status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         # The damage objective is linear around damage_ref: re-centre it on the build found until it settles.
         for _ in range(2):
-            new_ref = _damage_ref_from(solver, damage_parts, int(base_atk or 0), int(base_cd or 0))
-            if all(abs(a - b) <= 0.01 * max(1.0, abs(b)) for a, b in zip(new_ref, damage_ref)):
+            new_ref = _damage_ref_from(solver, damage_parts)
+            if all(abs(new_ref[stat] - old) <= 0.01 * max(1.0, abs(old)) for stat, old in damage_ref.items()):
                 break
             damage_ref = new_ref
-            found = list(solver.ResponseProto().solution)
-            model.ClearHints()
-            model.Proto().solution_hint.vars.extend(range(len(found)))
-            model.Proto().solution_hint.values.extend(found)
+            start_from_found()
             model.Maximize(objective())
-            status = solver.Solve(model)  # starts from the complete hint, so it stays feasible
+            status = solver.Solve(model)
             if is_cancelled and is_cancelled():
                 return GreedyUnitResult(uid, False, tr("opt.cancelled"), runes_by_slot={})
 
@@ -3579,6 +3656,7 @@ def _solve_single_unit_best(
         if str(detail) == str(tr("opt.feasible")):
             hard_detail = _diagnose_single_unit_hard_constraint_conflict(
                 runes_by_slot=runes_by_slot,
+                artifacts_by_type=artifacts_by_type,
                 builds=builds,
                 base_hp=int(base_hp or 0),
                 base_atk=int(base_atk or 0),
@@ -3789,8 +3867,13 @@ def _evaluate_pass_score(
             focus_damage += _expected_damage(
                 [runes_by_id[int(rid)] for rid in res.runes_by_slot.values() if int(rid) in runes_by_id],
                 [artifacts_by_id[int(aid)] for aid in (res.artifacts_by_type or {}).values() if int(aid) in artifacts_by_id],
-                base_atk, int((unit.crit_dmg or 50) if unit else 50), int((unit.crit_rate or 15) if unit else 15),
-                (req.unit_leader_stat_bonus or {}).get(int(uid)) or {},
+                {"HP": base_hp, "ATK": base_atk, "DEF": base_def,
+                 "CD": int((unit.crit_dmg or 50) if unit else 50), "CR": int((unit.crit_rate or 15) if unit else 15)},
+                int(res.final_speed or 0),
+                Counter((req.unit_leader_stat_bonus or {}).get(int(uid)) or {})
+                + Counter(_team_set_bonus(account, BuildStore(), req, uid, results)),
+                account.relic_stat_pct(uid),
+                (req.unit_damage_skill_by_uid or {}).get(int(uid), ATK_SKILL),
             )
         ok_count += 1
         unit_scores.append(int(unit_quality))
@@ -4049,9 +4132,11 @@ def _run_pass_with_profile(
             balance_speed_with_sets=(
                 speed_tie_raw is None and not any(_build_has_user_constraints(build) for build in builds)
             ),
-            combat_stat_bonus=(req.unit_leader_stat_bonus or {}).get(int(uid)),
+            combat_stat_bonus=Counter((req.unit_leader_stat_bonus or {}).get(int(uid)) or {})
+            + Counter(_team_set_bonus(account, presets, req, uid, results)),
             default_stat_weights=(req.unit_stat_weights_by_uid or {}).get(int(uid)),
             damage_focus=int(uid) in (req.unit_damage_focus_uids or set()),
+            damage_skill=(req.unit_damage_skill_by_uid or {}).get(int(uid), ATK_SKILL),
         )
         if str(r.message or "") == tr("opt.cancelled"):
             break

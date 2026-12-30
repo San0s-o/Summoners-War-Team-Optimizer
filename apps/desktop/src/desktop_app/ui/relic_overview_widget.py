@@ -11,11 +11,9 @@ from PySide6.QtCore import QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QComboBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QSizePolicy,
@@ -26,7 +24,8 @@ from PySide6.QtWidgets import (
 from desktop_app.domain.models import RELIC_UNIQUE, AccountData, Relic
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
-from desktop_app.ui.widgets.card_grid import filter_bar
+from desktop_app.ui.widgets import chips
+from desktop_app.ui.widgets.card_grid import filter_bar, reset_button
 
 
 _ELEMENT_ORDER: dict[int, int] = {
@@ -148,7 +147,6 @@ class RelicOverviewWidget(QWidget):
         self._account: Optional[AccountData] = None
         self._monster_name_fn = monster_name_fn
         self._monster_icon_fn = monster_icon_fn
-        self._updating_filters = False
         self._search_text: str = ""
 
         layout = QVBoxLayout(self)
@@ -158,21 +156,13 @@ class RelicOverviewWidget(QWidget):
         self._search_box = QLineEdit()
         self._search_box.setPlaceholderText(tr("relic_opt.search_placeholder"))
         self._search_box.textChanged.connect(self._on_search_changed)
-        filter_frame, search_row, filters = filter_bar(self._search_box)
-        self.lbl_filter_main = QLabel("")
-        filters.addWidget(self.lbl_filter_main)
-        self.combo_filter_main = QComboBox()
-        self.combo_filter_main.setMinimumWidth(dp(120))
-        self.combo_filter_main.currentIndexChanged.connect(self._on_filters_changed)
-        filters.addWidget(self.combo_filter_main)
-        filters.addStretch(1)
-        self.btn_reset_filters = QPushButton("")
-        self.btn_reset_filters.setProperty("ghost", True)
-        self.btn_reset_filters.clicked.connect(self._on_reset_filters)
-        search_row.addWidget(self.btn_reset_filters)
+        filter_frame, search_row, groups, _side = filter_bar(self._search_box)
         search_row.addStretch(1)
+        self.btn_reset_filters = reset_button(search_row, self._on_reset_filters)
         self.lbl_info = QLabel("")
         search_row.addWidget(self.lbl_info)
+        self.lbl_main, row = chips.group(groups)
+        self._main_chips = {main: chips.chip(row, "", self.refresh) for main in _MAIN_PROP_LABEL_KEYS}
         layout.addWidget(filter_frame)
         layout.setSpacing(dp(8))
 
@@ -309,7 +299,9 @@ class RelicOverviewWidget(QWidget):
 
     # ── Public API ───────────────────────────────────────────────
     def retranslate(self) -> None:
-        self.lbl_filter_main.setText(tr("relic_opt.filter_main"))
+        self.lbl_main.setText(tr("relic_opt.col.main_property").upper())
+        for main, btn in self._main_chips.items():
+            btn.setText(tr(_MAIN_PROP_LABEL_KEYS[main]))
         self.btn_reset_filters.setText(tr("relic_opt.filter_reset"))
         self._search_box.setPlaceholderText(tr("relic_opt.search_placeholder"))
         self.table.setHorizontalHeaderLabels([
@@ -330,42 +322,15 @@ class RelicOverviewWidget(QWidget):
         self._search_text = (text or "").strip().lower()
         self.refresh()
 
-    def _on_filters_changed(self, _index: int) -> None:
-        if self._updating_filters:
-            return
-        self.refresh()
-
     def _on_reset_filters(self) -> None:
-        self._updating_filters = True
-        self.combo_filter_main.blockSignals(True)
-        try:
-            self.combo_filter_main.setCurrentIndex(0)
-        finally:
-            self.combo_filter_main.blockSignals(False)
-            self._updating_filters = False
+        chips.uncheck_all(self._main_chips.values())
+        self._search_box.blockSignals(True)
         self._search_box.clear()
+        self._search_box.blockSignals(False)
         self._search_text = ""
         self.refresh()
 
-    # ── Filters / population ─────────────────────────────────────
-    def _populate_filters(self) -> None:
-        current_type = int(self.combo_filter_main.currentData() or 0)
-        self._updating_filters = True
-        self.combo_filter_main.blockSignals(True)
-        try:
-            self.combo_filter_main.clear()
-            self.combo_filter_main.addItem(tr("relic_opt.filter_all"), 0)
-            for main_type in sorted(_MAIN_PROP_LABEL_KEYS):
-                self.combo_filter_main.addItem(tr(_MAIN_PROP_LABEL_KEYS[main_type]), main_type)
-            # Restore previous selection
-            for i in range(self.combo_filter_main.count()):
-                if int(self.combo_filter_main.itemData(i) or 0) == current_type:
-                    self.combo_filter_main.setCurrentIndex(i)
-                    break
-        finally:
-            self.combo_filter_main.blockSignals(False)
-            self._updating_filters = False
-
+    # ── Filters ──────────────────────────────────────────────────
     def _row_matches_search(self, relic: Relic) -> bool:
         if not self._search_text:
             return True
@@ -382,16 +347,14 @@ class RelicOverviewWidget(QWidget):
         return any(self._search_text in part for part in haystack_parts if part)
 
     # ── Rendering ────────────────────────────────────────────────
-    def refresh(self) -> None:
+    def refresh(self, *_args) -> None:
         relics: list[Relic] = list(self._account.relics) if self._account else []
 
-        if self.combo_filter_main.count() == 0:
-            self._populate_filters()
-
-        type_filter = int(self.combo_filter_main.currentData() or 0)
+        mains = chips.checked(self._main_chips)
+        self.btn_reset_filters.setVisible(bool(mains or self._search_text))
         filtered: list[Relic] = []
         for r in relics:
-            if type_filter and int(r.main_property_type or 0) != type_filter:
+            if mains and int(r.main_property_type or 0) not in mains:
                 continue
             if not self._row_matches_search(r):
                 continue

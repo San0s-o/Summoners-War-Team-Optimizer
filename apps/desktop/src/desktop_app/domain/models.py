@@ -1,8 +1,9 @@
 from __future__ import annotations
+from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple
+from typing import Dict, Iterable, List, Set, Tuple
 
-from desktop_app.domain.presets import SET_SIZES, SET_STAT_BONUS
+from desktop_app.domain.presets import SET_SIZES, SET_STAT_BONUS, TEAM_SET_BONUS
 
 @dataclass(frozen=True)
 class Unit:
@@ -135,6 +136,9 @@ class AccountData:
     # an empty dict means it was included but the player owns 0 gems.
     craft_stuff: Dict[int, int] = field(default_factory=dict)
     craft_stuff_imported: bool = False   # True once craft_stuff was parsed from JSON
+    # Gems and grindstones in stock: (craft_type, craft_type_id) -> amount. Both kinds share their craft_type_ids.
+    rune_stones: Dict[Tuple[int, int], int] = field(default_factory=dict)
+    locked_rune_ids: Set[int] = field(default_factory=set)
 
     # Skill master list: skill_id → max_level / icon_filename (no extension)
     skill_max_levels: Dict[int, int] = field(default_factory=dict)
@@ -291,6 +295,20 @@ def projected_mainstat_value(rune: Rune) -> int:
         return raw
     at_15 = _MAINSTAT_AT_15.get(int(rune.rune_class or 0) % 10, {}).get(eff_id)
     return int(at_15) if at_15 else int(round(raw * 15.0 / upgrade))
+
+
+def team_set_bonus(unit: Unit, sets_by_member: Iterable[Iterable[int]]) -> Dict[str, int]:
+    """What the completed Fight, Tolerance, ... sets of the team add to one monster, like a leader skill.
+
+    *sets_by_member* holds the rune set ids each member wears; pass only the monster's own in RTA."""
+    percent: Dict[str, int] = {}
+    for set_ids in sets_by_member:
+        worn = Counter(set_ids)
+        for sid, (stat, amount) in TEAM_SET_BONUS.items():
+            if done := worn[sid] // SET_SIZES[sid]:
+                percent[stat] = percent.get(stat, 0) + amount * done
+    base = {"HP": unit.base_con * 15, "ATK": unit.base_atk, "DEF": unit.base_def}
+    return {stat: int(base[stat] * pct / 100) if stat in base else pct for stat, pct in percent.items()}
 
 
 def compute_unit_stats(unit: Unit, equipped_runes: List[Rune],

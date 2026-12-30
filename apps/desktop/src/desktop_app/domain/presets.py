@@ -103,6 +103,15 @@ SET_STAT_BONUS: dict[int, tuple[int, int]] = {
     8: (4, 35),   # Fatal: ATK +35%
 }
 
+# Per completed set, for every ally in battle (stacks): set_id -> (stat, % of the base value, for RES/ACC points).
+TEAM_SET_BONUS: dict[int, tuple[str, int]] = {
+    19: ("ATK", 8),   # Fight
+    20: ("DEF", 8),   # Determination
+    21: ("HP", 8),    # Enhance
+    22: ("ACC", 10),  # Accuracy
+    23: ("RES", 10),  # Tolerance
+}
+
 
 # ============================================================
 # Rune Mainstat mapping (Export pri_eff[0] -> key)

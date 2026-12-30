@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from desktop_app.domain.models import AccountData, Artifact, Rune, Unit
 from desktop_app.domain.presets import Build, BuildStore
+from desktop_app.domain.skill_damage import SkillDamage
 from desktop_app.engine import greedy_optimizer
 from desktop_app.engine import off_optimizer as off
 from desktop_app.engine.off_optimizer import (
@@ -96,8 +97,7 @@ def test_boosted_damage_dealer_in_front_does_not_slow_the_team_down(tmp_path):
 
 
 def _moves_before_the_enemy(speeds, effects):
-    turns = off._simulate_mirror_opening(list(speeds), speeds, effects, max_actions=len(speeds))
-    return [t.side for t in turns] == ["off"] * len(speeds)
+    return off._simulate_opening(list(speeds), speeds, effects, max(speeds.values()))[-1].unit_id == off.ENEMY
 
 
 def test_speed_after_the_boost_is_the_lowest_that_still_moves_before_the_enemy():
@@ -111,13 +111,13 @@ def test_speed_after_the_boost_is_the_lowest_that_still_moves_before_the_enemy()
     assert list(fast_enough_speeds([1, 2, 3], {1: 300}, only_2)) == [2]
 
 
-def _first_turn_damage(account, profile="gpu_combo", effects=None, chosen=None):
+def _first_turn_damage(account, profile="gpu_combo", effects=None, chosen=None, enemy_spd=0):
     # The dealer leads the deck, but whoever boosts has to move first.
     req = OffOptimizerRequest(
         unit_ids=[DEALER, SUPPORT], strategy=STRATEGY_FIRST_TURN_DAMAGE, expected_opening_order=[DEALER, SUPPORT],
         workers=2, time_limit_per_unit_s=2.0, quality_profile=profile, pass_count=1,
         turn_effects_by_unit={SUPPORT: OpeningTurnEffect(atb_boost_pct=30.0)} if effects is None else effects,
-        unit_role_by_uid=chosen or {},
+        unit_role_by_uid=chosen or {}, enemy_spd=enemy_spd,
     )
     result = off.optimize_off_optimizer(account, BuildStore(), req)
     assert all(r.ok for r in result.optimization.results), [r.message for r in result.optimization.results]
@@ -130,6 +130,10 @@ def test_first_turn_damage_gives_the_dealer_just_enough_speed(profile):
     assert result.ok and speeds[SUPPORT] == 280  # every fast rune
     needed = fast_enough_speeds([SUPPORT, DEALER], {SUPPORT: 280}, {SUPPORT: OpeningTurnEffect(atb_boost_pct=30.0)})[DEALER]
     assert needed <= speeds[DEALER] < needed + 30  # one fast rune less would be too slow
+    result, relaxed = _first_turn_damage(_account(), profile, enemy_spd=200)
+    assert result.ok and relaxed[SUPPORT] == 280 and relaxed[DEALER] < speeds[DEALER]  # a slow enemy leaves more damage
+    result, _speeds = _first_turn_damage(_account(), profile, enemy_spd=300)
+    assert not result.ok and result.opening.missing[SUPPORT] == 20
 
 
 @pytest.mark.parametrize("profile", ["gpu_combo", "max_quality"])
@@ -164,6 +168,16 @@ def test_first_turn_damage_still_builds_a_team_that_cannot_be_fast_enough(profil
     assert not result.ok and speeds == {SUPPORT: 280, DEALER: 95}
     result, speeds = _first_turn_damage(_account(), profile, effects={})  # no boost: the first in the order races
     assert not result.ok and speeds[DEALER] > speeds[SUPPORT]
+
+
+def test_an_unreachable_enemy_gets_the_fastest_team_and_the_real_gap():
+    req = OffOptimizerRequest(
+        unit_ids=[SUPPORT, DEALER], strategy=off.STRATEGY_FIRST_TURN, workers=2, time_limit_per_unit_s=2.0, pass_count=3, enemy_spd=400,
+        turn_effects_by_unit={SUPPORT: OpeningTurnEffect(atb_boost_pct=30.0)},
+    )
+    result = off.optimize_off_optimizer(_account(), BuildStore(), req)
+    assert not result.ok and all(r.ok for r in result.optimization.results)
+    assert result.opening.missing[SUPPORT] == 400 - 280  # with every fast rune
 
 
 @pytest.mark.parametrize("profile", ["gpu_combo", "max_quality"])
@@ -256,13 +270,15 @@ def dialog(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     parent, account, opened = QWidget(), _account(), []
 
-    def make(strategy, store, chosen=None):
+    def make(strategy, store, chosen=None, skills=None):
         units = [(SUPPORT, "Support"), (DEALER, "Dealer")]
 
-        def roles(order, effects, choices):
+        def roles(order, effects, choices, slots):
             fx = {u: OpeningTurnEffect(float(c["atb_boost_pct"])) for u, c in effects.items() if c.get("atb_boost_pct")}
             return strategy_roles(account, OffOptimizerRequest(
-                unit_ids=order, strategy=strategy, turn_effects_by_unit=fx, unit_role_by_uid=choices), order)
+                unit_ids=order, strategy=strategy, turn_effects_by_unit=fx, unit_role_by_uid=choices,
+                unit_damage_skill_by_uid={uid: SkillDamage(expression="ATK" if slot != 3 else "DEF") for uid, slot in slots.items()},
+            ), order)
 
         second = strategy == STRATEGY_SECOND_TURN
         opened.append(BuildDialog(
@@ -270,6 +286,7 @@ def dialog(tmp_path, monkeypatch):
             show_turn_effect_controls=not second, leaders=[DEALER], lead_texts={SUPPORT: "HP +33%", DEALER: ""},
             order_turn_effect_capabilities={DEALER: {"has_atb_boost": True, "max_atb_boost_pct": 30}},
             strategy=strategy, roles_fn=roles, role_options=off.ROLE_CHOICES.get(strategy, ()), role_choices=chosen,
+            skill_options={DEALER: [(1, "S1 · ATK"), (3, "S3 · DEF")], SUPPORT: []}, skill_choices=skills,
         ))
         opened[-1]._ensure_all_editor_pages()
         app.processEvents()
@@ -316,6 +333,22 @@ def test_role_can_be_chosen_per_monster(dialog, tmp_path):
     boosted._role_combos[DEALER].setCurrentIndex(1)
     assert boosted.role_choices()[DEALER] == "opener" and boosted.team_order_by_lists() == [[DEALER, SUPPORT]]
     assert dialog(STRATEGY_FIRST_TURN, _store(tmp_path), {DEALER: "damage"}).role_choices() == {}
+
+
+def test_damage_skill_can_be_chosen_and_moves_the_priorities(dialog, tmp_path):
+    dlg = dialog(STRATEGY_SECOND_TURN, _store(tmp_path), skills={DEALER: 1})
+    combo, editor = dlg._skill_combos[DEALER], dlg._unit_editors[DEALER]
+    assert list(dlg._skill_combos) == [DEALER] and combo.currentData() == 1 and not editor._skill_box.isHidden()
+    assert (editor.refs.wt_atk.value(), editor.refs.wt_def.value()) == (10, 5)
+    combo.setCurrentIndex(combo.findData(3))
+    assert (editor.refs.wt_atk.value(), editor.refs.wt_def.value()) == (0, 10)
+    assert dlg.skill_choices() == {DEALER: 3}
+    assert dlg._read_stat_weights_from_editor(DEALER) == {}  # the strategy's start, not the user's own choice
+    editor.refs.wt_def.setValue(7)
+    combo.setCurrentIndex(0)
+    assert editor.refs.wt_def.value() == 7 and dlg._read_stat_weights_from_editor(DEALER) == {"DEF": 0.7}
+    bruiser = dialog(STRATEGY_BRUISER, _store(tmp_path), {DEALER: "support"})
+    assert bruiser._unit_editors[DEALER]._skill_box.isHidden()  # not built for damage
 
 
 def test_leader_can_be_chosen_in_every_strategy(dialog, tmp_path):

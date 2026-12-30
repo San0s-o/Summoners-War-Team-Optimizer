@@ -553,6 +553,13 @@ def _normalize_account_data(data: Dict[str, Any]) -> AccountData:
             if item_id > 0 and qty > 0:
                 acc.craft_stuff[item_id] = acc.craft_stuff.get(item_id, 0) + qty
 
+    for item in data.get("rune_craft_item_list") or []:
+        if isinstance(item, dict) and _safe_int(item.get("amount")) > 0:
+            key = (_safe_int(item.get("craft_type")), _safe_int(item.get("craft_type_id")))
+            acc.rune_stones[key] = acc.rune_stones.get(key, 0) + _safe_int(item.get("amount"))
+
+    acc.locked_rune_ids = {_safe_int(x.get("rune_id")) for x in data.get("rune_lock_list") or [] if isinstance(x, dict)}
+
     siege_def_raw = list(data.get("guildsiege_defense_unit_list") or [])
     if not siege_def_raw:
         # Newer exports (since ~11/2026): per-deck list instead of flat unit list.

@@ -91,6 +91,7 @@ class MonsterDB:
         self.skill_descriptions: Dict[int, str] = {}
         self.skill_upgrade_lines: Dict[int, Tuple[str, ...]] = {}
         self.skill_slots: Dict[int, int] = {}
+        self.skill_formulas: Dict[int, Tuple[int, str]] = {}  # active damage skills: hits, SWARFARM formula per hit
 
     def load(self) -> None:
         self._by_id = {}
@@ -100,6 +101,7 @@ class MonsterDB:
         self.skill_descriptions = {}
         self.skill_upgrade_lines = {}
         self.skill_slots = {}
+        self.skill_formulas = {}
         raw = None
         if self.catalog_dir is not None:
             try:
@@ -184,6 +186,9 @@ class MonsterDB:
                 slot = self._safe_int(entry.get("slot"), 0)
                 if slot > 0:
                     self.skill_slots[sw_id] = slot
+                hits, formula = self._safe_int(entry.get("hits"), 0), str(entry.get("formula") or "").strip()
+                if hits > 0 and formula:
+                    self.skill_formulas[sw_id] = (hits, formula)
         except Exception:
             pass
 

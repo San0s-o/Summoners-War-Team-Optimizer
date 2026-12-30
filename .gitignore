@@ -70,6 +70,8 @@ tests/
 !/tests/test_monster_catalog.py
 !/tests/test_auto_rune_sets.py
 !/tests/test_build_dialog.py
+!/tests/test_enemy_speed.py
+!/tests/test_min_stats.py
 !/tests/test_off_content_picker.py
 !/tests/test_off_strategies.py
 !/tests/test_optimize_result.py
@@ -77,6 +79,9 @@ tests/
 !/tests/test_rune_stats_sync.py
 !/tests/test_artifact_conversion_plan.py
 !/tests/test_rune_upgrade_plan.py
+!/tests/test_rune_stock_and_check.py
+!/tests/test_skill_damage.py
+!/tests/test_team_sets.py
 !/tests/test_swex_auto_import.py
 !/tests/test_team_builder.py
 !/tests/test_update_installer.py

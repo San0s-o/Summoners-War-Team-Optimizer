@@ -191,6 +191,7 @@ class BuildDialogSnapshot:
     leader_by_team: Dict[int, int]
     team_effect_control_state: Dict[Tuple[int, int], Dict[str, Any]]
     role_index_by_unit: Dict[int, int]
+    skill_index_by_unit: Dict[int, int]
 
 
 class BuildDialog(QDialog):
@@ -223,9 +224,11 @@ class BuildDialog(QDialog):
         skill_icon_path: Callable[[str], Path | None] | None = None,
         current_rune_mode: str | None = None,
         strategy: str = "",
-        roles_fn: Callable[[List[int], Dict[int, Dict[str, Any]], Dict[int, str]], Dict[int, Any]] | None = None,
+        roles_fn: Callable[[List[int], Dict[int, Dict[str, Any]], Dict[int, str], Dict[int, int]], Dict[int, Any]] | None = None,
         role_options: Tuple[str, ...] = (),
         role_choices: Dict[int, str] | None = None,
+        skill_options: Dict[int, List[Tuple[int, str]]] | None = None,
+        skill_choices: Dict[int, int] | None = None,
     ):
         super().__init__(parent)
         self.setWindowFlags(
@@ -249,7 +252,7 @@ class BuildDialog(QDialog):
         self._unit_rows = list(unit_rows)
         self._unit_rows_by_uid: Dict[int, Tuple[int, str]] = {int(uid): (int(uid), str(lbl)) for uid, lbl in self._unit_rows}
         self._persist_order_fields = bool(persist_order_fields)
-        # Off optimizer: strategy key and (turn order, opening effects, chosen roles) -> StrategyRole of every monster.
+        # Off optimizer: strategy key and (turn order, opening effects, chosen roles, chosen skills) -> StrategyRole of every monster.
         self._strategy = str(strategy or "")
         self._roles_fn = roles_fn
         self._role_combos: Dict[int, QComboBox] = {}  # shown in the editor header of its monster
@@ -264,6 +267,19 @@ class BuildDialog(QDialog):
             combo.setToolTip(tr("build.role_choice_tip"))
             combo.currentIndexChanged.connect(lambda _index: self._order_section.refresh_rows())  # reports back as order change
             self._role_combos[uid] = combo
+        self._skill_combos: Dict[int, QComboBox] = {}  # only for monsters whose damage skills scale differently
+        for uid, options in (skill_options or {}).items():
+            if not options:
+                continue
+            combo = _NoScrollComboBox(self)
+            combo.hide()
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            for slot, label in ((0, tr("build.role_auto")), *options):
+                combo.addItem(label, slot)
+            combo.setCurrentIndex(max(0, combo.findData((skill_choices or {}).get(uid, 0))))
+            combo.setToolTip(tr("build.skill_tip"))
+            combo.currentIndexChanged.connect(lambda _index: self._order_section.refresh_rows())
+            self._skill_combos[uid] = combo
         self._start_effects: Dict[int, Dict[str, Any]] = dict((order_turn_effects or [{}])[0])
         self._artifact_substat_options_by_type = collect_artifact_substat_options_by_type(self._account)
 
@@ -334,8 +350,10 @@ class BuildDialog(QDialog):
             return {}
         order = self._order_section
         if order is None:  # still being built
-            return self._roles_fn([int(uid) for uid, _label in self._unit_rows], self._start_effects, self.role_choices())
-        return self._roles_fn(order.team_order_by_lists()[0], order.team_turn_effects_by_lists()[0], self.role_choices())
+            return self._roles_fn([int(uid) for uid, _label in self._unit_rows], self._start_effects, self.role_choices(), self.skill_choices())
+        return self._roles_fn(
+            order.team_order_by_lists()[0], order.team_turn_effects_by_lists()[0], self.role_choices(), self.skill_choices(),
+        )
 
     def role_choices(self) -> Dict[int, str]:
         """Chosen role per monster, "" for automatic. A saved choice this strategy does not offer stays."""
@@ -344,6 +362,10 @@ class BuildDialog(QDialog):
             saved = self._saved_roles.get(uid, "")
             out[uid] = str(combo.currentData() or "") or (saved if combo.findData(saved) < 0 else "")
         return out
+
+    def skill_choices(self) -> Dict[int, int]:
+        """Slot of the damage skill chosen per monster, 0 for automatic."""
+        return {uid: int(combo.currentData() or 0) for uid, combo in self._skill_combos.items()}
 
     def _role_text(self, uid: int) -> str:
         """The role as coloured text for the turn order list, where the strategy lets the user choose it."""
@@ -481,6 +503,7 @@ class BuildDialog(QDialog):
             leader_by_team=order.capture_leader_state() if order else {},
             team_effect_control_state=order.capture_effect_control_state() if order else {},
             role_index_by_unit={uid: combo.currentIndex() for uid, combo in self._role_combos.items()},
+            skill_index_by_unit={uid: combo.currentIndex() for uid, combo in self._skill_combos.items()},
         )
 
     def _build_footer(self) -> QFrame:
@@ -661,6 +684,7 @@ class BuildDialog(QDialog):
             name=short_unit_name(self._unit_label_by_id.get(int(unit_id), "")),
             icon=self._unit_icon_fn(int(unit_id)),
             role_combo=self._role_combos.get(int(unit_id)),
+            skill_combo=self._skill_combos.get(int(unit_id)),
             tick_combo=self._order_section.tick_combo(int(unit_id)) if self._order_section is not None else None,
             weight_start=self._weight_start(int(unit_id)),
         )
@@ -1306,6 +1330,8 @@ class BuildDialog(QDialog):
 
         for uid, index in snap.role_index_by_unit.items():
             self._role_combos[uid].setCurrentIndex(index)
+        for uid, index in snap.skill_index_by_unit.items():
+            self._skill_combos[uid].setCurrentIndex(index)
         if self._order_section is not None:
             self._order_section.restore_state(
                 snap.team_orders,
@@ -1440,7 +1466,7 @@ class BuildDialog(QDialog):
         return result
 
     def _read_min_stats_from_editor(self, unit_id: int) -> Dict[str, int]:
-        # The editor holds totals (base + runes + relic), stored as plain stat keys.
+        # The editor holds totals (base + runes + artifacts + relic), stored as plain stat keys.
         refs = self._editor_refs(int(unit_id))
         if refs is None:
             return {}

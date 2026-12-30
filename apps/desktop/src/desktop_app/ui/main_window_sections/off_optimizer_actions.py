@@ -11,11 +11,13 @@ from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
 
 from desktop_app.domain.monster_db import leader_bonus
 from desktop_app.domain.optimization_store import SavedOptimization, SavedUnitResult
+from desktop_app.domain.skill_damage import SkillDamage, main_skill, skills_to_choose, typical_stats
 from desktop_app.engine.off_optimizer import (
     OFF_OPTIMIZER_MAX_TEAM_SIZE,
     OFF_OPTIMIZER_MODE,
     LONG_FIGHT_STRATEGIES,
-    MirrorTurn,
+    ENEMY,
+    OpeningTurn,
     OpeningTurnEffect,
     STRATEGY_BOOSTED_DAMAGE,
     STRATEGY_FIRST_TURN,
@@ -133,7 +135,7 @@ def _short_name(window, uid: int) -> str:
     return window.monster_db.name_for(int(unit.unit_master_id)) if unit is not None else str(uid)
 
 
-def _result_summary(window, ids: List[int], results, tune, strategy: str) -> Tuple[str, bool]:
+def _result_summary(window, ids: List[int], results, opening, enemy_spd: int, strategy: str) -> Tuple[str, bool]:
     """One short status line plus whether the run reached its goal."""
     ok_ids = {int(r.unit_id) for r in results if r.ok}
     parts = [tr("off.built", ok=len(ok_ids), total=len(ids))]
@@ -141,47 +143,40 @@ def _result_summary(window, ids: List[int], results, tune, strategy: str) -> Tup
     if missing:
         parts.append(tr("off.not_built", names=", ".join(_short_name(window, uid) for uid in missing)))
         return " · ".join(parts), False
-    if tune is None:  # LONG_FIGHT_STRATEGIES: no mirror check
+    if opening is None:  # LONG_FIGHT_STRATEGIES: no opening race
         return parts[0], True
-    strategy_key = str(strategy or "").strip().lower()
-    if tune.ok:
-        parts.append(tr("off.turn_ok"))
-        return " · ".join(parts), True
-    name = _short_name(window, int(tune.first_cut_by_uid)) if int(tune.first_cut_by_uid or 0) > 0 else "?"
-    if strategy_key == STRATEGY_BOOSTED_DAMAGE:
-        parts.append(tr("off.mirror_cut_accepted", name=name))
-        return " · ".join(parts), True
-    parts.append(tr("off.mirror_cut", name=name))
-    return " · ".join(parts), False
+    accepted = strategy == STRATEGY_BOOSTED_DAMAGE and not enemy_spd  # slow on purpose
+    parts.append(tr("off.moves_first", spd=opening.safe_spd, name=_short_name(window, opening.next_uid)))
+    mirror = "off.mirror_ok" if opening.safe_spd >= opening.mirror_spd else "off.mirror_accepted" if accepted else "off.mirror_cut"
+    parts.append(tr(mirror, spd=opening.mirror_spd))
+    if opening.missing and not accepted:
+        parts.append(tr("off.too_slow", enemy=opening.enemy_spd, names=", ".join(
+            tr("off.lacks_spd", name=_short_name(window, uid), spd=spd) for uid, spd in opening.missing.items())))
+    return " · ".join(parts), opening.ok or accepted
 
 
-def _opening_turn_text(window, turn: MirrorTurn) -> str:
-    return tr(
-        "off.opening_turn",
-        tick=turn.tick,
-        side=tr("off.side_off" if turn.side == "off" else "off.side_mirror"),
-        name=_short_name(window, turn.unit_id),
-        atb=f"{turn.atb_pct:.1f}",
-    )
+def _opening_turn_text(window, turn: OpeningTurn) -> str:
+    name = tr("off.enemy") if turn.unit_id == ENEMY else _short_name(window, turn.unit_id)
+    return tr("off.opening_turn", tick=turn.tick, name=name, atb=f"{turn.atb_pct:.1f}")
 
 
 def refresh_opening_turns(window) -> None:
-    tune = window.off_optimizer_tune
+    opening = window.off_optimizer_opening_check
     label = window.off_optimizer_opening
-    turns = tune.turns if tune else []
+    turns = opening.turns if opening else []
     label.setVisible(bool(turns))
     if not turns:
         label.clear()
         return
     entries = []
     for turn in turns:
-        color = theme.C["accent" if turn.side == "off" else "orange"]
+        color = theme.C["orange" if turn.unit_id == ENEMY else "accent"]
         entries.append(f'<span style="color: {color}">{escape(_opening_turn_text(window, turn))}</span>')
     label.setText(f"<b>{escape(tr('off.last_opening_title'))}</b><br>" + " &nbsp;→&nbsp; ".join(entries))
 
 
 def clear_result_preview(window) -> None:
-    window.off_optimizer_tune = None
+    window.off_optimizer_opening_check = None
     refresh_opening_turns(window)
     window.lbl_off_optimizer_validate.setToolTip("")
     window.off_optimizer_result_cards.render_from_selections(
@@ -196,8 +191,10 @@ def save_state(window) -> None:
             "content": window.off_content,
             "deck": window.off_deck,
             "strategy": str(window.combo_off_optimizer_strategy.currentData() or STRATEGY_FIRST_TURN),
+            "enemy_spd": window.spin_off_optimizer_enemy_spd.value(),
             "leader_uid": int(window.off_optimizer_leader_uid or 0),
             "roles": {str(uid): role for uid, role in window.off_optimizer_roles.items() if role},
+            "skills": {str(uid): slot for uid, slot in window.off_optimizer_skills.items() if slot},
             "turn_effects": {
                 str(uid): dict(cfg or {})
                 for uid, cfg in dict(getattr(window, "off_optimizer_turn_effects", {}) or {}).items()
@@ -226,6 +223,7 @@ def restore_state(window) -> None:
         sidx = window.combo_off_optimizer_strategy.findData(strategy)
         if sidx >= 0:
             window.combo_off_optimizer_strategy.setCurrentIndex(sidx)
+        window.spin_off_optimizer_enemy_spd.setValue(int(raw.get("enemy_spd") or 0))
         window.off_optimizer_leader_uid = int(raw.get("leader_uid", raw.get("speed_lead_uid")) or 0)  # old files: SPD leads only
         effects: Dict[int, Dict[str, object]] = {}
         for uid, cfg in dict(raw.get("turn_effects") or {}).items():
@@ -234,6 +232,7 @@ def restore_state(window) -> None:
                 effects[int(ui)] = dict(cfg)
         window.off_optimizer_turn_effects = effects
         window.off_optimizer_roles = {int(uid): str(role) for uid, role in dict(raw.get("roles") or {}).items()}
+        window.off_optimizer_skills = {int(uid): int(slot) for uid, slot in dict(raw.get("skills") or {}).items()}
         refresh_team(window)
     except Exception:
         return
@@ -433,6 +432,12 @@ def _show_ingame_team(window) -> None:
     )
 
 
+def _skill_label(skill: SkillDamage, stats: Dict[str, float]) -> str:
+    """"S3 · ATK + DEF": the slot and what the skill mainly scales with."""
+    scaling = [stat for stat, share in sorted(skill.shares(stats).items(), key=lambda row: -row[1]) if share > 0.3]
+    return f"S{skill.slot} · {' + '.join(scaling)}"
+
+
 def on_edit_presets(window) -> None:
     if not window.account:
         return
@@ -448,7 +453,11 @@ def on_edit_presets(window) -> None:
     opening = strategy not in LONG_FIGHT_STRATEGIES
     archetypes = ctx.optimizer_archetype_by_uid(window, ids)
 
-    def roles(order: List[int], effects: Dict[int, Dict[str, object]], chosen: Dict[int, str]) -> Dict[int, StrategyRole]:
+    units = {uid: window.account.units_by_id[uid] for uid in ids if uid in window.account.units_by_id}
+
+    def roles(
+        order: List[int], effects: Dict[int, Dict[str, object]], chosen: Dict[int, str], skills: Dict[int, int]
+    ) -> Dict[int, StrategyRole]:
         raw = {
             uid: {**cfg, "single_target": bool((effect_caps.get(uid) or {}).get("atb_boost_single_target", False))}
             for uid, cfg in effects.items()
@@ -456,6 +465,7 @@ def on_edit_presets(window) -> None:
         return strategy_roles(window.account, OffOptimizerRequest(
             unit_ids=order, strategy=strategy, turn_effects_by_unit=_opening_effects(raw), unit_archetype_by_uid=archetypes,
             unit_role_by_uid=chosen,
+            unit_damage_skill_by_uid={uid: main_skill(unit, window.monster_db, skills.get(uid, 0)) for uid, unit in units.items()},
         ), order)
 
     dlg = BuildDialog(
@@ -480,6 +490,11 @@ def on_edit_presets(window) -> None:
         roles_fn=roles,
         role_options=ROLE_CHOICES.get(strategy, ()),
         role_choices=window.off_optimizer_roles,
+        skill_options={} if strategy == STRATEGY_FIRST_TURN else {
+            uid: [(skill.slot, _skill_label(skill, typical_stats(unit))) for skill in skills_to_choose(unit, window.monster_db)]
+            for uid, unit in units.items()
+        },
+        skill_choices=window.off_optimizer_skills,
     )
     if dlg.exec() != QDialog.Accepted:
         return
@@ -496,6 +511,7 @@ def on_edit_presets(window) -> None:
                     cmb._sync_line_edit_to_current()
     window.off_optimizer_leader_uid = next(iter(dlg.team_leaders_by_lists()), 0)
     window.off_optimizer_roles = {**window.off_optimizer_roles, **dlg.role_choices()}
+    window.off_optimizer_skills = {**window.off_optimizer_skills, **dlg.skill_choices()}
     if opening:
         effect_lists = dlg.team_turn_effects_by_lists()
         window.off_optimizer_turn_effects = dict(effect_lists[0]) if effect_lists else {}
@@ -529,12 +545,14 @@ def on_optimize(window) -> None:
     quality_profile = str(window.combo_quality_profile_off_optimizer.currentData() or "gpu_combo")
     workers = window._effective_workers(quality_profile, window.combo_workers_off_optimizer)
     strategy = str(window.combo_off_optimizer_strategy.currentData() or STRATEGY_FIRST_TURN)
+    enemy_spd = window.spin_off_optimizer_enemy_spd.value()
     order = _opening_order_from_presets(window, ids)
     raw_effects = _turn_effects_with_defaults(window, ids)
     turn_effects = _opening_effects(raw_effects)
     lead_bonus = _leader_bonus(window, ids)
     unit_archetype_by_uid = ctx.optimizer_archetype_by_uid(window, ids)
     unit_artifact_hints_by_uid = ctx.optimizer_artifact_hints_by_uid(window, ids)
+    damage_skills = {uid: ctx.damage_skill(window, uid) for uid in ids}
     running_text = tr("result.opt_running", mode=tr("off.title"))
     res = window._run_with_busy_progress(
         running_text,
@@ -550,8 +568,10 @@ def on_optimize(window) -> None:
                 unit_spd_leader_bonus_flat={uid: bonus.get("SPD", 0) for uid, bonus in lead_bonus.items()},
                 unit_leader_stat_bonus=lead_bonus,
                 turn_effects_by_unit=turn_effects,
+                enemy_spd=enemy_spd,
                 unit_archetype_by_uid=unit_archetype_by_uid,
                 unit_role_by_uid=dict(window.off_optimizer_roles),
+                unit_damage_skill_by_uid=damage_skills,
                 unit_artifact_hints_by_uid=unit_artifact_hints_by_uid,
                 workers=workers,
                 quality_profile=quality_profile,
@@ -565,15 +585,15 @@ def on_optimize(window) -> None:
     )
     opt = getattr(res, "optimization", None)
     results = list(getattr(opt, "results", None) or [])
-    tune = getattr(res, "mirror_tune", None)
-    summary, reached = _result_summary(window, ids, results, tune, strategy)
+    opening = getattr(res, "opening", None)
+    summary, reached = _result_summary(window, ids, results, opening, enemy_spd, strategy)
     lines = [summary]
     lines += [f"• {_short_name(window, int(r.unit_id))}: {r.message}" for r in results if not r.ok]
-    window.off_optimizer_tune = tune
+    window.off_optimizer_opening_check = opening
     refresh_opening_turns(window)
-    if tune and tune.turns:
+    if opening and opening.turns:
         lines.append(tr("off.opening_title"))
-        lines.extend(_opening_turn_text(window, turn) for turn in tune.turns)
+        lines.extend(_opening_turn_text(window, turn) for turn in opening.turns)
     if opt is not None and str(getattr(opt, "message", "") or ""):
         lines.append(tr("off.details", details=str(opt.message)))
     full_msg = "\n".join(lines)

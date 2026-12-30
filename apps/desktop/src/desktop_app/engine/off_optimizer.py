@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass, field, replace
 from math import ceil
 from typing import Dict, List, Set
 
 from desktop_app.domain.models import AccountData
 from desktop_app.domain.presets import Build, BuildStore
+from desktop_app.domain.skill_damage import ATK_SKILL, SkillDamage, typical_stats
 from desktop_app.engine.gpu_combo_optimizer import optimize_gpu_combo
 from desktop_app.engine.greedy_optimizer import (
     GreedyRequest,
@@ -32,9 +34,13 @@ ROLE_CHOICES = {
 }
 # The selection decides the team size: 3 units (Siege/WGB) or 4 units (Arena).
 OFF_OPTIMIZER_MAX_TEAM_SIZE = 4
+ENEMY = 0  # unit id of the enemy in the simulated opening
+_MAX_ENEMY_SPD = 600
+_SPARE_SPD = 5  # what a unit may be faster than it has to be, so that the solver finds a fitting set of runes
 # Artifact effect 206: "SPD Increasing Effect +{}%".
 SPD_BUFF_INCREASE_EFFECT_ID = 206
 DEFAULT_SPD_BUFF_PCT = 30.0
+ATB_GAIN_PER_TICK = 0.07  # percent of the bar per point of speed
 # Build.stat_weights scale: 0.5 = neutral, 1.0 = double weight.
 DAMAGE_STAT_WEIGHTS = {"ATK": 1.0, "CR": 1.0, "CD": 1.0}
 TANK_STAT_WEIGHTS = {"HP": 1.0, "DEF": 1.0, "RES": 1.0}
@@ -80,8 +86,10 @@ class OffOptimizerRequest:
     unit_spd_leader_bonus_flat: Dict[int, int] = field(default_factory=dict)
     unit_leader_stat_bonus: Dict[int, Dict[str, int]] = field(default_factory=dict)
     turn_effects_by_unit: Dict[int, OpeningTurnEffect] = field(default_factory=dict)
+    enemy_spd: int = 0  # combat speed of the fastest enemy the whole team should move before, 0 = as fast as the own fastest
     unit_archetype_by_uid: Dict[int, str] = field(default_factory=dict)
     unit_role_by_uid: Dict[int, str] = field(default_factory=dict)  # the user's own choices, see ROLE_CHOICES
+    unit_damage_skill_by_uid: Dict[int, SkillDamage] = field(default_factory=dict)  # what a damage dealer is built for
     unit_artifact_hints_by_uid: Dict[int, Dict[str, object]] = field(default_factory=dict)
     workers: int = 8
     time_limit_per_unit_s: float = 5.0
@@ -94,22 +102,24 @@ class OffOptimizerRequest:
 
 
 @dataclass(frozen=True)
-class MirrorTurn:
-    side: str
-    unit_id: int
+class OpeningTurn:
+    unit_id: int  # ENEMY for the enemy
     tick: int
     atb_pct: float
 
 
 @dataclass
-class MirrorTuneResult:
-    ok: bool
-    message: str
-    observed_order: List[str] = field(default_factory=list)
-    offense_first_round: List[int] = field(default_factory=list)
-    first_cut_by_uid: int = 0
-    recommended_min_speed_by_uid: Dict[int, int] = field(default_factory=dict)
-    turns: List[MirrorTurn] = field(default_factory=list)
+class OpeningCheck:
+    """The team's first round against the fastest enemy."""
+
+    ok: bool  # everyone moves before the enemy
+    enemy_spd: int = 0  # the speed asked for, else that of the own fastest unit (mirror)
+    mirror_spd: int = 0
+    safe_spd: int = 0  # highest enemy SPD before which the whole team moves
+    next_uid: int = 0  # whom a faster enemy cuts off first
+    needed_speeds: Dict[int, int] = field(default_factory=dict)  # of the units too slow for the enemy
+    missing: Dict[int, int] = field(default_factory=dict)  # how much SPD each of them lacks
+    turns: List[OpeningTurn] = field(default_factory=list)
 
 
 @dataclass
@@ -118,7 +128,7 @@ class OffOptimizerResult:
     message: str
     optimization: GreedyResult
     # None for LONG_FIGHT_STRATEGIES: there is no opening race to check.
-    mirror_tune: MirrorTuneResult | None
+    opening: OpeningCheck | None
     strategy: str = STRATEGY_FIRST_TURN
 
 
@@ -156,186 +166,107 @@ def _result_by_uid(results: List[GreedyUnitResult]) -> Dict[int, GreedyUnitResul
     return {int(r.unit_id): r for r in (results or []) if int(getattr(r, "unit_id", 0) or 0) > 0}
 
 
-def _side_label(side: str, uid: int) -> str:
-    return f"{side}:{int(uid)}"
-
-
-def _simulate_mirror_opening(
-    expected_order: List[int],
-    speed_by_uid: Dict[int, int],
-    turn_effects_by_unit: Dict[int, OpeningTurnEffect],
-    spd_buff_increase_pct_by_unit: Dict[int, float] | None = None,
-    max_actions: int = 24,
-    atb_gain_per_tick_pct: float = 7.0,
-) -> List[MirrorTurn]:
-    order = [int(uid) for uid in (expected_order or []) if int(uid) > 0 and int(speed_by_uid.get(int(uid), 0) or 0) > 0]
-    units: List[tuple[str, int]] = [("off", uid) for uid in order] + [("def", uid) for uid in order]
-    if not units:
-        return []
-    atb = {_side_label(side, uid): 0.0 for side, uid in units}
-    spd_buff_active = {_side_label(side, uid): False for side, uid in units}
-    acted_once = {_side_label(side, uid): False for side, uid in units}
-    side_pos = {"off": 0, "def": 1}
-    position = {_side_label(side, uid): (side_pos[side], idx) for idx, (side, uid) in enumerate(units)}
-    buff_inc = {int(uid): float(v) for uid, v in dict(spd_buff_increase_pct_by_unit or {}).items()}
-    gain_ratio = float(atb_gain_per_tick_pct) / 100.0
-    turns: List[MirrorTurn] = []
-    current_tick = 0
-    effects = turn_effects_by_unit or {}
-
-    def _gain(label: str, uid: int) -> float:
-        speed = float(int(speed_by_uid.get(int(uid), 0) or 0))
-        if speed <= 0.0:
-            return 0.0
-        mult = 1.0
-        if bool(spd_buff_active.get(label, False)):
-            mult += effective_spd_buff_pct_for_unit(buff_inc.get(int(uid), 0.0)) / 100.0
-        return float(gain_ratio * speed * mult)
-
-    for _ in range(max(24, int(max_actions) * 20)):
-        if len(turns) >= int(max_actions):
-            break
-        gains = {_side_label(side, uid): _gain(_side_label(side, uid), uid) for side, uid in units}
-        ticks_needed: Dict[str, int] = {}
-        for side, uid in units:
-            label = _side_label(side, uid)
-            if bool(acted_once.get(label, False)):
-                ticks_needed[label] = 10**9
-                continue
-            gain = float(gains.get(label, 0.0))
-            if gain <= 0.0:
-                ticks_needed[label] = 10**9
-                continue
-            remain = max(0.0, 100.0 - float(atb.get(label, 0.0)))
-            # The off optimizer mirrors the tick-bracket calculator view: after
-            # one unit acts, other already-ready units are resolved on the next
-            # tick, so opening buffs/boosts can change the visible first round.
-            ticks_needed[label] = 1 if remain <= 0.0 else int(ceil(remain / gain))
-        min_ticks = min(ticks_needed.values()) if ticks_needed else 10**9
-        if min_ticks >= 10**9:
-            break
-        current_tick += min_ticks
-        if min_ticks > 0:
-            for label, gain in gains.items():
-                atb[label] = float(atb.get(label, 0.0) + (gain * float(min_ticks)))
-        ready = [
-            label
-            for label in atb
-            if not bool(acted_once.get(label, False)) and float(atb.get(label, 0.0)) >= 100.0 - 1e-9
-        ]
+def _simulate_opening(
+    order: List[int],
+    speeds: Dict[int, int],
+    effects: Dict[int, OpeningTurnEffect],
+    enemy_spd: int,
+    spd_buff_increase_pct: Dict[int, float] | None = None,
+) -> List[OpeningTurn]:
+    """Everybody's first turn against one enemy. One turn per tick: opening buffs and fills work on the units
+    that are ready at the same time, like in the tick bracket calculators. On a tie the team goes first."""
+    speed = {**{uid: speeds[uid] for uid in order if speeds.get(uid, 0) > 0}, **({ENEMY: enemy_spd} if enemy_spd > 0 else {})}
+    waiting, atb = list(speed), dict.fromkeys(speed, 0.0)
+    buffed: Set[int] = set()
+    turns: List[OpeningTurn] = []
+    tick = 0
+    while waiting:
+        gain = {
+            uid: ATB_GAIN_PER_TICK * speed[uid]
+            * (1.0 + (effective_spd_buff_pct_for_unit((spd_buff_increase_pct or {}).get(uid, 0.0)) / 100.0 if uid in buffed else 0.0))
+            for uid in waiting
+        }
+        ticks = min(max(1, ceil((100.0 - atb[uid]) / gain[uid])) for uid in waiting)
+        tick += ticks
+        for uid in waiting:
+            atb[uid] += gain[uid] * ticks
+        ready = [uid for uid in waiting if atb[uid] >= 100.0 - 1e-9]
         if not ready:
             continue
-        actor = max(
-            ready,
-            key=lambda label: (
-                float(atb.get(label, 0.0)),
-                float(gains.get(label, 0.0)),
-                -int(position.get(label, (9, 999))[0]),
-                -int(position.get(label, (9, 999))[1]),
-            ),
-        )
-        side, uid_text = actor.split(":", 1)
-        uid = int(uid_text)
-        turns.append(MirrorTurn(side, uid, current_tick, atb[actor]))
-        acted_once[actor] = True
-        atb[actor] = max(0.0, float(atb.get(actor, 0.0)) - 100.0)
-        effect = effects.get(uid)
+        actor = max(ready, key=lambda uid: (atb[uid], gain[uid], -waiting.index(uid)))
+        turns.append(OpeningTurn(actor, tick, atb[actor]))
+        waiting.remove(actor)
+        effect = effects.get(actor)
         if effect is None:
             continue
-        boost = max(0.0, float(effect.atb_boost_pct or 0.0))
-        boosted = set(order)
+        allies = [uid for uid in waiting if uid != ENEMY]
+        filled = allies
         if effect.single_target:
             # The fill goes to its target, or to the next ally in the order if that one already moved.
-            waiting = [a for a in order if not acted_once.get(_side_label(side, a), False)]
-            target = int(effect.target_uid) if int(effect.target_uid) in waiting else (waiting[0] if waiting else 0)
-            boosted = {target} if target else set()
-        for ally in order:
-            if ally == uid and not effect.include_caster:
-                continue
-            label = _side_label(side, ally)
-            if ally in boosted:
-                atb[label] += boost
-            if effect.applies_spd_buff:
-                spd_buff_active[label] = True
+            filled = [effect.target_uid] if effect.target_uid in allies else allies[:1]
+        for uid in filled:
+            atb[uid] += max(0.0, float(effect.atb_boost_pct or 0.0))
+        if effect.applies_spd_buff:
+            buffed.update(allies)
     return turns
 
 
-def evaluate_mirror_tune(
-    expected_order: List[int],
-    results: List[GreedyUnitResult],
-    turn_effects_by_unit: Dict[int, OpeningTurnEffect],
-    artifact_lookup,
-) -> MirrorTuneResult:
-    order = [int(uid) for uid in (expected_order or []) if int(uid) > 0]
+def check_opening(
+    order: List[int], results: List[GreedyUnitResult], effects: Dict[int, OpeningTurnEffect], artifact_lookup, enemy_spd: int = 0
+) -> OpeningCheck:
+    """How fast an enemy may be, and who is too slow for *enemy_spd* (0: one as fast as the own fastest unit)."""
     by_uid = _result_by_uid(results)
-    speed_by_uid = {int(uid): int(by_uid[int(uid)].final_speed or 0) for uid in order if int(uid) in by_uid}
-    if len(order) < 1 or len(speed_by_uid) != len(order):
-        return MirrorTuneResult(False, "Off-Optimizer: not all selected units have a valid result.")
-    artifacts_by_unit = {
-        int(uid): dict((by_uid[int(uid)].artifacts_by_type or {}))
-        for uid in order
-        if int(uid) in by_uid
-    }
-    buff_inc = _spd_buff_increase_pct_by_unit(artifacts_by_unit, dict(artifact_lookup or {}))
-    turns = _simulate_mirror_opening(
-        expected_order=order,
-        speed_by_uid=speed_by_uid,
-        turn_effects_by_unit=dict(turn_effects_by_unit or {}),
-        spd_buff_increase_pct_by_unit=buff_inc,
-        max_actions=max(6, len(order) * 2),
-    )
-    observed = [_side_label(turn.side, turn.unit_id) for turn in turns]
-    off_round: List[int] = []
-    first_cut = 0
-    for turn in turns:
-        if turn.side == "off":
-            if turn.unit_id not in off_round:
-                off_round.append(turn.unit_id)
-            if len(off_round) >= len(order):
-                break
-        else:
-            first_cut = turn.unit_id
-            break
+    speeds = {uid: int(by_uid[uid].final_speed or 0) for uid in order if uid in by_uid}
+    if not order or any(speeds.get(uid, 0) <= 0 for uid in order):
+        return OpeningCheck(False)
+    mirror_spd = max(speeds.values())
+    enemy_spd = enemy_spd or mirror_spd
+    buffs = _spd_buff_increase_pct_by_unit({uid: dict(by_uid[uid].artifacts_by_type or {}) for uid in order}, dict(artifact_lookup or {}))
 
-    # Every offense unit moves before the mirror's first turn; a fill may change their order.
-    ok = len(off_round) == len(order)
-    rec: Dict[int, int] = {}
-    if not ok:
-        # Conservative repair hint: speed up the first missing/offending unit first.
-        # A filled unit moves on its fill, so speeding it up fixes nothing.
-        filled = {e.target_uid for e in (turn_effects_by_unit or {}).values() if e.single_target and float(e.atb_boost_pct) >= 100.0}
-        missing = [uid for uid in order if uid not in off_round and uid not in filled]
-        target = int(missing[0]) if missing else 0
-        cur = int(speed_by_uid.get(int(target), 0) or 0)
-        if cur > 0:
-            rec[int(target)] = int(cur + 3)
-    return MirrorTuneResult(
-        ok=bool(ok),
-        message="Mirror tune ok." if ok else "Mirror tune failed: enemy mirror cut before all offense units moved.",
-        observed_order=observed,
-        offense_first_round=off_round,
-        first_cut_by_uid=int(first_cut),
-        recommended_min_speed_by_uid=rec,
-        turns=turns,
+    def moved(speeds: Dict[int, int], enemy: int) -> List[int]:
+        turns = [turn.unit_id for turn in _simulate_opening(order, speeds, effects, enemy, buffs)]
+        return turns[:turns.index(ENEMY)]
+
+    # The enemy only gets earlier with more speed, so the limit can be bisected.
+    safe = bisect_left(range(1, _MAX_ENEMY_SPD), True, key=lambda enemy: len(moved(speeds, enemy)) < len(order))
+    first_round = moved(speeds, safe + 1)
+    needed: Dict[int, int] = {}
+    if safe < enemy_spd:
+        fixed = dict(speeds)
+        for uid in order * len(order):  # again for whoever a unit that got faster now pushes back
+            if uid not in moved(fixed, enemy_spd):
+                options = range(fixed[uid] + 1, max(enemy_spd, fixed[uid] + 1) + 1)
+                found = bisect_left(options, True, key=lambda spd: uid in moved({**fixed, uid: spd}, enemy_spd))
+                fixed[uid] = needed[uid] = options[min(found, len(options) - 1)]
+    return OpeningCheck(
+        ok=safe >= enemy_spd,
+        enemy_spd=enemy_spd,
+        mirror_spd=mirror_spd,
+        safe_spd=safe,
+        next_uid=next((uid for uid in order if uid not in first_round), 0),
+        needed_speeds=needed,
+        missing={uid: spd - speeds[uid] for uid, spd in needed.items()},
+        turns=_simulate_opening(order, speeds, effects, enemy_spd, buffs),
     )
 
 
 def fast_enough_speeds(
-    order: List[int], opener_speeds: Dict[int, int], effects: Dict[int, OpeningTurnEffect]
+    order: List[int], opener_speeds: Dict[int, int], effects: Dict[int, OpeningTurnEffect], enemy_spd: int = 0
 ) -> Dict[int, int]:
-    """Lowest speeds at which the units after the openers still move before an equally fast enemy.
+    """Lowest speeds at which the units after the openers still move before the enemy; without *enemy_spd*, or if
+    the openers cannot beat it anyway, before an enemy as fast as they are.
 
     A unit that the opening cannot pull through (e.g. without any boost in the team) gets none.
     """
     rest = [uid for uid in order if uid not in opener_speeds]
-    fast = min(opener_speeds.values(), default=0)
+    fast, fastest = min(opener_speeds.values(), default=0), max(opener_speeds.values(), default=0)
+    enemy = min(enemy_spd, fastest) if enemy_spd > 0 else fastest
     while rest and fast > len(rest):
         speeds = {**opener_speeds, **{uid: fast - 1 - i for i, uid in enumerate(rest)}}
         team = [uid for uid in order if uid in speeds]
 
         def all_move_first() -> bool:
-            turns = _simulate_mirror_opening(team, speeds, effects, max_actions=len(team))
-            return len(turns) == len(team) and all(turn.side == "off" for turn in turns)
+            return _simulate_opening(team, speeds, effects, enemy)[-1].unit_id == ENEMY
 
         if all_move_first():
             for uid in reversed(rest):
@@ -404,6 +335,18 @@ def aim_single_target_fills(
     return out
 
 
+def _damage_weights(account: AccountData, req: OffOptimizerRequest, uid: int, weights: Dict[str, float]) -> Dict[str, float]:
+    """*weights* with the priority on ATK moved to the stats the unit's damage skill scales with."""
+    unit = account.units_by_id.get(int(uid))
+    skill = req.unit_damage_skill_by_uid.get(int(uid), ATK_SKILL)
+    shares = skill.shares(typical_stats(unit)) if unit else {"ATK": 1.0}
+    out = {**weights, "ATK": round(shares["ATK"], 1)}
+    for stat, share in shares.items():
+        if stat != "ATK" and share > 0.5:  # 0.5 is what every stat without a weight counts anyway
+            out[stat] = max(out.get(stat, 0.0), round(share, 1))
+    return out
+
+
 def strategy_build_focus(
     account: AccountData, req: OffOptimizerRequest, order: List[int]
 ) -> tuple[Dict[int, Dict[str, float]], Dict[int, int], Set[int]]:
@@ -411,11 +354,12 @@ def strategy_build_focus(
 
     First Turn: unchanged speed-first builds.
     Boosted Damage: openers (ATB boost / SPD buff) stay strictly speed-first; damage dealers count only
-    expected damage (ATK, CD, CR up to 100), no efficiency or other stats.
+    the expected damage of their skill (its stats, CD, CR up to 100), no efficiency or other stats.
     First Turn + Damage: the same, but everyone after the openers gets the speed to move before the enemy
     (fast_enough_speeds) and nobody races beyond that.
     Second Turn: no speed race, so speed is just a stat; damage dealers favour damage, everyone else HP/DEF/RES.
     Bruiser: everyone favours HP/DEF, damage dealers also damage and the others also speed.
+    In both, damage means the stats the dealer's skill scales with instead of always ATK.
     """
     strategy = str(req.strategy or STRATEGY_FIRST_TURN).strip().lower()
     weights: Dict[int, Dict[str, float]] = {}
@@ -429,10 +373,10 @@ def strategy_build_focus(
         attack = _is_attacker(account, req, uid)
         if strategy == STRATEGY_SECOND_TURN:
             speed[int(uid)] = 0
-            weights[int(uid)] = dict(DAMAGE_STAT_WEIGHTS if attack else TANK_STAT_WEIGHTS)
+            weights[int(uid)] = _damage_weights(account, req, uid, DAMAGE_STAT_WEIGHTS) if attack else dict(TANK_STAT_WEIGHTS)
         elif strategy == STRATEGY_BRUISER:
             speed[int(uid)] = 0
-            weights[int(uid)] = dict(DAMAGE_TANK_STAT_WEIGHTS if attack else FAST_TANK_STAT_WEIGHTS)
+            weights[int(uid)] = _damage_weights(account, req, uid, DAMAGE_TANK_STAT_WEIGHTS) if attack else dict(FAST_TANK_STAT_WEIGHTS)
         elif int(uid) in openers:
             speed[int(uid)] = 1
         elif attack:
@@ -500,13 +444,22 @@ def _presets_that_count(presets: BuildStore, roles: Dict[int, StrategyRole]) -> 
     return out
 
 
+def _speed_presets(presets: BuildStore, order: List[int]) -> BuildStore:
+    """Copy of the builds with SPD as the stat that counts most: the solvers then go for the fastest runes first."""
+    out = BuildStore()
+    for uid in order:
+        builds = presets.get_unit_builds(OFF_OPTIMIZER_MODE, uid) or [Build(id="speed", name="speed")]
+        out.set_unit_builds(OFF_OPTIMIZER_MODE, uid, [replace(b, stat_weights={**(b.stat_weights or {}), "SPD": 1.0}) for b in builds])
+    return out
+
+
 def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOptimizerRequest) -> OffOptimizerResult:
     unit_ids = _unique_unit_ids(req.unit_ids)
     strategy = str(req.strategy or STRATEGY_FIRST_TURN).strip().lower()
     long_fight, tuned = strategy in LONG_FIGHT_STRATEGIES, strategy == STRATEGY_FIRST_TURN_DAMAGE
     if not unit_ids:
         empty = GreedyResult(False, "Off-Optimizer: no units selected.", [])
-        return OffOptimizerResult(False, empty.message, empty, MirrorTuneResult(False, empty.message), req.strategy)
+        return OffOptimizerResult(False, empty.message, empty, OpeningCheck(False), req.strategy)
     order = [int(uid) for uid in (req.expected_opening_order or []) if int(uid) in set(unit_ids)]
     if not order:
         order = _expected_order(presets, unit_ids)
@@ -540,8 +493,9 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
     floors: Dict[int, int] = {}
     unreachable: Set[int] = set()  # units that cannot be built with the speed they would need
     best_result: GreedyResult | None = None
-    best_tune: MirrorTuneResult | None = None
-    best_key: tuple[int, bool] | None = None
+    best_check: OpeningCheck | None = None
+    best_key: tuple[int, bool, int] | None = None
+    enemy_spd = 0 if long_fight else max(0, int(req.enemy_spd or 0))
     max_attempts = 1 if long_fight else 4
     base_req = GreedyRequest(
         mode=OFF_OPTIMIZER_MODE,
@@ -565,13 +519,14 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
         unit_stat_weights_by_uid=(dict(focus_weights) or None),
         unit_speed_tiebreak_weight=(dict(focus_speed) or None),
         unit_damage_focus_uids=(set(damage_uids) or None),
+        unit_damage_skill_by_uid=dict(req.unit_damage_skill_by_uid or {}),
         unit_archetype_by_uid=dict(req.unit_archetype_by_uid or {}),
         unit_artifact_hints_by_uid=dict(req.unit_artifact_hints_by_uid or {}),
         unit_team_has_spd_buff_by_uid=_team_has_spd_buff_by_uid(order, effects),
         broken_set_excluded_set_ids=set(req.broken_set_excluded_set_ids or set()),
     )
     def needed_speeds(opener_speeds: Dict[int, int]) -> Dict[int, int]:
-        out = {**fastest, **fast_enough_speeds(order, opener_speeds, effects)}
+        out = {**fastest, **fast_enough_speeds(order, opener_speeds, effects, enemy_spd)}
         below = 0
         for uid in reversed(order):  # each turn above the next one, or the later one would find no room below it
             if uid in out and uid in speed_turns and uid not in fastest:
@@ -593,48 +548,51 @@ def optimize_off_optimizer(account: AccountData, presets: BuildStore, req: OffOp
             break
         if req.is_cancelled and req.is_cancelled() and best_result is not None:
             break
-        tune = evaluate_mirror_tune(order, result.results, effects, artifact_lookup)
-        key = (sum(1 for r in (result.results or []) if r.ok), bool(tune.ok))
-        if best_key is not None and (key < best_key or (key == best_key and strategy == STRATEGY_BOOSTED_DAMAGE)):
+        check = check_opening(order, result.results, effects, artifact_lookup, enemy_spd)
+        key = (sum(1 for r in (result.results or []) if r.ok), check.ok, -sum(check.missing.values()))
+        if best_key is not None and (
+            key[:2] < best_key[:2] if tuned else key <= best_key or (key[:2] == best_key[:2] and strategy == STRATEGY_BOOSTED_DAMAGE)
+        ):
             # The speed floors made it worse (e.g. a unit cannot reach its floor), or cost
             # damage without winning the opening: keep the previous result.
             break
-        best_result, best_tune, best_key = result, tune, key
+        best_result, best_check, best_key = result, check, key
         if tuned:
             # A unit that cannot be that fast goes without; the others follow the openers they really got.
             unreachable |= {int(r.unit_id) for r in result.results if not r.ok}
             wanted = needed_speeds(_speeds_of(result.results, openers) or fastest)
-            if all(key) and key[0] == len(order) or wanted == floors:
+            if check.ok and key[0] == len(order) or wanted == floors:
                 break
             floors = wanted
             base_req.unit_team_turn_order = {uid: turn for uid, turn in speed_turns.items() if uid not in unreachable}
             continue
-        if tune.ok or strategy == STRATEGY_BOOSTED_DAMAGE:
-            # Boosted Damage accepts the greedy damage result unless the mirror check
-            # can be repaired by cheap speed floors in the first retry.
-            if tune.ok or attempt >= 1:
+        # A filled unit moves on its fill, so speeding it up fixes nothing.
+        slow = {uid: spd for uid, spd in check.needed_speeds.items() if uid not in filled and spd > floors.get(uid, 0)}
+        if check.ok or not slow:
+            break
+        if strategy == STRATEGY_BOOSTED_DAMAGE and not enemy_spd and max(check.missing.values()) > _SPARE_SPD:
+            break  # damage is not given up for a mirror, only a few points of speed
+        floors.update(slow)
+        if not enemy_spd:
+            # The openers still pick first: a slower mirror is no win. A floor above what is left for a unit can only fail.
+            if any(0 < int(r.max_speed or 0) < slow.get(int(r.unit_id), 0) for r in result.results):
                 break
-        max_speed_by_uid = {int(r.unit_id): int(getattr(r, "max_speed", 0) or 0) for r in (result.results or [])}
-        rec = {
-            int(uid): int(floor)
-            for uid, floor in dict(tune.recommended_min_speed_by_uid or {}).items()
-            # A floor above the unit's reachable maximum can only fail: skip the whole re-run.
-            if not (0 < max_speed_by_uid.get(int(uid), 0) < int(floor))
-        }
-        if not rec:
-            break
-        changed = False
-        for uid, floor in rec.items():
-            old = int(floors.get(int(uid), 0) or 0)
-            if int(floor) > old:
-                floors[int(uid)] = int(floor)
-                changed = True
-        if not changed:
-            break
+            continue
+        # Whoever was too slow picks first now, but no more speed than it needs: the rest goes to the others.
+        base_req.unit_solve_rank = {uid: i for i, uid in enumerate(sorted(order, key=lambda uid: uid not in floors), 1)}
+        base_req.unit_max_final_speed = {uid: spd + _SPARE_SPD for uid, spd in floors.items() if uid not in damage_uids}
+    cancelled = bool(req.is_cancelled and req.is_cancelled())
+    if strategy == STRATEGY_FIRST_TURN and enemy_spd and best_check and best_check.missing and not cancelled:
+        # The enemy is out of reach: get as close as the runes allow, so that the missing speed is the real gap.
+        for_speed = replace(base_req, unit_speed_tiebreak_weight=dict.fromkeys(order, 100_000))
+        result = optimize_gpu_combo(account, _speed_presets(presets, order), for_speed)
+        check = check_opening(order, result.results, effects, artifact_lookup, enemy_spd)
+        if (sum(1 for r in result.results if r.ok), check.ok, -sum(check.missing.values())) > best_key:
+            best_result, best_check = result, check
     final_result = best_result or GreedyResult(False, "Off-Optimizer: no result.", [])
     if long_fight:
         return OffOptimizerResult(bool(final_result.ok), str(final_result.message), final_result, None, strategy)
-    final_tune = best_tune or MirrorTuneResult(False, "Off-Optimizer: mirror tune not evaluated.")
-    ok = bool(final_result.ok) and (bool(final_tune.ok) or strategy == STRATEGY_BOOSTED_DAMAGE)
-    msg = final_tune.message if final_result.ok else final_result.message
-    return OffOptimizerResult(bool(ok), str(msg), final_result, final_tune, strategy)
+    final_check = best_check or OpeningCheck(False)
+    # Boosted Damage accepts losing to a mirror, but not to the enemy asked for.
+    ok = final_check.ok or (strategy == STRATEGY_BOOSTED_DAMAGE and not enemy_spd)
+    return OffOptimizerResult(bool(final_result.ok) and ok, str(final_result.message), final_result, final_check, strategy)

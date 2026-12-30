@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Tuple
 
-from desktop_app.domain.models import projected_mainstat_value
+from desktop_app.domain.models import projected_mainstat_value, team_set_bonus
 from desktop_app.domain.monster_db import leader_bonus
 from desktop_app.domain.presets import SET_SIZES, SET_STAT_BONUS
 from desktop_app.ui.main_window_sections.optimizer_context import lead_of, off_leader_uid
@@ -31,6 +31,18 @@ def unit_leader_bonus(window, unit_id: int, team_unit_ids: List[int]) -> Dict[st
     if not unit:
         return {}
     return leader_bonus(window._team_leader_skill(team_unit_ids), unit, window.monster_db.element_for(unit.unit_master_id))
+
+
+def unit_team_set_bonus(window, unit_id: int, team_unit_ids: List[int], runes_by_unit: Dict[int, Dict[int, int]]) -> Dict[str, int]:
+    """Fight, Tolerance, ... sets of the shown team; in RTA the team is only known after the draft."""
+    unit = window.account.units_by_id.get(unit_id) if window.account else None
+    if not unit:
+        return {}
+    alone = str(getattr(window, "_result_mode_context", "") or "").strip().lower() == "rta"
+    set_of = {r.rune_id: int(r.set_id or 0) for r in window.account.runes}
+    return team_set_bonus(unit, (
+        [set_of.get(int(rid), 0) for rid in (runes_by_unit.get(uid) or {}).values()] for uid in ([unit_id] if alone else team_unit_ids)
+    ))
 
 
 def unit_totem_bonus(window, unit_id: int) -> Dict[str, int]:
@@ -174,6 +186,7 @@ def unit_final_stats_values(
     spd_from_totem = int(base_spd * int(window.account.sky_tribe_totem_spd_pct or 0) / 100)
 
     lead = window._unit_leader_bonus(unit_id, team_unit_ids)
+    team_sets = unit_team_set_bonus(window, unit_id, team_unit_ids, runes_by_unit)
     worn = set((artifacts_by_unit or {}).get(unit_id, {}).values())
     art = _artifact_stat_bonus([a for a in window.account.artifacts if a.artifact_id in worn])
     total = {
@@ -186,7 +199,7 @@ def unit_final_stats_values(
         "RES": base_res + add_res,
         "ACC": base_acc + add_acc,
     }
-    total = {stat: int(value + lead.get(stat, 0) + art[stat]) for stat, value in total.items()}
+    total = {stat: int(value + lead.get(stat, 0) + team_sets.get(stat, 0) + art[stat]) for stat, value in total.items()}
     relic = window.account.unit_relics.get(unit_id)  # its unique effect counts from battle start on
     bonus = relic.unique_stat_bonus({"HP": base_hp, "ATK": base_atk, "DEF": base_def}, total) if relic else {}
     return {stat: value + bonus.get(stat, 0) for stat, value in total.items()}

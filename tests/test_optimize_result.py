@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from desktop_app.domain.models import AccountData, Artifact, Rune, Unit
 from desktop_app.domain.optimization_store import OptimizationStore, SavedUnitResult
+from desktop_app.domain.skill_damage import ATK_SKILL
 from desktop_app.engine.greedy_optimizer import GreedyUnitResult
 from desktop_app.ui.dialogs import optimize_result_dialog as dialog
 from desktop_app.ui import siege_cards_widget
@@ -22,7 +23,8 @@ class _Window(QWidget):
         super().__init__()
         self.account, self.assets_dir, self.off_pool_mode, self.off_deck = account, assets_dir, "siege", "deck_22_1"
         self.off_optimizer_leader_uid = 0
-        self.monster_db = SimpleNamespace(element_for=lambda _mid: "Fire", leader_skill_for=lambda _mid: None)
+        self.monster_db = SimpleNamespace(element_for=lambda _mid: "Fire", leader_skill_for=lambda _mid: None, skill_formulas={})
+        self.off_optimizer_skills = {}
         self._unit_icon_for_unit_id = lambda _uid: QIcon()
         self._monster_name_for_unit_id = lambda uid: f"M{uid}"
         self._spd_from_stat_tuple = lambda stat: 0
@@ -73,7 +75,7 @@ def test_result_is_compared_with_the_gear_of_the_loaded_deck(shown):
     assert first.before["HP"] - first.after["HP"] == 1500  # the old artifact
     assert first.after["CD"] == 50 + 80  # the +12 rune counts as +15
     damage = first.metrics[1]
-    assert damage.now == dialog._damage(first.after) and damage.before == dialog._damage(first.before)
+    assert damage.now == ATK_SKILL.amount(first.after) and damage.before == ATK_SKILL.amount(first.before)
     assert third.before == {} and third.metrics[0].before is None  # wears nothing in this team: nothing to compare
 
 

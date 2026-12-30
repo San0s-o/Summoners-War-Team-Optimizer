@@ -20,27 +20,53 @@ EFF_BAR_MIN = 40.0
 EFF_BAR_MAX = 130.0
 
 
-def filter_bar(search_box: QLineEdit) -> tuple[QFrame, QHBoxLayout, QHBoxLayout]:
-    """Keep search and result actions above the inventory filters."""
+def filter_bar(search_box: QLineEdit) -> tuple[QFrame, QHBoxLayout, chips.FlowLayout, QVBoxLayout]:
+    """Search and result actions on top, below them the chip groups and what stands to their right."""
     c = _theme.C
+    tile = "QFrame#inventoryFilterBar QPushButton[chip=\"true\"]"
+    mode = "QFrame#inventoryFilterBar QFrame#filterModes"
     frame = QFrame()
     frame.setObjectName("inventoryFilterBar")
     frame.setStyleSheet(
-        f"QFrame#inventoryFilterBar {{ background: {c['bg_mid']}; border-radius: {dp(8)}px; border: none; }}"
+        f"QFrame#inventoryFilterBar {{ background: {c['bg_mid']}; border-radius: {dp(12)}px; border: none; }}"
         f"QFrame#inventoryFilterBar QLabel {{ color: {c['text_dim']}; border: none; background: transparent; }}"
+        f"{tile} {{ background: {c['bg_card']}; color: {c['text']}; border: 1px solid transparent;"
+        f" border-radius: {dp(8)}px; padding: {dp(3)}px {dp(9)}px; min-height: {dp(26)}px; }}"
+        f"{tile}[flat=\"true\"] {{ background: transparent; padding: 0; }}"
+        f"{tile}:hover {{ border-color: {c['border_hover']}; }}"
+        f"{tile}:checked {{ background: {c['highlight_bg']}; color: {c['accent']}; border-color: {c['accent']}; }}"
+        f"{mode} {{ background: {c['bg_input']}; border: 1px solid {c['border']}; border-radius: {dp(10)}px; }}"
+        f"{mode} QPushButton[chip=\"true\"] {{ background: transparent; color: {c['text_dim']}; border: none;"
+        f" padding: {dp(3)}px {dp(16)}px; }}"
+        f"{mode} QPushButton[chip=\"true\"]:hover {{ color: {c['text']}; }}"
+        f"{mode} QPushButton[chip=\"true\"]:checked {{ background: {c['accent_bg']}; color: #ffffff; }}"
     )
     layout = QVBoxLayout(frame)
-    layout.setContentsMargins(dp(10), dp(7), dp(10), dp(7))
-    layout.setSpacing(dp(6))
+    layout.setContentsMargins(dp(12), dp(10), dp(12), dp(12))
+    layout.setSpacing(dp(10))
     search_row = QHBoxLayout()
-    filters = QHBoxLayout()
+    body = QHBoxLayout()
+    groups = chips.FlowLayout(spacing=dp(20), line_spacing=dp(8))
+    side = QVBoxLayout()
+    side.setSpacing(0)
+    body.addLayout(groups, 1)
+    body.addLayout(side)
     layout.addLayout(search_row)
-    layout.addLayout(filters)
+    layout.addLayout(body)
     search_box.setClearButtonEnabled(True)
     search_box.setMinimumWidth(dp(220))
     search_box.setMaximumWidth(dp(400))
     search_row.addWidget(search_box, 1)
-    return frame, search_row, filters
+    return frame, search_row, groups, side
+
+
+def reset_button(row: QHBoxLayout | QVBoxLayout, on_reset: Callable) -> QPushButton:
+    """Only shown while a filter is on, its place stays free."""
+    button = chips.chip(row, on_toggle=on_reset, checkable=False)
+    policy = button.sizePolicy()
+    policy.setRetainSizeWhenHidden(True)
+    button.setSizePolicy(policy)
+    return button
 
 
 # (i18n key of the sort entry, key function, descending unless the arrow turns it around)

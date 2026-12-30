@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import re
 import weakref
+from collections import Counter
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QPushButton, QGridLayout, QSizePolicy, QToolTip,
 )
 
-from desktop_app.domain.models import AccountData, Rune, Unit, Artifact, Relic, compute_unit_stats
+from desktop_app.domain.models import AccountData, Rune, Unit, Artifact, Relic, compute_unit_stats, team_set_bonus
 from desktop_app.domain.monster_db import LeaderSkill, MonsterDB, lead_counts, leader_bonus
 from desktop_app.domain.optimization_store import SavedOptimization
 from desktop_app.domain.presets import EFFECT_ID_TO_MAINSTAT_KEY, INTANGIBLE_SET_ID, SET_NAMES, set_progress
@@ -571,6 +572,24 @@ def _rune_icon_cached(assets_dir: str, slot: int, set_id: int, quality: str) -> 
 def rune_icon(rune: Rune, assets_dir: str = str(_ASSETS)) -> QIcon:
     """The rune as in the game: the stone points to its slot, the set sign carries the quality."""
     return _rune_icon_cached(assets_dir, int(rune.slot_no or 0), int(rune.set_id or 0), rune_quality_tier_key(rune))
+
+
+def slot_icon(slot: int, colour: str, checked_colour: str) -> QIcon:
+    """The stone of a slot with its number, in *checked_colour* while its button is on."""
+    icon = QIcon()
+    for state, text in ((QIcon.Off, colour), (QIcon.On, checked_colour)):
+        # without the empty edge that the stone has in a rune icon
+        pix = _rune_icon_cached(str(_ASSETS), slot, 0, "").pixmap(_RUNE_SIDE * 2, _RUNE_SIDE * 2).copy(16, 16, 128, 128)
+        p = QPainter(pix)
+        font = p.font()
+        font.setBold(True)
+        font.setPixelSize(pix.width() * 2 // 5)
+        p.setFont(font)
+        p.setPen(QColor(text))
+        p.drawText(pix.rect(), Qt.AlignCenter, str(slot))
+        p.end()
+        icon.addPixmap(pix, QIcon.Normal, state)
+    return icon
 
 
 class _RuneDetails(QLabel):
@@ -1238,6 +1257,11 @@ class SiegeDefCardsWidget(QWidget):
             before: Optional[Dict[int, Dict[str, Dict[str, int]]]] = {} if worn_mode else None
             gear: Dict[int, tuple] = {}
             unit_data: List[Tuple[Unit, str, str, QIcon, List[Rune], List[Artifact], Dict[str, Dict[str, int]], Optional[Relic]]] = []
+            worn_by = {uid: account.equipped_runes_for(uid, worn_mode) if worn_mode else [] for uid in team}
+            equipped_by = {
+                uid: rune_overrides[uid] if rune_overrides and uid in rune_overrides else account.equipped_runes_for(uid, rune_mode)
+                for uid in team
+            }
             for uid in team:
                 u = account.units_by_id.get(uid)
                 if not u:
@@ -1245,25 +1269,23 @@ class SiegeDefCardsWidget(QWidget):
                 name = monster_db.name_for(u.unit_master_id)
                 element = monster_db.element_for(u.unit_master_id)
                 icon = _icon_for(monster_db, u.unit_master_id, assets_dir)
-                if rune_overrides and uid in rune_overrides:
-                    equipped = rune_overrides[uid]
-                else:
-                    equipped = account.equipped_runes_for(uid, rune_mode)
+                equipped = equipped_by[uid]
                 if artifact_overrides and uid in artifact_overrides:
                     equipped_artifacts = artifact_overrides[uid]
                 else:
                     equipped_artifacts = self._equipped_artifacts_for(account, uid, rune_mode)
                 totem = int(account.sky_tribe_totem_spd_pct or 0)
 
-                def breakdown(runes: List[Rune], artifacts: List[Artifact]) -> Dict[str, Dict[str, int]]:
-                    stats = compute_unit_stats(u, runes, sky_tribe_totem_spd_pct=totem, relic_pct=account.relic_stat_pct(uid),
+                def breakdown(by_member: Dict[int, List[Rune]], artifacts: List[Artifact]) -> Dict[str, Dict[str, int]]:
+                    stats = compute_unit_stats(u, by_member[uid], sky_tribe_totem_spd_pct=totem, relic_pct=account.relic_stat_pct(uid),
                                                at_15=bool(worn_mode))  # as the optimizer counted
-                    return _build_stat_breakdown(u, artifacts, stats, leader_bonus(lead, u, element), totem)
+                    team_sets = team_set_bonus(u, ([r.set_id for r in runes] for runes in by_member.values()))
+                    return _build_stat_breakdown(u, artifacts, stats, Counter(leader_bonus(lead, u, element)) + Counter(team_sets), totem)
 
-                worn = account.equipped_runes_for(uid, worn_mode) if worn_mode else []
+                worn = worn_by[uid]
                 worn_artifacts = self._equipped_artifacts_for(account, uid, worn_mode) if worn_mode else []
                 if worn:
-                    before[uid] = breakdown(worn, worn_artifacts)
+                    before[uid] = breakdown(worn_by, worn_artifacts)
                 if self._show_runes and equipped:
                     gear[uid] = tuple(
                         compare_gear(*({int(getattr(i, key)): i for i in items} for items in sides), slots, uid, owner, name_of)[1]
@@ -1273,7 +1295,7 @@ class SiegeDefCardsWidget(QWidget):
                     for slot in (*gear[uid][0], *gear[uid][1]):
                         slot.kept = False  # there is no other side here: nothing has to step back
                 unit_data.append((u, name, element, icon, equipped, equipped_artifacts,
-                                  breakdown(equipped, equipped_artifacts), account.unit_relics.get(uid)))
+                                  breakdown(equipped_by, equipped_artifacts), account.unit_relics.get(uid)))
             if unit_data:
                 if team_titles and (ti - 1) < len(team_titles):
                     title = team_titles[ti - 1]
@@ -1375,7 +1397,7 @@ class SiegeDefCardsWidget(QWidget):
                     unit=u,
                     artifacts=equipped_artifacts,
                     total_with_tower=stats,
-                    leader_bonus=leader_bonus(lead, u, element),
+                    leader_bonus=Counter(leader_bonus(lead, u, element)) + Counter(team_set_bonus(u, [[r.set_id for r in equipped]])),
                     sky_tribe_totem_spd_pct=int(account.sky_tribe_totem_spd_pct or 0),
                 )
                 all_units.append((u, name, element, icon, equipped, equipped_artifacts, stat_breakdown, stat_breakdown["SPD"]["battle"], account.unit_relics.get(uid)))

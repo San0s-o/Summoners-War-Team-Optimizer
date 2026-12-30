@@ -5,7 +5,7 @@ from typing import Callable, Optional
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QFrame, QLayout, QPushButton
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLayout, QPushButton, QVBoxLayout, QWidget
 
 from desktop_app.ui import theme as _theme
 from desktop_app.ui.dpi import dp
@@ -24,12 +24,35 @@ def chip(row: QLayout, text: str = "", on_toggle: Optional[Callable] = None, ico
     return btn
 
 
-def divider(row: QLayout) -> QFrame:
-    line = QFrame()
-    line.setFixedSize(1, dp(20))
-    line.setStyleSheet(f"background: {_theme.C['border']};")
-    row.addWidget(line)
-    return line
+def group(row: QLayout, chips: QLayout | None = None) -> tuple[QLabel, QLayout]:
+    """A caption with its chips below; returns the caption and the layout for the chips."""
+    box = QWidget()
+    column = QVBoxLayout(box)
+    column.setContentsMargins(0, 0, 0, 0)
+    column.setSpacing(dp(4))
+    caption = QLabel()
+    caption.setStyleSheet(f"color: {_theme.C['text_dim']}; font-size: 9pt; font-weight: 700; letter-spacing: 1px;")
+    column.addWidget(caption)
+    if chips is None:
+        chips = QHBoxLayout()
+        chips.setSpacing(dp(4))
+    column.addLayout(chips)
+    row.addWidget(box)
+    return caption, chips
+
+
+def icon_chip(btn: QPushButton, label: str) -> None:
+    """Show only the icon of a chip, its label as a tooltip."""
+    btn.setText("")
+    btn.setIconSize(QSize(dp(24), dp(24)))
+    btn.setFixedWidth(dp(44))
+    btn.setToolTip(label)
+    btn.setAccessibleName(label)
+
+
+def tint(btn: QPushButton, colour: str) -> None:
+    """Text in *colour* while the chip is off."""
+    btn.setStyleSheet(f"QPushButton {{ color: {colour}; }} QPushButton:checked {{ color: {_theme.C['accent']}; }}")
 
 
 def dot_icon(colour: QColor, px: int = 10) -> QIcon:
@@ -60,8 +83,9 @@ def uncheck_all(buttons) -> None:
 class FlowLayout(QLayout):
     """Left-to-right layout that wraps into new lines (Qt's flow layout example), rows centred vertically."""
 
-    def __init__(self, parent=None, spacing: int = 6):
+    def __init__(self, parent=None, spacing: int = 6, line_spacing: int | None = None):
         super().__init__(parent)
+        self._line_spacing = spacing if line_spacing is None else line_spacing
         self._items = []
         self.setContentsMargins(0, 0, 0, 0)
         self.setSpacing(spacing)
@@ -123,5 +147,5 @@ class FlowLayout(QLayout):
                     hint = item.sizeHint()
                     item.setGeometry(QRect(QPoint(x, y + (h - hint.height()) // 2), hint))
                     x += hint.width() + gap
-            y += h + gap
-        return max(0, y - gap - rect.y())
+            y += h + self._line_spacing
+        return max(0, y - self._line_spacing - rect.y())

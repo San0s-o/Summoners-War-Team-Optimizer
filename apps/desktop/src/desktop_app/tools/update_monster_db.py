@@ -141,12 +141,15 @@ def _skill_def_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "description": str(payload.get("description") or "").strip(),
         "level_progress_description": _normalize_upgrade_lines(payload.get("level_progress_description")),
         "slot": _safe_int(payload.get("slot"), 0),
+        "hits": 0 if payload.get("passive") else _safe_int(payload.get("hits"), 0),
+        "formula": str(payload.get("multiplier_formula") or "").strip(),
     }
 
 
 def _merge_skill_def_entry(current: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
     merged = dict(current or {})
-    for key in ("name", "icon_filename", "description"):
+    merged["hits"] = _safe_int(merged.get("hits"), 0) or _safe_int(incoming.get("hits"), 0)
+    for key in ("name", "icon_filename", "description", "formula"):
         if not str(merged.get(key) or "").strip() and str(incoming.get(key) or "").strip():
             merged[key] = str(incoming.get(key) or "").strip()
     if int(merged.get("max_level") or 0) <= 0:

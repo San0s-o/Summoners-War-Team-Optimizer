@@ -375,6 +375,7 @@ def init_off_optimizer_builder_ui(window) -> None:
     v.setSpacing(dp(12))
     window.off_optimizer_turn_effects = {}
     window.off_optimizer_roles = {}  # uid -> role the user chose, see ROLE_CHOICES
+    window.off_optimizer_skills = {}  # uid -> slot of the damage skill the user chose
     window.off_optimizer_leader_uid = 0  # 0 = slot 1
     window.off_deck = ""  # deck_equip key of the loaded in-game team
 
@@ -405,6 +406,17 @@ def init_off_optimizer_builder_ui(window) -> None:
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_boosted"), "boosted_damage")
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_second_turn"), "second_turn")
     window.combo_off_optimizer_strategy.addItem(tr("off.strategy_bruiser"), "bruiser")
+    window.spin_off_optimizer_enemy_spd = QSpinBox()
+    window.spin_off_optimizer_enemy_spd.setRange(0, 500)
+    window.spin_off_optimizer_enemy_spd.setSpecialValueText("–")  # 0: unknown
+    window.spin_off_optimizer_enemy_spd.setButtonSymbols(QSpinBox.NoButtons)
+    window.spin_off_optimizer_enemy_spd.setAlignment(Qt.AlignCenter)
+    window.spin_off_optimizer_enemy_spd.setFixedWidth(dp(64))
+    window.spin_off_optimizer_enemy_spd.setAccessibleName(tr("off.label_enemy_spd"))
+    enemy_spd_frame = _make_settings_frame(tr("off.label_enemy_spd"), window.spin_off_optimizer_enemy_spd)
+    enemy_spd_frame.setToolTip(tr("off.enemy_spd_tip"))
+    window.combo_off_optimizer_strategy.currentIndexChanged.connect(  # no opening race in a long fight
+        lambda _index: enemy_spd_frame.setVisible(window.combo_off_optimizer_strategy.currentData() not in off.LONG_FIGHT_STRATEGIES))
     window.combo_workers_off_optimizer = QComboBox()
     window.lbl_off_optimizer_workers = QLabel(tr("label.workers"))  # hidden with its combo outside "Maximum"
     window._populate_worker_combo(window.combo_workers_off_optimizer)
@@ -420,12 +432,13 @@ def init_off_optimizer_builder_ui(window) -> None:
     window._sync_worker_controls()
     v.addWidget(ActionBar(window.lbl_off_optimizer_validate, [
         _make_settings_frame(tr("off.label_strategy"), window.combo_off_optimizer_strategy),
+        enemy_spd_frame,
         window.btn_edit_presets_off_optimizer,
         _make_settings_frame(window.lbl_off_optimizer_workers, window.combo_workers_off_optimizer,
                              tr("label.mode"), window.combo_quality_profile_off_optimizer),
     ], window.btn_optimize_off_optimizer))
 
-    window.off_optimizer_tune = None
+    window.off_optimizer_opening_check = None
     window.off_optimizer_opening = QLabel()
     window.off_optimizer_opening.setTextFormat(Qt.TextFormat.RichText)
     window.off_optimizer_opening.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

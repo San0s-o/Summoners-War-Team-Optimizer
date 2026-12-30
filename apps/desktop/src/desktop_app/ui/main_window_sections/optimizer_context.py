@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Set, Tuple
 
 from desktop_app.domain.artifact_effects import artifact_effect_is_legacy
 from desktop_app.domain.monster_db import LeaderSkill, lead_areas_for_pool, lead_counts  # noqa: F401
+from desktop_app.domain.skill_damage import ATK_SKILL, SkillDamage, main_skill
 from desktop_app.i18n import tr
 from desktop_app.ui.siege_cards_widget import lead_text
 
@@ -304,6 +305,12 @@ def optimizer_archetype_by_uid(window, unit_ids: List[int]) -> Dict[int, str]:
         if archetype:
             out[int(uid)] = archetype
     return out
+
+
+def damage_skill(window, uid: int) -> SkillDamage:
+    """The skill the monster's damage is worked out with: the one chosen in the off optimizer, else its strongest."""
+    unit = window.account.units_by_id.get(int(uid)) if window.account else None
+    return main_skill(unit, window.monster_db, window.off_optimizer_skills.get(int(uid), 0)) if unit else ATK_SKILL
 
 
 def effect_capabilities_by_unit(window, unit_ids: List[int]) -> Dict[int, Dict[str, object]]:
