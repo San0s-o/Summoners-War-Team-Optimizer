@@ -14,7 +14,7 @@ from PySide6.QtCharts import QAreaSeries, QChart, QChartView, QLineSeries, QValu
 
 from desktop_app.domain.models import AccountData
 from desktop_app.domain.presets import SET_NAMES, EFFECT_ID_TO_MAINSTAT_KEY
-from desktop_app.engine.efficiency import fastest_set, rune_efficiency_max, rune_spd, sub_spd
+from desktop_app.engine.efficiency import fastest_builds, rune_efficiency_max, rune_spd, sub_spd
 from desktop_app.i18n import get_language, tr
 from desktop_app.services.overview_analytics import ranked_artifact_items, ranked_rune_items
 from desktop_app.ui import theme as _theme
@@ -32,7 +32,10 @@ from desktop_app.ui.widgets.unit_build_editor_widget import SegmentedChoice
 Ranked = List[Tuple[float, Any]]  # (efficiency, rune or artifact), best first
 _CURRENT, _HERO, _LEGEND, _ATTRIBUTE, _TYPE = "#ffb020", "#4aa3ff", "#2fd27f", "#76d4c3", "#a879ff"
 _WEAK, _EVEN, _STRONG = "#c97a1a", "#2b3640", "#2f9c8a"  # below, at and above the account's average
-_SPEED_SETS = (13, 3, 10, 15, 11, 5, 8)  # Violent, Swift, Despair, Will, Vampire, Rage, Fatal
+# name, set of four runes, set of the other two (0 = any)
+_SPEED_BUILDS = (("Vio Broken", 13, 0), ("Vio Will", 13, 15), ("Swift Broken", 3, 0), ("Swift Will", 3, 15),
+                 ("Despair Broken", 10, 0), ("Despair Will", 10, 15), ("Nem Nem Will", 14, 15))
+_TOP_BUILDS = (1, 5)  # Vio Will and Despair Will, the fastest three of each
 
 
 def _number(n: int) -> str:
@@ -408,12 +411,12 @@ class _SpeedStar(RuneStar):
 
 
 class _FastestSets(_Card):
-    """Pick a set on the left, its fastest build shows as a rune star on the right."""
+    """Pick a build on the left, it shows as a rune star on the right."""
 
     def __init__(self):
         super().__init__()
         c = _theme.C
-        self._builds: Dict[int, Dict[int, Any]] = {}
+        self._builds: Dict[int, Dict[int, Any]] = {}  # button id -> build; a row has its index, its top three 10 * (index + 1) + rank
         lay = QVBoxLayout(self)
         lay.setContentsMargins(dp(14), dp(10), dp(14), dp(10))
         lay.setSpacing(dp(6))
@@ -431,26 +434,44 @@ class _FastestSets(_Card):
         body.addLayout(left, 1)
         self._group = QButtonGroup(self)
         self._values: Dict[int, QLabel] = {}
-        for set_id in _SPEED_SETS:
-            button = QPushButton(_set_icon(set_id), f" {SET_NAMES[set_id]}")
+        style = (f"QPushButton {{ background: {c['bg_card']}; border: 1px solid transparent; border-radius: {dp(7)}px;"
+                 f" padding: {dp(3)}px {dp(9)}px; min-height: {dp(22)}px; text-align: left; font-weight: 600; }}"
+                 f"QPushButton:hover {{ border-color: {c['border_hover']}; }}"
+                 f"QPushButton:checked {{ background: {c['highlight_bg']}; border-color: {c['accent']}; }}")
+        for i, (name, set_id, _rest) in enumerate(_SPEED_BUILDS):
+            button = QPushButton(_set_icon(set_id), f" {name}")
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)
             button.setIconSize(QSize(dp(19), dp(19)))
-            button.setStyleSheet(
-                f"QPushButton {{ background: {c['bg_card']}; border: 1px solid transparent; border-radius: {dp(7)}px;"
-                f" padding: {dp(3)}px {dp(9)}px; min-height: {dp(22)}px; text-align: left; font-weight: 600; }}"
-                f"QPushButton:hover {{ border-color: {c['border_hover']}; }}"
-                f"QPushButton:checked {{ background: {c['highlight_bg']}; border-color: {c['accent']}; }}")
+            button.setStyleSheet(style)
             row = QHBoxLayout(button)
             row.setContentsMargins(0, 0, dp(10), 0)
             value = _label(f"color: {c['accent']}; font-size: 13pt; font-weight: 700;", Qt.AlignRight | Qt.AlignVCenter)
             value.setAttribute(Qt.WA_TransparentForMouseEvents)
             row.addStretch(1)
             row.addWidget(value)
-            self._group.addButton(button, set_id)
-            self._values[set_id] = value
+            self._group.addButton(button, i)
+            self._values[i] = value
             left.addWidget(button)
-        self._group.idToggled.connect(lambda set_id, on: on and self.star.set_runes(self._builds.get(set_id, {})))
+        left.addSpacing(dp(8))
+        self._top_title = _label(f"color: {c['text_dim']}; font-size: 10.5pt;")
+        left.addWidget(self._top_title)
+        top = QGridLayout()
+        top.setSpacing(dp(4))
+        for i in _TOP_BUILDS:
+            name = _label("font-weight: 600;")
+            name.setText(_SPEED_BUILDS[i][0])
+            top.addWidget(name, i, 0)
+            for rank in range(3):
+                button = QPushButton()
+                button.setCheckable(True)
+                button.setCursor(Qt.PointingHandCursor)
+                button.setStyleSheet(style + f"QPushButton {{ color: {c['accent']}; font-weight: 700; text-align: center; padding: {dp(3)}px {dp(5)}px; }}")
+                self._group.addButton(button, 10 * (i + 1) + rank)
+                top.addWidget(button, i, rank + 1)
+                top.setColumnStretch(rank + 1, 1)
+        left.addLayout(top)
+        self._group.idToggled.connect(lambda key, on: on and self.star.set_runes(self._builds.get(key, {})))
         left.addSpacing(dp(6))
         left.addStretch(1)
         self._subs = _label("font-size: 11pt;")
@@ -473,11 +494,19 @@ class _FastestSets(_Card):
         self._title.setText(tr("overview.fastest"))
         self._sub.setText(tr("overview.fastest_sub"))
         self._sub.setToolTip(tr("overview.fastest_tip"))
-        self._builds = {set_id: build for set_id in _SPEED_SETS if (build := fastest_set(runes, set_id))}
-        for set_id, value in self._values.items():
-            build = self._builds.get(set_id)
-            self._group.button(set_id).setVisible(bool(build))
-            value.setText(f"+{sum(map(rune_spd, build.values()))}" if build else "")
+        self._top_title.setText(tr("overview.fastest_top"))
+        self._builds = {}
+        for i, (_name, set_id, rest) in enumerate(_SPEED_BUILDS):
+            found = fastest_builds(runes, set_id, rest, 3 if i in _TOP_BUILDS else 1)
+            self._builds.update({i: build for build in found[:1]})
+            if i in _TOP_BUILDS:
+                self._builds.update({10 * (i + 1) + rank: build for rank, build in enumerate(found)})
+        for button in self._group.buttons():
+            key = self._group.id(button)
+            build = self._builds.get(key)
+            speed = f"+{sum(map(rune_spd, build.values()))}" if build else "–"
+            button.setEnabled(bool(build))
+            self._values[key].setText(speed) if key in self._values else button.setText(speed)
         chosen = self._group.checkedId()
         if self._builds and chosen not in self._builds:
             self._group.button(next(iter(self._builds))).setChecked(True)  # shows it as well
@@ -864,7 +893,7 @@ class _CurveCard(_Card):
 # Overview widget
 # ------------------------------------------------------------
 class OverviewWidget(QWidget):
-    _WIDE = 1150  # dp; below it the grid of the sets stands above the graphs instead of beside them
+    _WIDE = 1310  # dp; below it the grid of the sets stands above the graphs instead of beside them
 
     def __init__(self, parent=None):
         super().__init__(parent)

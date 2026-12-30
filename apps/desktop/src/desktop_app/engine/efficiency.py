@@ -7,7 +7,6 @@ import statistics
 from typing import Container, Dict, List, Literal, Optional, Tuple
 
 from desktop_app.domain.models import AccountData, Artifact, Rune
-from desktop_app.domain.presets import SET_SIZES
 
 
 # ============================================================
@@ -473,13 +472,21 @@ def rune_spd(rune: Rune) -> int:
     return sub_spd(rune) + sum(int(stat[1] or 0) for stat in (rune.pri_eff, rune.prefix_eff) if stat and int(stat[0] or 0) == 8)
 
 
-def fastest_set(runes: List[Rune], set_id: int) -> Dict[int, Rune]:
-    """slot -> rune of the build with the most SPD that completes the set; {} if no build does."""
-    best: Dict[Tuple[int, int], Rune] = {}  # (set or 0 = any, slot) -> fastest rune
-    for rune in sorted(runes, key=rune_spd):
-        best[0, int(rune.slot_no or 0)] = rune
-        if int(rune.set_id or 0) == set_id:
-            best[set_id, int(rune.slot_no or 0)] = rune
-    builds = [{slot: best.get((set_id if slot in of_set else 0, slot)) for slot in range(1, 7)}
-              for of_set in itertools.combinations(range(1, 7), SET_SIZES[set_id])]
-    return max((build for build in builds if all(build.values())), key=lambda build: sum(map(rune_spd, build.values())), default={})
+def fastest_builds(runes: List[Rune], set_id: int, rest: int = 0, count: int = 1) -> List[Dict[int, Rune]]:
+    """The builds with the most SPD as slot -> rune, fastest first; no rune is in two of them. Four runes are of the set,
+    the other two of the set *rest* (0 = any, a broken build)."""
+    builds: List[Dict[int, Rune]] = []
+    runes = sorted(runes, key=rune_spd)
+    while len(builds) < count:
+        used = {rune.rune_id for build in builds for rune in build.values()}
+        best = {}  # (set or 0 = any, slot) -> fastest rune
+        for rune in runes:
+            if rune.rune_id not in used:
+                best[0, int(rune.slot_no or 0)] = best[int(rune.set_id or 0), int(rune.slot_no or 0)] = rune
+        options = [{slot: best.get((set_id if slot in four else rest, slot)) for slot in range(1, 7)}
+                   for four in itertools.combinations(range(1, 7), 4)]
+        build = max((option for option in options if all(option.values())), key=lambda option: sum(map(rune_spd, option.values())), default=None)
+        if build is None:
+            break
+        builds.append(build)
+    return builds

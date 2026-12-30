@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QMainWindow, QW
 
 from desktop_app import i18n
 from desktop_app.domain.models import AccountData, Artifact, Rune, Unit
-from desktop_app.engine.efficiency import fastest_set, rune_spd
+from desktop_app.engine.efficiency import fastest_builds, rune_spd
 from desktop_app.services import license_service
 from desktop_app.ui.main_window_sections import settings_section as settings
 from desktop_app.ui.overview_widget import OverviewWidget
@@ -44,13 +44,24 @@ def test_the_main_window_module_loads():
     import desktop_app.ui.main_window  # noqa: F401  no other test does
 
 
-def test_fastest_set_gives_the_free_slots_to_the_fastest_runes():
-    swift, violent = 3, 13
-    runes = [_rune(slot, swift, slot, 10 + slot) for slot in range(1, 7)] + [_rune(10 + slot, violent, slot, 20) for slot in range(1, 7)]
-    build = fastest_set(runes, swift)
-    assert {slot: rune.set_id for slot, rune in build.items()} == {1: violent, 2: violent, 3: swift, 4: swift, 5: swift, 6: swift}
-    assert sum(map(rune_spd, build.values())) == 20 + 20 + 13 + 14 + 15 + 16
-    assert fastest_set(runes[3:], swift) == {} and fastest_set([], swift) == {}  # three are not a set
+def test_fastest_builds_fill_both_sets_and_share_no_rune():
+    swift, violent, will = 3, 13, 15
+    speed = lambda build: sum(map(rune_spd, build.values()))  # noqa: E731
+    runes = ([_rune(slot, swift, slot, 10 + slot) for slot in range(1, 7)] + [_rune(10 + slot, violent, slot, 20) for slot in range(1, 7)]
+             + [_rune(20 + slot, will, slot, 12) for slot in range(1, 7)])
+    broken = fastest_builds(runes, swift)[0]
+    assert {slot: rune.set_id for slot, rune in broken.items()} == {1: violent, 2: violent, 3: swift, 4: swift, 5: swift, 6: swift}
+    assert speed(broken) == 20 + 20 + 13 + 14 + 15 + 16
+    first, *more = fastest_builds(runes, swift, will, 3)
+    assert sorted(rune.set_id for rune in first.values()) == [swift] * 4 + [will] * 2 and speed(first) == 12 + 12 + 13 + 14 + 15 + 16
+    assert more == []  # two swift runes are left
+
+    slower = [_rune(100 + rune.rune_id, rune.set_id, rune.slot_no, rune.sec_eff[0][1] - 5) for rune in runes]
+    builds = fastest_builds(runes + slower, swift, will, 3)
+    ids = [rune.rune_id for build in builds for rune in build.values()]
+    assert len(builds) == 3 and len(set(ids)) == 18 and builds[0] == first
+    assert [speed(build) for build in builds] == sorted(map(speed, builds), reverse=True)
+    assert fastest_builds(runes[3:], swift) == [] == fastest_builds([], swift)  # three are not a set
     main = Rune(1, 2, swift, 5, 6, 15, (8, 42), (8, 6), [(8, 5, 0, 4), (4, 9, 0, 0)], 0, 0)
     assert rune_spd(main) == 42 + 6 + 9
 
@@ -116,15 +127,23 @@ def test_start_page_without_account_and_with_an_empty_one(app):
     assert "overview." not in texts and "{" not in texts  # no text key without its text
 
 
-def test_the_star_shows_the_fastest_build_of_the_chosen_set(app):
+def test_the_star_shows_the_chosen_build(app):
     page = OverviewWidget()
-    page.set_data(AccountData(runes=[_rune(slot, 3, slot, 10) for slot in range(1, 7)] + [_rune(10 + slot, 13, slot, 26) for slot in range(1, 7)]))
+    page.set_data(AccountData(runes=[_rune(100 * n + 10 * set_id + slot, set_id, slot, speed - n)
+                                     for set_id, speed in ((13, 26), (15, 20)) for slot in range(1, 7) for n in (0, 1)]))
     fastest = page._fastest
-    assert [set_id for set_id, value in fastest._values.items() if value.text()] == [13, 3]
-    assert fastest._values[13].text() == "+156" and fastest._values[3].text() == f"+{4 * 10 + 2 * 26}"
-    assert {rune.set_id for rune in fastest.star._runes.values()} == {13} and ">6 Runen<" in fastest._subs.text()
-    fastest._group.button(3).click()
-    assert sum(rune.set_id == 3 for rune in fastest.star._runes.values()) == 4
+    values = [value.text() for value in fastest._values.values()]
+    assert values == ["+156", f"+{4 * 26 + 2 * 20}", "–", "–", "–", "–", "–"]  # Vio Broken, Vio Will, nothing for the rest
+    assert {rune.set_id for rune in fastest.star._runes.values()} == {13} and ">18 Runen<" in fastest._subs.text()
+    fastest._group.button(1).click()
+    first = {rune.rune_id for rune in fastest.star._runes.values()}
+    assert sorted(rune.set_id for rune in fastest.star._runes.values()) == [13] * 4 + [15] * 2
+    fastest._group.button(21).click()  # second of the top three
+    second = {rune.rune_id for rune in fastest.star._runes.values()}
+    assert len(second) == 6 and not first & second
+    assert not fastest._group.button(2).isEnabled()
+    page.set_data(AccountData())
+    assert fastest.star._runes == {}
 
 
 @pytest.fixture
