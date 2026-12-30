@@ -911,7 +911,7 @@ class OverviewWidget(QWidget):
         graphs = QGridLayout()
         graphs.setSpacing(dp(12))
         self._body.addLayout(graphs, 11)
-        rune_card, lay, self._rune_title, self._rune_sub = card((14, 10, 14, 8))
+        rune_card, lay, self._rune_title, _sub = card((14, 10, 14, 8))
         self._rune_average = _label()
         self._filter = _RuneFilter()
         lay.itemAt(0).layout().addWidget(self._rune_average)
@@ -955,7 +955,6 @@ class OverviewWidget(QWidget):
         self._artifacts = [[item for item in artifacts if int(item[1].type_ or 0) == kind] for kind in (1, 2)]
 
         average = _average(artifacts)
-        self._artifact_curves.sub.setText(f"{_number(len(account.artifacts))} {tr('overview.artifacts')}")
         self._artifact_average.setText(f"Ø {average:.1f}%" if artifacts else "")
         self._artifact_average.setStyleSheet(f"font-size: 13pt; font-weight: 700; color: {eff_colour(average, ARTIFACT_TIERS).name()};")
         self._grid.set_runes(self._runes)
@@ -986,8 +985,6 @@ class OverviewWidget(QWidget):
         ranked = [(eff, rune) for rune, eff, _hero, _legend in self._shown]
         average = _average(ranked)
         self._rune_title.setText(tr("overview.rune_eff"))
-        best = tr("overview.from_100", n=_number(sum(eff >= 100 for eff, _rune in ranked)))
-        self._rune_sub.setText(f"{tr('overview.n_runes', n=_number(len(ranked)))}, {best}")
         self._rune_average.setText(f"Ø {average:.1f}%" if ranked else "")
         self._rune_average.setStyleSheet(f"font-size: 13pt; font-weight: 700; color: {eff_colour(average).name()};")
         self._histogram.set_runes(self._runes, ranked)

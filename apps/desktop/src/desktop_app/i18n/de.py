@@ -815,7 +815,6 @@ STRINGS: dict[str, str] = {
     # -- Overview widget -----------------------------------------
     "overview.rune_eff": "Runen-Effizienz",
     "overview.art_eff": "Artefakt-Effizienz",
-    "overview.artifacts": "Artefakte",
     "overview.set_grid": "Stärken und Lücken",
     "overview.set_grid_sub": "Ø je Set und Slot",
     "overview.weak": "schwach",
@@ -825,7 +824,6 @@ STRINGS: dict[str, str] = {
     "overview.all_sets": "Alle Sets",
     "overview.all_mains": "Hauptwert",
     "overview.n_runes": "{n} Runen",
-    "overview.from_100": "{n} ab 100%",
     "overview.potential": "Runen-Potenzial",
     "overview.potential_tip": "Was dein Runenbestand mit Hero- und Legend-Steinen erreichen kann.<br>Jede Linie ist für sich von der besten zur schlechtesten Rune sortiert.",
     "overview.fastest": "Schnellste Sets",

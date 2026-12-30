@@ -80,7 +80,6 @@ def test_set_slot_and_main_stat_filter_the_rune_graphs(app):
     click(13, 0)
     assert sorted(shown()) == [1, 2, 3] and choice.sets.currentData() == 13 and page._rune_curves.sub.text() == "Violent"
     assert len(graph.counts) == steps  # the axis stays
-    assert page._rune_sub.text() == "3 Runen, 0 ab 100%"
     click(13, 2)
     assert shown() == [2, 1] and choice.slots[2].isChecked()
     click(13, 2)
@@ -109,9 +108,9 @@ def test_start_page_without_account_and_with_an_empty_one(app):
     page.set_data(None)
     assert page._views.currentIndex() == 0
     page.set_data(AccountData())
-    assert page._views.currentIndex() == 1 and page._rune_sub.text() == "0 Runen, 0 ab 100%"
+    assert page._views.currentIndex() == 1 and page._rune_average.text() == ""
     page.set_data(_account())
-    assert page._rune_sub.text() == "4 Runen, 0 ab 100%" and page._artifact_curves.sub.text() == "1 Artefakte"
+    assert page._rune_average.text().startswith("Ø") and page._artifact_average.text().startswith("Ø")
     assert page._fastest._builds == {}  # no set can be completed
     texts = " ".join(label.text() + label.toolTip() for label in page.findChildren(QLabel))
     assert "overview." not in texts and "{" not in texts  # no text key without its text
