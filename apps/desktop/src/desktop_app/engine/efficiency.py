@@ -7,6 +7,7 @@ import statistics
 from typing import Container, Dict, List, Literal, Optional, Tuple
 
 from desktop_app.domain.models import AccountData, Artifact, Rune
+from desktop_app.domain.presets import SET_SIZES
 
 
 # ============================================================
@@ -460,3 +461,25 @@ def rune_efficiencies(runes: List[Rune]) -> List[float]:
     return [rune_efficiency(r) for r in runes]
 
 
+
+
+def sub_spd(rune: Rune) -> int:
+    """SPD of the substats, with grinds."""
+    return sum(int(sec[1] or 0) + int(sec[3] or 0 if len(sec) > 3 else 0) for sec in rune.sec_eff or [] if sec and int(sec[0] or 0) == 8)
+
+
+def rune_spd(rune: Rune) -> int:
+    """All SPD of the rune: main stat, innate stat and substats."""
+    return sub_spd(rune) + sum(int(stat[1] or 0) for stat in (rune.pri_eff, rune.prefix_eff) if stat and int(stat[0] or 0) == 8)
+
+
+def fastest_set(runes: List[Rune], set_id: int) -> Dict[int, Rune]:
+    """slot -> rune of the build with the most SPD that completes the set; {} if no build does."""
+    best: Dict[Tuple[int, int], Rune] = {}  # (set or 0 = any, slot) -> fastest rune
+    for rune in sorted(runes, key=rune_spd):
+        best[0, int(rune.slot_no or 0)] = rune
+        if int(rune.set_id or 0) == set_id:
+            best[set_id, int(rune.slot_no or 0)] = rune
+    builds = [{slot: best.get((set_id if slot in of_set else 0, slot)) for slot in range(1, 7)}
+              for of_set in itertools.combinations(range(1, 7), SET_SIZES[set_id])]
+    return max((build for build in builds if all(build.values())), key=lambda build: sum(map(rune_spd, build.values())), default={})

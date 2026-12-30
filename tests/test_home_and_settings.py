@@ -1,15 +1,17 @@
 """Start page and settings page."""
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QListWidget, QMainWindow, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QMainWindow, QWidget
 
 from desktop_app import i18n
 from desktop_app.domain.models import AccountData, Artifact, Rune, Unit
+from desktop_app.engine.efficiency import fastest_set, rune_spd
 from desktop_app.services import license_service
 from desktop_app.ui.main_window_sections import settings_section as settings
 from desktop_app.ui.overview_widget import OverviewWidget
@@ -38,19 +40,68 @@ def _account():
         Artifact(9, 0, 1, 1, 1, 5, 15, 5, (100, 1500), [[300, 5, 1], [301, 5, 1], [302, 5, 1], [303, 5, 1]])])
 
 
-def test_choosing_a_rune_set_also_filters_the_curve(app):
+def test_the_main_window_module_loads():
+    import desktop_app.ui.main_window  # noqa: F401  no other test does
+
+
+def test_fastest_set_gives_the_free_slots_to_the_fastest_runes():
+    swift, violent = 3, 13
+    runes = [_rune(slot, swift, slot, 10 + slot) for slot in range(1, 7)] + [_rune(10 + slot, violent, slot, 20) for slot in range(1, 7)]
+    build = fastest_set(runes, swift)
+    assert {slot: rune.set_id for slot, rune in build.items()} == {1: violent, 2: violent, 3: swift, 4: swift, 5: swift, 6: swift}
+    assert sum(map(rune_spd, build.values())) == 20 + 20 + 13 + 14 + 15 + 16
+    assert fastest_set(runes[3:], swift) == {} and fastest_set([], swift) == {}  # three are not a set
+    main = Rune(1, 2, swift, 5, 6, 15, (8, 42), (8, 6), [(8, 5, 0, 4), (4, 9, 0, 0)], 0, 0)
+    assert rune_spd(main) == 42 + 6 + 9
+
+
+def test_set_slot_and_main_stat_filter_the_rune_graphs(app):
     page = OverviewWidget()
-    page.set_data(_account())
-    curve = lambda: [row[0].rune_id for _eff, row in page._rune_curves._view._entries[0][2]]  # noqa: E731
-    assert curve() == [4, 2, 3, 1]  # best first
-    assert [row[1:3] for row in page._sets._bars.rows] == [("Violent", 3), ("Will", 1)]
-    page._sets._drill(0)
-    assert curve() == [2, 3, 1]
-    page._sets._drill(0)
-    assert curve() == [2, 1] and "Violent" in page._rune_curves._title.text()
-    page._sets._back.click()
-    page._sets._back.click()
-    assert curve() == [4, 2, 3, 1]
+    page.resize(1500, 900)
+    page.show()
+    account = _account()
+    account.runes[2] = replace(account.runes[2], pri_eff=(8, 42))
+    page.set_data(account)
+    app.processEvents()
+    grid, choice, graph = page._grid, page._filter, page._histogram
+
+    def shown():
+        ids = [row[0].rune_id for _eff, row in page._rune_curves._view._entries[0][2]]
+        assert sum(graph.counts) == len(ids)
+        return ids
+
+    def click(set_id, slot):
+        row = grid.sets.index(set_id) if set_id else -1
+        QTest.mouseClick(grid, Qt.LeftButton, pos=grid._rect(row, slot).center().toPoint())
+
+    everything = shown()
+    assert sorted(everything) == [1, 2, 3, 4] and grid.sets == [13, 15] and choice.reset.isHidden()
+    steps = len(graph.counts)
+    click(13, 0)
+    assert sorted(shown()) == [1, 2, 3] and choice.sets.currentData() == 13 and page._rune_curves.sub.text() == "Violent"
+    assert len(graph.counts) == steps  # the axis stays
+    assert page._rune_sub.text() == "3 Runen, 0 ab 100%"
+    click(13, 2)
+    assert shown() == [2, 1] and choice.slots[2].isChecked()
+    click(13, 2)
+    assert shown() == everything  # the same cell again lets go
+    click(0, 2)
+    assert sorted(shown()) == [1, 2, 4] and grid.selection == (0, 2)
+
+    click(15, 4)
+    assert grid.selection == (0, 2)  # no such rune, nothing to see there
+    choice.sets.setCurrentIndex(choice.sets.findData(15))
+    choice.slots[4].click()
+    assert shown() == [] and page._rune_average.text() == ""  # the filter gets there all the same
+    choice.slots[4].click()
+    choice.sets.setCurrentIndex(choice.sets.findData(13))
+    choice.mains.setCurrentIndex(choice.mains.findData(8))
+    assert shown() == [3] and grid.selection == (13, 0)
+    choice.slots[2].click()
+    assert shown() == [2, 1] and choice.mains.currentData() == 0  # nobody has SPD there in this account
+    choice.reset.click()
+    assert shown() == everything and choice.reset.isHidden()
+    page.deleteLater()
 
 
 def test_start_page_without_account_and_with_an_empty_one(app):
@@ -58,10 +109,23 @@ def test_start_page_without_account_and_with_an_empty_one(app):
     page.set_data(None)
     assert page._views.currentIndex() == 0
     page.set_data(AccountData())
-    assert page._views.currentIndex() == 1 and page._best.value.text() == "–"
+    assert page._views.currentIndex() == 1 and page._rune_sub.text() == "0 Runen, 0 ab 100%"
     page.set_data(_account())
-    assert page._best.value.text() == "Will" and page._units.value.text() == "2"
-    assert "Will" in page._best.toolTip() and "overview." not in page._best.toolTip()  # no text key without its text
+    assert page._rune_sub.text() == "4 Runen, 0 ab 100%" and page._artifact_curves.sub.text() == "1 Artefakte"
+    assert page._fastest._builds == {}  # no set can be completed
+    texts = " ".join(label.text() + label.toolTip() for label in page.findChildren(QLabel))
+    assert "overview." not in texts and "{" not in texts  # no text key without its text
+
+
+def test_the_star_shows_the_fastest_build_of_the_chosen_set(app):
+    page = OverviewWidget()
+    page.set_data(AccountData(runes=[_rune(slot, 3, slot, 10) for slot in range(1, 7)] + [_rune(10 + slot, 13, slot, 26) for slot in range(1, 7)]))
+    fastest = page._fastest
+    assert [set_id for set_id, value in fastest._values.items() if value.text()] == [13, 3]
+    assert fastest._values[13].text() == "+156" and fastest._values[3].text() == f"+{4 * 10 + 2 * 26}"
+    assert {rune.set_id for rune in fastest.star._runes.values()} == {13} and ">6 Runen<" in fastest._subs.text()
+    fastest._group.button(3).click()
+    assert sum(rune.set_id == 3 for rune in fastest.star._runes.values()) == 4
 
 
 @pytest.fixture

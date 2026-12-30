@@ -17,8 +17,7 @@ STRINGS: dict[str, str] = {
     "settings.catalog_current": "Die Monster- und Skilldaten sind aktuell.",
     "settings.catalog_updated": "Neue Monster- und Skilldaten sind ab dem nächsten App-Start verfügbar.",
     "settings.catalog_unavailable": "Der Spielkatalog ist derzeit nicht abrufbar. Die vorhandenen Daten bleiben verfügbar.",
-    "overview.empty": "Importiere einen SWEX-Export im JSON-Format. Danach siehst du deine Monstersammlung, Runenwerte und Artefakte.",
-    "main.import_label": "Import: {source}",
+    "overview.empty": "Importiere unten links einen SWEX-Export im JSON-Format. Danach siehst du deine Monstersammlung, Runenwerte und Artefakte.",
     "main.import_failed": "Import fehlgeschlagen",
     "main.file_dialog_title": "Summoners War JSON auswählen",
     "main.file_dialog_filter": "JSON (*.json);;Alle Dateien (*.*)",
@@ -674,8 +673,8 @@ STRINGS: dict[str, str] = {
         "<tr bgcolor='#1a2229'><td style='padding:4px 10px; font-weight:bold;'>Off-Optimierer</td>"
         "<td style='padding:4px 10px;'>einzelne Teams für Arena, Siege und WGB</td>"
         "<td style='padding:4px 10px; color:#8b9aa6;'>Builder · Gespeichert</td></tr></table>"
-        "<h3 style='color:#76d4c3; margin-top:14px;'>1 · Account importieren</h3><p>Mit <b>JSON importieren</b>"
-        " lädst du deinen SWEX-Export. Für den automatischen Import aktiviere <b>SWTOAutoImport</b>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>1 · Account importieren</h3><p>Mit dem <b>Import-Symbol</b> unten"
+        " links lädst du deinen SWEX-Export. Für den automatischen Import aktiviere <b>SWTOAutoImport</b>"
         " in SWEX und melde dich bei laufendem SWEX im Spiel an. SWTO übernimmt den Export selbstständig.</p>"
         "<p>Die <b>Übersicht</b> zeigt Runen- und Artefakt-Effizienz. In der Liste <b>Runen-Sets</b> kannst du"
         " ein Set und anschließend einen Slot auswählen. Die Kurve zeigt dann nur noch diese Runen. Die"
@@ -814,13 +813,25 @@ STRINGS: dict[str, str] = {
     "lic.not_configured": "Lizenz-Server nicht konfiguriert (license_config.json fehlt/unvollständig).",
 
     # -- Overview widget -----------------------------------------
-    "overview.monsters": "Monster",
-    "overview.runes": "Runen ab +12",
     "overview.rune_eff": "Runen-Effizienz",
-    "overview.best_rune": "Beste Rune",
     "overview.art_eff": "Artefakt-Effizienz",
-    "overview.rune_sets": "Runen-Sets",
-    "overview.drill_hint": "Klick auf eine Zeile zeigt Slots, dann Mainstats, und filtert die Kurve",
+    "overview.artifacts": "Artefakte",
+    "overview.set_grid": "Stärken und Lücken",
+    "overview.set_grid_sub": "Ø je Set und Slot",
+    "overview.weak": "schwach",
+    "overview.strong": "stark",
+    "overview.grid_hint": "Klick filtert die Runen-Graphen",
+    "overview.all": "Alle",
+    "overview.all_sets": "Alle Sets",
+    "overview.all_mains": "Hauptwert",
+    "overview.n_runes": "{n} Runen",
+    "overview.from_100": "{n} ab 100%",
+    "overview.potential": "Runen-Potenzial",
+    "overview.potential_tip": "Was dein Runenbestand mit Hero- und Legend-Steinen erreichen kann.<br>Jede Linie ist für sich von der besten zur schlechtesten Rune sortiert.",
+    "overview.fastest": "Schnellste Sets",
+    "overview.fastest_sub": "SPD aus Runen",
+    "overview.fastest_tip": "Die schnellsten Runen ab +12, egal wer sie trägt.<br>Der Set-Bonus von Swift kommt noch dazu.",
+    "overview.sub_spd": "SPD-Sub {n}+",
     "overview.quality_legend": "Legend",
     "overview.quality_hero": "Hero",
     "overview.quality_rare": "Rare",
@@ -830,8 +841,6 @@ STRINGS: dict[str, str] = {
     "overview.series_current": "Aktuell",
     "overview.series_hero_max": "Hero max",
     "overview.series_legend_max": "Legend max",
-    "overview.series_attr_art": "Attribut-Artefakte",
-    "overview.series_type_art": "Typ-Artefakte",
     "overview.rank": "Rang #{idx}",
     "overview.efficiency": "Effizienz",
     "overview.quality": "Qualität",

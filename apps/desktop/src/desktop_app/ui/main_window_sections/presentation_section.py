@@ -16,8 +16,7 @@ def apply_tab_style(window) -> None:
         QWidget#workspace {{ background: {c["bg"]}; }}
         QWidget#workspaceRail {{ background: {c["bg_mid"]}; }}
         QLabel#workspaceBrand {{ font-weight: 700; }}
-        QLabel#workspaceTitle {{ font-size: {dp(24)}px; font-weight: 700; }}
-        QLabel#workspaceStatus {{ color: {c["text_dim"]}; }}
+        QLabel#workspaceStatus {{ color: {c["text_dim"]}; font-size: 10pt; }}
         QTabWidget#workspacePages::pane {{ border: none; }}
         QListWidget#workspaceNavigation {{
             border: none;
@@ -129,7 +128,6 @@ def retranslate_ui(window) -> None:
     window.setWindowTitle(tr("main.title"))
     if hasattr(window, "btn_help"):
         window.btn_help.setText(tr("help.title"))
-    window.btn_import.setText(tr("main.import_btn"))
     window._set_workspace_account_source(window._workspace_account_source)
 
     def _set_tab_text(tab_attr: str, key: str) -> None:
@@ -159,7 +157,6 @@ def retranslate_ui(window) -> None:
             off_strategy.setItemText(off_strategy.findData(data), tr(key))
     _set_tab_text("tab_settings", "tab.settings")
     window.navigation.refresh()
-    window._refresh_workspace_title()
     refresh_opening_turns(window)
 
     # Siege-Gruppe: Aktuell | Builder | Gespeichert

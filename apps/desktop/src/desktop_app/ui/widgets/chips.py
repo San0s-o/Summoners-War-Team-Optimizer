@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLayout, QPushButton, QVBoxLayout, QWidget
 
 from desktop_app.ui import theme as _theme
@@ -64,6 +64,22 @@ def dot_icon(colour: QColor, px: int = 10) -> QIcon:
     p.setPen(Qt.NoPen)
     p.setBrush(colour)
     p.drawEllipse(QRectF(1, 1, px - 2, px - 2))
+    p.end()
+    return QIcon(pix)
+
+
+def import_icon(colour: QColor, px: int = 20) -> QIcon:
+    """An arrow down into a tray."""
+    pix = QPixmap(px * 2, px * 2)
+    pix.setDevicePixelRatio(2.0)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(px / 20, px / 20)
+    p.setPen(QPen(colour, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawPolyline([QPointF(10, 2.5), QPointF(10, 12.5)])
+    p.drawPolyline([QPointF(5.8, 8.5), QPointF(10, 12.7), QPointF(14.2, 8.5)])
+    p.drawPolyline([QPointF(2.5, 12.5), QPointF(2.5, 17.5), QPointF(17.5, 17.5), QPointF(17.5, 12.5)])
     p.end()
     return QIcon(pix)
 

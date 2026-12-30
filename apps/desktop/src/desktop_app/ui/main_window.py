@@ -6,8 +6,8 @@ from html import escape
 from pathlib import Path
 from typing import Optional, List, Tuple, Dict, Callable, Any
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QStandardItemModel
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QStandardItemModel
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel,
@@ -163,6 +163,8 @@ from desktop_app.ui.relic_overview_widget import RelicOverviewWidget
 from desktop_app.ui.farming_priority_widget import FarmingPriorityWidget
 from desktop_app.i18n import tr
 from desktop_app.ui.dpi import dp
+from desktop_app.ui.theme import C
+from desktop_app.ui.widgets.chips import import_icon
 
 
 @dataclass
@@ -372,11 +374,9 @@ class MainWindow(QMainWindow):
         self._unit_dropdowns_populated = False
         self._restore_tab_order()
         self.navigation.refresh()
-        self._refresh_workspace_title()
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.tabs.tabBar().tabMoved.connect(self._on_tab_moved)
         self.tabs.tabBar().tabMoved.connect(self.navigation.refresh)
-        self.tabs.tabBar().tabMoved.connect(self._refresh_workspace_title)
         for tabs in (
             self.siege_inner_tabs,
             self.wgb_inner_tabs,
@@ -418,6 +418,22 @@ class MainWindow(QMainWindow):
         self.navigation = WorkspaceNavigation(self.tabs, rail)
         self.navigation.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         sidebar.addWidget(self.navigation, 1)
+        account = QHBoxLayout()
+        account.setSpacing(dp(8))
+        self.lbl_status = QLabel()
+        self.lbl_status.setObjectName("workspaceStatus")
+        self.lbl_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)  # a long file name must not widen the rail
+        account.addWidget(self.lbl_status, 1)
+        self.btn_import = QPushButton()
+        self.btn_import.setProperty("primary", True)
+        self.btn_import.setIcon(import_icon(QColor("#ffffff"), dp(20)))
+        self.btn_import.setIconSize(QSize(dp(20), dp(20)))
+        self.btn_import.setFixedWidth(dp(40))
+        self.btn_import.setStyleSheet("padding: 0px;")
+        self.btn_import.clicked.connect(self.on_import)
+        account.addWidget(self.btn_import)
+        sidebar.addLayout(account)
+        self._set_workspace_account_source(None)
         self.btn_help = QPushButton(tr("help.title"))
         self.btn_help.clicked.connect(self._show_help_dialog)
         sidebar.addWidget(self.btn_help)
@@ -426,38 +442,18 @@ class MainWindow(QMainWindow):
         content = QWidget()
         body = QVBoxLayout(content)
         body.setContentsMargins(dp(18), dp(14), dp(18), dp(12))
-        body.setSpacing(dp(12))
-        header = QHBoxLayout()
-        header.setSpacing(dp(12))
-        self.workspace_title = QLabel()
-        self.workspace_title.setObjectName("workspaceTitle")
-        header.addWidget(self.workspace_title)
-        header.addStretch(1)
-        self.lbl_status = QLabel()
-        self.lbl_status.setObjectName("workspaceStatus")
-        self.lbl_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.lbl_status.setMaximumWidth(dp(340))
-        self._set_workspace_account_source(None)
-        header.addWidget(self.lbl_status)
-        self.btn_import = QPushButton(tr("main.import_btn"))
-        self.btn_import.setProperty("primary", True)
-        self.btn_import.clicked.connect(self.on_import)
-        header.addWidget(self.btn_import)
-        body.addLayout(header)
         body.addWidget(self.tabs, 1)
         frame.addWidget(content, 1)
-        self.tabs.currentChanged.connect(self._refresh_workspace_title)
         self._apply_tab_style()
 
-    def _refresh_workspace_title(self) -> None:
-        title = self.tabs.tabText(self.tabs.currentIndex()).replace("&&", "&")
-        self.workspace_title.setText(title)
-
     def _set_workspace_account_source(self, source: str | None) -> None:
+        """*source*: name of the import, with its date on a second line."""
         self._workspace_account_source = source
-        text = tr("main.import_label", source=source) if source else tr("main.no_import")
-        self.lbl_status.setText(text)
-        self.lbl_status.setToolTip(f"<qt>{escape(text)}</qt>")
+        name, _, date = (source or tr("main.no_import")).partition("\n")
+        self.lbl_status.setText(f"<span style='color:{C['text']}'>{escape(name)}</span>" + (f"<br>{date}" if date else ""))
+        self.lbl_status.setToolTip(f"<qt>{escape(name)}<br>{date}</qt>")
+        self.btn_import.setToolTip(tr("main.import_btn"))
+        self.btn_import.setAccessibleName(tr("main.import_btn"))
 
     def _create_inner_tabs(self, page: QWidget) -> QTabWidget:
         layout = QVBoxLayout(page)

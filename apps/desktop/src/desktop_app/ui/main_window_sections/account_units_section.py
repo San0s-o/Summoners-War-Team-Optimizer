@@ -120,7 +120,7 @@ def try_restore_snapshot(window) -> None:
             imported_at = None
 
     if imported_at is not None:
-        source_label = f"{source_name} ({imported_at.strftime('%d.%m.%Y %H:%M')})"
+        source_label = f"{source_name}\n{imported_at.strftime('%d.%m.%Y %H:%M')}"
     else:
         source_label = source_name
     window._apply_saved_account(account, source_label)

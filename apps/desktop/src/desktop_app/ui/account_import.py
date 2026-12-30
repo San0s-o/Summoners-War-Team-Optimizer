@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 from time import monotonic
 
@@ -125,7 +126,7 @@ class AccountImport(QObject):
         account, source = self.pending
         self.pending = None
         try:
-            self.window._apply_saved_account(account, source)
+            self.window._apply_saved_account(account, f"{source}\n{datetime.now():%d.%m.%Y %H:%M}")
         finally:
             self._set_controls(True)
         if self.incoming_signature is not None:

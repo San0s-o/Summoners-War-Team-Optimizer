@@ -17,8 +17,7 @@ STRINGS: dict[str, str] = {
     "settings.catalog_current": "Monster and skill data are up to date.",
     "settings.catalog_updated": "New monster and skill data will be available after restarting the app.",
     "settings.catalog_unavailable": "The game catalog is currently unavailable. Existing data remains available.",
-    "overview.empty": "Import a SWEX JSON export to see your monster collection, rune stats, and artifacts.",
-    "main.import_label": "Import: {source}",
+    "overview.empty": "Import a SWEX JSON export at the bottom left to see your monster collection, rune stats, and artifacts.",
     "main.import_failed": "Import failed",
     "main.file_dialog_title": "Select Summoners War JSON",
     "main.file_dialog_filter": "JSON (*.json);;All files (*.*)",
@@ -671,7 +670,7 @@ STRINGS: dict[str, str] = {
         "<tr bgcolor='#1a2229'><td style='padding:4px 10px; font-weight:bold;'>Off optimizer</td>"
         "<td style='padding:4px 10px;'>single teams for Arena, Siege and WGB</td>"
         "<td style='padding:4px 10px; color:#8b9aa6;'>Builder · Saved</td></tr></table>"
-        "<h3 style='color:#76d4c3; margin-top:14px;'>1 · Import your account</h3><p>Use <b>Import JSON</b>"
+        "<h3 style='color:#76d4c3; margin-top:14px;'>1 · Import your account</h3><p>Use the <b>import symbol</b> at the bottom left"
         " to load your SWEX export. For automatic imports, enable <b>SWTOAutoImport</b> in SWEX and log in to the game"
         " with SWEX running. SWTO imports the export automatically.</p>"
         "<p><b>Overview</b> shows rune and artifact efficiency. In the <b>Rune sets</b> list, choose a set and then"
@@ -808,13 +807,25 @@ STRINGS: dict[str, str] = {
     "lic.not_configured": "License server not configured (license_config.json missing/incomplete).",
 
     # -- Overview widget -----------------------------------------
-    "overview.monsters": "Monsters",
-    "overview.runes": "Runes from +12",
     "overview.rune_eff": "Rune efficiency",
-    "overview.best_rune": "Best Rune",
     "overview.art_eff": "Artifact efficiency",
-    "overview.rune_sets": "Rune sets",
-    "overview.drill_hint": "Click a row for its slots, then main stats; the curve follows",
+    "overview.artifacts": "Artifacts",
+    "overview.set_grid": "Strengths and gaps",
+    "overview.set_grid_sub": "Avg by set and slot",
+    "overview.weak": "weak",
+    "overview.strong": "strong",
+    "overview.grid_hint": "Click to filter the rune graphs",
+    "overview.all": "All",
+    "overview.all_sets": "All sets",
+    "overview.all_mains": "Main stat",
+    "overview.n_runes": "{n} runes",
+    "overview.from_100": "{n} from 100%",
+    "overview.potential": "Rune potential",
+    "overview.potential_tip": "What your runes can reach with Hero and Legend stones.<br>Every line is sorted on its own, from the best to the worst rune.",
+    "overview.fastest": "Fastest sets",
+    "overview.fastest_sub": "SPD from runes",
+    "overview.fastest_tip": "The fastest runes from +12, no matter who wears them.<br>The set bonus of Swift comes on top.",
+    "overview.sub_spd": "SPD sub {n}+",
     "overview.quality_legend": "Legend",
     "overview.quality_hero": "Hero",
     "overview.quality_rare": "Rare",
@@ -824,8 +835,6 @@ STRINGS: dict[str, str] = {
     "overview.series_current": "Current",
     "overview.series_hero_max": "Hero max",
     "overview.series_legend_max": "Legend max",
-    "overview.series_attr_art": "Attribute artifacts",
-    "overview.series_type_art": "Type artifacts",
     "overview.rank": "Rank #{idx}",
     "overview.efficiency": "Efficiency",
     "overview.quality": "Quality",
